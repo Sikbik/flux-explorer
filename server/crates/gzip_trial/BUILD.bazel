@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "gzip_trial",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//crates/gzip",
+        "@rattle//library/std",
+    ],
+)

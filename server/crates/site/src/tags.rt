@@ -1,0 +1,33 @@
+//! `ETag`s, which let a browser ask whether what it has is still right.
+
+use ascii::Value;
+use std::hash::{DefaultHasher, Hasher};
+
+/// A hash of some bytes in quotes, with their number. It tells versions of a file
+/// apart. It is no protection against someone who makes two files on purpose, and
+/// whoever can do that can change the site anyway.
+#[derive(Drop)]
+pub struct Tag {
+    text: Vec<u8>,
+
+    ghost legible: { is_field_value text ≡ true },
+}
+
+ghost { from Rattle.ascii.specs use is_field_value };
+
+impl Tag {
+    #[total]
+    pub fn of(bytes: &[u8]) -> Tag {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(bytes);
+        let mut text = b"\"".to_vec();
+        ascii::push_hex(&mut text, hasher.finish());
+        text.push(b'-');
+        ascii::push_number(&mut text, bytes.len() as u64);
+        text.push(b'"');
+        if ascii::is_field_value(text.as_slice()) { Tag { text } } else { Tag { text: Vec::new() } }
+    }
+
+    #[total]
+    pub fn value(&self) -> Value<'_> { Value::fixed(self.text.as_slice()) }
+}

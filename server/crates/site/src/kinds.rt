@@ -1,0 +1,30 @@
+//! The type of a file by the end of its name.
+
+use ascii::Value;
+
+/// The `Content-Type` for a name. One that isn't known is only bytes, which a browser
+/// saves and never runs.
+#[total]
+pub fn kind_of(name: &[u8]) -> Value<'static> {
+    let Some(extension) = webpath::extension(name) else { return Value::fixed(b"application/octet-stream") };
+    match extension {
+        b"html" => Value::fixed(b"text/html; charset=utf-8"),
+        b"js" | b"mjs" => Value::fixed(b"text/javascript; charset=utf-8"),
+        b"css" => Value::fixed(b"text/css; charset=utf-8"),
+        b"txt" => Value::fixed(b"text/plain; charset=utf-8"),
+        b"json" | b"map" => Value::fixed(b"application/json"),
+        b"webmanifest" => Value::fixed(b"application/manifest+json"),
+        b"xml" => Value::fixed(b"application/xml"),
+        b"wasm" => Value::fixed(b"application/wasm"),
+        b"svg" => Value::fixed(b"image/svg+xml"),
+        b"png" => Value::fixed(b"image/png"),
+        b"jpg" | b"jpeg" => Value::fixed(b"image/jpeg"),
+        b"webp" => Value::fixed(b"image/webp"),
+        b"avif" => Value::fixed(b"image/avif"),
+        b"gif" => Value::fixed(b"image/gif"),
+        b"ico" => Value::fixed(b"image/x-icon"),
+        b"woff2" => Value::fixed(b"font/woff2"),
+        b"woff" => Value::fixed(b"font/woff"),
+        _ => Value::fixed(b"application/octet-stream"),
+    }
+}

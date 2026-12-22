@@ -1,0 +1,57 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn a_name_leads_to_its_place_until_it_is_released()
+    panics_only_if { ⊤ }
+{
+    let mut names = Names::new(3, 2);
+    let (first, one) = names.claim().unwrap();
+    let (second, two) = names.claim().unwrap();
+    assert!(first != second && one != two && one < 3 && two < 3);
+    assert_eq!(names.place(first), Some(one));
+    assert_eq!(names.place(second), Some(two));
+    assert!(first % KINDS == 2 && second % KINDS == 2);
+    names.release(first);
+    assert_eq!(names.place(first), None);
+    assert_eq!(names.place(second), Some(two));
+    assert_eq!(names.count(), 1);
+}
+
+#[test]
+fn a_place_gets_another_name_each_time()
+    panics_only_if { ⊤ }
+{
+    let mut names = Names::new(1, 0);
+    let mut before = 0;
+    for _ in 0..1_000 {
+        let (name, place) = names.claim().unwrap();
+        assert!(name > before && place == 0);
+        assert!(names.is_full() && names.claim().is_none());
+        names.release(name);
+        assert_eq!(names.place(name), None);
+        before = name;
+    }
+}
+
+#[test]
+fn releasing_twice_frees_one_place()
+    panics_only_if { ⊤ }
+{
+    let mut names = Names::new(2, 1);
+    let (name, _) = names.claim().unwrap();
+    names.release(name);
+    names.release(name);
+    names.release(12_345);
+    assert_eq!(names.count(), 0);
+    assert!(names.claim().is_some() && names.claim().is_some() && names.claim().is_none());
+}
+
+#[test]
+fn there_can_be_no_places()
+    panics_only_if { ⊤ }
+{
+    let mut names = Names::new(0, 0);
+    assert!(names.is_full() && names.claim().is_none() && names.place(0).is_none());
+}

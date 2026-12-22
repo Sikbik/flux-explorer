@@ -1,0 +1,102 @@
+//! Names for connections that come and go in a fixed number of places.
+//!
+//! Linux reports an event by the name of a connection. By then the connection may be
+//! gone and another may have its place. A name is never given twice, so such an event
+//! leads nowhere instead of to the wrong client. The contracts say so: a new name is
+//! greater than every one before it, and a name leads only to the place that has it.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::marker::Model;
+
+/// The most places that names can tell apart.
+pub const MAX_PLACES: usize = 65_536;
+/// How many kinds of names there can be. The kind is what is left of a name after dividing by this.
+pub const KINDS: u64 = 4;
+/// So many names share all but their place and kind.
+const STEP: u64 = 262_144;
+/// Names that are left out at the end, since they wouldn't fit. Nobody gets there.
+const MAX_ROUNDS: u64 = 1 << 45;
+
+/// A contract sees the last name that was given, and the name in each place.
+#[derive(Drop)]
+pub struct Names {
+    places: Vec<Option<u64>>,
+    free: Vec<usize>,
+    last: u64,
+    kind: u64,
+
+    ghost small: { length places ≤ 65536 },
+    ghost known: { kind < 4 },
+}
+
+impl Model for Names {
+    ghost Value = { ℕ × List (Option ℕ) };
+    ghost Names = { λ places free last kind. (last, places) };
+}
+
+impl Names {
+    /// Names for so many places, all of them free. `kind` tells these names from others.
+    #[total]
+    pub fn new(count: usize, kind: u64) -> Names
+        requires { kind < 4 }
+    {
+        let count = if count > MAX_PLACES { MAX_PLACES } else { count };
+        let mut free = Vec::new();
+        for at in 0..count { free.push(count - 1 - at); }
+        Names { places: vec![None; count], free, last: 0, kind }
+    }
+
+    /// Takes a free place and gives it a new name, unless all places are taken.
+    #[total]
+    pub fn claim(&mut self) -> Option<(u64, usize)>
+        ensures greater { (it : _) → result ≡ Some it → self.old.0 < it.0 × self.new.0 ≡ it.0 }
+        ensures named { (it : _) → result ≡ Some it → get_elem? self.new.1 it.1 ≡ Some (Some it.0) }
+        ensures full { result ≡ None → self.new.0 ≡ self.old.0 }
+    {
+        let round = self.last / STEP + 1;
+        if round >= MAX_ROUNDS { return None; }
+        let place = self.free.pop()?;
+        if place >= self.places.len() { return None; }
+        let name = (round * MAX_PLACES as u64 + place as u64) * KINDS + self.kind;
+        self.places[place] = Some(name);
+        self.last = name;
+        Some((name, place))
+    }
+
+    /// The place that has this name, if it is still in use.
+    #[total]
+    pub fn place(&self, name: u64) -> Option<usize>
+        ensures { (place : _) → result ≡ Some place → get_elem? self.now.1 place ≡ Some (Some name) }
+    {
+        let place = (name / KINDS % MAX_PLACES as u64) as usize;
+        match self.places.get(place) {
+            Some(Some(there)) if *there == name => Some(place),
+            _ => None,
+        }
+    }
+
+    /// Frees the place of a name, which leads nowhere from now on.
+    #[total]
+    pub fn release(&mut self, name: u64)
+        ensures { self.new.0 ≡ self.old.0 }
+    {
+        let Some(place) = self.place(name) else { return };
+        if let Some(slot) = self.places.get_mut(place) {
+            *slot = None;
+            self.free.push(place);
+        }
+    }
+
+    #[total]
+    pub fn is_full(&self) -> bool { self.free.is_empty() }
+
+    /// How many places are taken.
+    #[total]
+    pub fn count(&self) -> usize { self.places.len().saturating_sub(self.free.len()) }
+}
+
+ghost { from native.List use get_elem? };
+
+#[cfg(test)]
+mod tests;

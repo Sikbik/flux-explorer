@@ -1,0 +1,115 @@
+//! A thread that packs texts with gzip, so that the one that serves the clients never has to.
+//!
+//! The server gives it texts and goes on. A bell wakes the server when some are packed.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use sockets::Bell;
+use std::collections::VecDeque;
+use std::io;
+use std::os::linux;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::Builder;
+
+/// How much less the thread matters to Linux than the server's, on its scale of 19. So a
+/// machine with one processor serves the clients first, and packs in the time that is left.
+const NICENESS: u32 = 10;
+/// After a text of this size, the memory that it took goes back to Linux.
+const LARGE: usize = 1 << 18;
+
+/// A text, before or after it is packed.
+#[derive(Drop)]
+pub struct Item {
+    /// Whatever the server calls it.
+    pub number: u64,
+    pub text: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Work {
+    waiting: VecDeque<Item>,
+    packed: Vec<Item>,
+    is_over: bool,
+}
+
+/// What the server and the thread share.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+struct Shared {
+    work: Mutex<Work>,
+    /// There is more to do, or the thread is to end.
+    more: Condvar,
+    bell: Bell,
+}
+
+/// The thread, for its owner. It ends some time after this is dropped.
+pub struct Press {
+    shared: Arc<Shared>,
+}
+
+impl Press {
+    #[unconfined]
+    pub fn start() -> io::Result<Press> {
+        let shared = Arc::new(Shared {
+            work: Mutex::new(Work { waiting: VecDeque::new(), packed: Vec::new(), is_over: false }),
+            more: Condvar::new(), bell: Bell::new()?,
+        });
+        let its = shared.clone();
+        Builder::new().spawn(move || run(&its))?;
+        Ok(Press { shared })
+    }
+
+    /// Can be read once something is packed that `take` hasn't given yet.
+    pub fn descriptor(&self) -> i32 { self.shared.bell.descriptor() }
+
+    pub fn give(&self, item: Item) {
+        self.shared.work.lock().waiting.push_back(item);
+        self.shared.more.notify_one();
+    }
+
+    /// All that is packed.
+    #[unconfined]
+    pub fn take(&self) -> Vec<Item> {
+        // What is packed after this rings again.
+        self.shared.bell.silence();
+        std::mem::take(&mut self.shared.work.lock().packed)
+    }
+}
+
+impl Drop for Press {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self) {
+        let mut work = self.shared.work.lock();
+        work.is_over = true;
+        work.waiting.clear();
+        drop(work);
+        self.shared.more.notify_one();
+    }
+}
+
+/// The thread.
+#[unconfined]
+fn run(shared: &Shared) {
+    // If Linux refuses, the thread is as important as the server.
+    let _ = linux::setpriority(0, 0, NICENESS);
+    while let Some(Item { number, text }) = next(shared) {
+        let packed = gzip::pack(text.as_slice());
+        let was_large = text.len() >= LARGE;
+        drop(text);
+        shared.work.lock().packed.push(Item { number, text: packed });
+        shared.bell.ring();
+        if was_large { std::alloc::release_kept(); }
+    }
+}
+
+/// Waits for the next text, or for the end.
+fn next(shared: &Shared) -> Option<Item> {
+    let mut work = shared.more.wait_while(shared.work.lock(), |work| !work.is_over && work.waiting.is_empty());
+    if work.is_over { None } else { work.waiting.pop_front() }
+}
+
+#[cfg(test)]
+mod tests;

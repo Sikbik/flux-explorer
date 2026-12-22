@@ -1,0 +1,254 @@
+#![dialect(Rust)]
+//! Clients that are wrong, slow, hostile or too many, and the end of the server.
+
+use super::api::{Api, echo, nowhere, slowly};
+use super::*;
+
+/// The status of the only reply on a new connection, which the server then closes.
+#[unconfined]
+fn refusal(server: &Running, text: &[u8]) -> (u16, String)
+    panics_only_if { ⊤ }
+{
+    let mut client = server.connect();
+    client.send(text);
+    let reply = client.reply();
+    assert!(reply.field("Connection") == Some("close") && client.has_ended());
+    (reply.status, reply.code().to_string())
+}
+
+#[test]
+#[unconfined]
+fn what_is_not_a_plain_request_is_refused()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let long = format!("GET /{} HTTP/1.1\r\nHost: a\r\n\r\n", String::from_utf8(vec![b'a'; 20_000]).unwrap());
+    let cases: [(&[u8], u16, &str); 10] = [
+        (b"POST /api/v1/tx HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello", 405, "method_not_allowed"),
+        (b"OPTIONS / HTTP/1.1\r\nHost: a\r\n\r\n", 405, "method_not_allowed"),
+        (b"GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello", 413, "body_not_allowed"),
+        (b"GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", 413, "body_not_allowed"),
+        (b"GET / HTTP/1.1\r\n\r\n", 400, "bad_request"),
+        (b"GET / HTTP/1.1\nHost: a\n\n", 400, "bad_request"),
+        (b"\x16\x03\x01\x02\x00\x01\n", 400, "bad_request"),
+        (b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 505, "version_not_supported"),
+        (b"GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", 400, "bad_request"),
+        (long.as_bytes(), 431, "headers_too_large"),
+    ];
+    for (text, status, code) in cases {
+        let found = refusal(&server, text);
+        assert!(found.0 == status && found.1 == code);
+    }
+    let mut head = server.connect();
+    head.send(b"HEAD / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi");
+    assert!(head.head().status == 413 && head.has_ended());
+    let mut old = server.connect();
+    old.send(b"GET /favicon.svg HTTP/1.0\r\n\r\n");
+    assert!(old.reply().text() == "<svg/>" && old.has_ended());
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_refused_client_can_read_why()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let mut client = server.connect();
+    client.send(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3000000\r\n\r\n");
+    // It goes on sending for a while. That must not destroy the reply.
+    for _ in 0..30 {
+        client.send(&[b'x'; 100_000]);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(client.reply().status, 405);
+    drop(client);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn slow_and_idle_clients_are_let_go()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], Limits { head_time: 100, idle_time: 150, drain_time: 50, ..limits() });
+    let mut silent = server.connect();
+    let mut slow = server.connect();
+    let mut idle = server.connect();
+    slow.send(b"GET / HTTP/1.1\r\nHo");
+    idle.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(idle.reply().text(), "<svg/>");
+    let reply = slow.reply();
+    assert!(reply.status == 408 && reply.code() == "request_timeout" && slow.has_ended());
+    assert!(silent.has_ended() && idle.has_ended());
+    // One that sends a byte now and then gets no more time.
+    let mut trickle = server.connect();
+    for byte in b"GET / HTTP/1.1\r\n" {
+        if trickle.stream.write_all(&[*byte]).is_err() { break; }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(trickle.reply().status, 408);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_client_that_takes_no_response_is_let_go()
+    panics_only_if { ⊤ }
+{
+    let limits = Limits { send_time: 200, send_rate: 100 << 20, ..limits() };
+    let server = start(vec![nowhere()], limits);
+    let mut client = server.connect();
+    for _ in 0..10 { client.send(b"GET /assets/app-1.js HTTP/1.1\r\nHost: a\r\n\r\n"); }
+    std::thread::sleep(Duration::from_millis(800));
+    let mut size = 0;
+    while client.read() {
+        size += client.unread.len();
+        client.unread.clear();
+    }
+    assert!(size > 0 && size < 10 * SCRIPT);
+    // Others were served meanwhile, and still are.
+    assert_eq!(server.get("/favicon.svg", "").text(), "<svg/>");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn an_idle_client_makes_room_for_a_new_one()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], Limits { clients: 4, grace_time: 0, ..limits() });
+    let mut clients = vec![server.connect(), server.connect(), server.connect(), server.connect()];
+    // All of them fit, so nobody has to leave yet.
+    for _ in 0..2 {
+        for client in clients.iter_mut() {
+            client.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+            assert_eq!(client.reply().text(), "<svg/>");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+    assert_eq!(server.get("/favicon.svg", "").text(), "<svg/>");
+    // The first was idle for the longest time.
+    assert!(clients[0].has_ended());
+    for client in clients.iter_mut().skip(1) {
+        client.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+        assert_eq!(client.reply().text(), "<svg/>");
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn new_clients_wait_while_all_places_are_busy()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(slowly);
+    let server = start(vec![api.address], Limits { clients: 2, drain_time: 100, ..limits() });
+    let mut clients = Vec::new();
+    for number in 0..6 {
+        let mut client = server.connect();
+        client.send(format!("GET /api/{number} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").as_bytes());
+        clients.push(client);
+    }
+    for (number, client) in clients.iter_mut().enumerate() {
+        assert_eq!(client.reply().text(), format!("/api/{number}"));
+        assert!(client.has_ended());
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn many_clients_at_once()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let mut clients = Vec::new();
+    for _ in 0..200 { clients.push(server.connect()); }
+    for _ in 0..3 {
+        for (number, client) in clients.iter_mut().enumerate() {
+            let path = if number % 2 == 0 { format!("/api/{number}") } else { "/favicon.svg".to_string() };
+            client.send(format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n").as_bytes());
+        }
+        for (number, client) in clients.iter_mut().enumerate() {
+            let reply = client.reply();
+            if number % 2 == 0 { assert_eq!(reply.text(), format!("/api/{number}")); } else { assert_eq!(reply.text(), "<svg/>"); }
+        }
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn responses_under_way_are_finished_before_the_end()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(slowly);
+    let server = start(vec![api.address], Limits { drain_time: 100, ..limits() });
+    let (mut busy, mut idle) = (server.connect(), server.connect());
+    idle.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(idle.reply().text(), "<svg/>");
+    busy.send(b"GET /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\n");
+    eventually!(api.asked().len() == 1);
+    let address = server.address;
+    let log = server.end();
+    assert!(busy.reply().text() == "/api/v1/status" && busy.has_ended() && idle.has_ended());
+    assert!(TcpStream::connect(address).is_err());
+    assert!(log.contains("Stopping."));
+}
+
+#[test]
+#[unconfined]
+fn the_end_does_not_wait_for_ever()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(super::api::silence);
+    let server = start(vec![api.address], Limits { stop_time: 100, ..limits() });
+    let mut client = server.connect();
+    client.send(b"GET /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\n");
+    eventually!(api.asked().len() == 1);
+    let log = server.end();
+    assert!(client.has_ended());
+    assert!(log.contains("GET /api/v1/status 499 0 "));
+
+    // A second message ends it at once.
+    let mut server = start(vec![api.address], limits());
+    let mut client = server.connect();
+    client.send(b"GET /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\n");
+    eventually!(api.asked().len() == 2);
+    server.stop.write_all(b"x").unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    server.end();
+    assert!(client.has_ended());
+}
+
+#[test]
+#[unconfined]
+fn the_log_says_what_happened_and_not_to_whom()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    server.get("/favicon.svg?a=1", "X-Forwarded-For: 192.0.2.7\r\nReferer: https://example.org/\r\n");
+    server.get("/api/v1/status", "");
+    server.get("/none.js", "");
+    refusal(&server, b"nonsense\r\n\r\n");
+    refusal(&server, b"DELETE /x HTTP/1.1\r\nHost: a\r\n\r\n");
+    let log = server.end();
+    let mut lines = Vec::new();
+    for line in log.lines() {
+        if line.contains(" The event stream") || line.contains(" Stopping.") { continue; }
+        // Such as 2026-12-22T01:02:03Z, and at the end the time that it took.
+        let (time, rest) = line.split_once(' ').unwrap();
+        assert!(time.len() == 20 && time.ends_with("Z"));
+        let (rest, millis) = rest.rsplit_once(' ').unwrap();
+        assert!(millis.ends_with("ms"));
+        lines.push(rest);
+    }
+    assert_eq!(lines, [
+        "GET /favicon.svg?a=1 200 6", "GET /api/v1/status 200 14", "GET /none.js 404 65", "- - 400 75",
+        "DELETE /x 405 82",
+    ]);
+    for secret in ["127.0.0.1", "192.0.2.7", "example.org"] { assert!(!log.contains(secret)); }
+}

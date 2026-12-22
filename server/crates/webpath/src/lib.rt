@@ -1,0 +1,121 @@
+//! Turns the path of a request into a name below the site's root.
+//!
+//! The proof is about every path that `resolve` accepts, whatever the client
+//! sent: walking it from the root, folder by folder, never leaves the root.
+//! `specs/Lib.antt` says what a walk is, and `never_leaves` there is the theorem.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+/// Why a path is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathError {
+    /// It doesn't start with a slash.
+    NotAbsolute,
+    /// A `%` without two hexadecimal digits.
+    BadEscape,
+    /// A `.` or `..` segment, an empty segment, a backslash or a control character.
+    Unsafe,
+}
+
+/// How far a segment has been read. It tells `.` and `..` from every other name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Segment {
+    /// Nothing yet, as after a slash.
+    Fresh,
+    /// Just `.`.
+    Dot,
+    /// Just `..`.
+    Dots,
+    /// Any other name.
+    Name,
+}
+
+/// Reads one more byte. There is no answer for a byte that a path may not have there.
+#[total]
+fn step(at: Segment, byte: u8) -> Option<Segment>
+    ensures { result ≡ specs.step at byte }
+{
+    if byte < 0x20 || byte == 0x7f || byte == b'\\' { return None; }
+    if byte == b'/' {
+        return match at {
+            Segment::Name => Some(Segment::Fresh),
+            Segment::Fresh | Segment::Dot | Segment::Dots => None,
+        };
+    }
+    if byte != b'.' { return Some(Segment::Name); }
+    match at {
+        Segment::Fresh => Some(Segment::Dot),
+        Segment::Dot => Some(Segment::Dots),
+        Segment::Dots | Segment::Name => Some(Segment::Name),
+    }
+}
+
+/// The byte that an escape stands for.
+#[total]
+fn escaped(high: u8, low: u8) -> Option<u8> {
+    let high = ascii::hex_value(high)?;
+    let low = ascii::hex_value(low)?;
+    Some(high * 16 + low)
+}
+
+/// Decodes the path of a request, without its query, and checks it. The result
+/// has no leading slash, so the root itself is empty. A slash at the end stays.
+///
+/// Escapes are decoded once and before the checks, so `%2e%2e` is as bad as `..`.
+#[total]
+pub fn resolve(raw: &[u8]) -> Result<Vec<u8>, PathError>
+    ensures confined { (path : _) → result ≡ Ok path → specs.confined path ≡ true }
+    ensures stays_below { (path : _) → result ≡ Ok path → specs.stays_below path ≡ true }
+    ensures plain { (path : _) → result ≡ Ok path → specs.all_plain path ≡ true }
+{
+    let Some((&first, raw)) = raw.split_first() else { return Err(PathError::NotAbsolute) };
+    if first != b'/' { return Err(PathError::NotAbsolute); }
+    let mut path = Vec::new();
+    let mut at = Segment::Fresh;
+    let mut next = 0;
+    while next < raw.len() {
+        let mut byte = raw[next];
+        next += 1;
+        if byte == b'%' {
+            if raw.len() - next < 2 { return Err(PathError::BadEscape); }
+            let Some(meant) = escaped(raw[next], raw[next + 1]) else { return Err(PathError::BadEscape) };
+            byte = meant;
+            next += 2;
+        }
+        let Some(after) = step(at, byte) else { return Err(PathError::Unsafe) };
+        at = after;
+        path.push(byte);
+    }
+    match at {
+        Segment::Fresh | Segment::Name => Ok(path),
+        Segment::Dot | Segment::Dots => Err(PathError::Unsafe),
+    }
+}
+
+/// The part of the last segment after its last dot, if that looks like the kind of
+/// a file: one to eleven letters and digits with a letter among them. So `app.js`
+/// has one, and `address`, `.hidden` and `10.0.0.1` have none.
+#[total]
+pub fn extension(path: &[u8]) -> Option<&[u8]> {
+    let mut start = path.len();
+    let mut has_letter = false;
+    while start > 0 {
+        let byte = path[start - 1];
+        if byte == b'.' {
+            let is_first = start == 1 || path[start - 2] == b'/';
+            let size = path.len() - start;
+            if is_first || !has_letter || size > 11 { return None; }
+            return Some(&path[start..]);
+        }
+        if ascii::is_letter(byte) {
+            has_letter = true;
+        } else if !ascii::is_digit(byte) {
+            return None;
+        }
+        start -= 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests;

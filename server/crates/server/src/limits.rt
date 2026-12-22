@@ -1,0 +1,94 @@
+//! How much the server takes on, and for how long.
+
+/// Every limit in one place, so that tests can use small ones. Times are in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Clients that are connected at once.
+    pub clients: usize,
+    /// How many of them may follow the events.
+    pub streams: usize,
+    /// Requests that the API gets at once. Further ones wait for their turn.
+    pub calls: usize,
+    /// The bytes of the largest answer of the API that is passed on.
+    pub answer: usize,
+    /// The bytes of all such answers that are in memory.
+    pub answers: usize,
+
+    /// The bytes of the smallest answer that is worth packing.
+    pub pack_least: usize,
+    /// The bytes of answers that may be at the press at once. Others are sent as they are.
+    pub press: usize,
+    /// The bytes of packed answers that are kept.
+    pub shelf: usize,
+
+    /// For the head of a request, from its first byte on.
+    pub head_time: u64,
+    /// How long a connection may stay open between two requests.
+    pub idle_time: u64,
+    /// How long an idle connection is safe if a new client needs its place.
+    pub grace_time: u64,
+    /// For sending a response, besides what its size allows.
+    pub send_time: u64,
+    /// The bytes per second that a client has to take at least.
+    pub send_rate: u64,
+    /// For what a client still sends after the last response.
+    pub drain_time: u64,
+
+    /// For connecting to the API.
+    pub connect_time: u64,
+    /// For the next byte from the API.
+    pub silence_time: u64,
+    /// For the whole answer of the API, with the wait for its turn.
+    pub answer_time: u64,
+    /// The same for the question whether the API works at all.
+    pub ready_time: u64,
+
+    /// Between two heartbeats of the event stream.
+    pub beat_time: u64,
+    /// For the next byte of the API's event stream, which has its own heartbeats.
+    pub feed_silence: u64,
+    /// The first wait before the event stream is asked for again. Each failure doubles it.
+    pub retry_least: u64,
+    pub retry_most: u64,
+
+    /// How long no client is accepted after Linux had no room for one.
+    pub full_pause: u64,
+    /// For the responses under way when the server is told to stop.
+    pub stop_time: u64,
+    /// How often the times are checked.
+    pub tick: u64,
+}
+
+impl Limits {
+    #[total]
+    pub const fn usual() -> Limits {
+        Limits {
+            clients: 2_048, streams: 512, calls: 64, answer: 16 << 20, answers: 256 << 20,
+            pack_least: 1_024, press: 32 << 20, shelf: 32 << 20,
+            head_time: 10_000, idle_time: 75_000, grace_time: 1_000, send_time: 30_000, send_rate: 32 << 10,
+            drain_time: 2_000,
+            connect_time: 3_000, silence_time: 15_000, answer_time: 60_000, ready_time: 5_000,
+            beat_time: 15_000, feed_silence: 45_000, retry_least: 1_000, retry_most: 30_000,
+            full_pause: 500, stop_time: 8_000, tick: 250,
+        }
+    }
+
+    /// The same with only as many clients as this process may have files open. Some are
+    /// for the calls, the output and so on.
+    #[total]
+    pub fn within(self, descriptors: u64) -> Limits {
+        let others = (self.calls as u64).saturating_add(32);
+        let most = descriptors.saturating_sub(others);
+        let most = if most < 16 { 16 } else { most };
+        if most >= self.clients as u64 { return self; }
+        let clients = most as usize;
+        Limits { clients, streams: if self.streams > clients / 2 { clients / 2 } else { self.streams }, ..self }
+    }
+
+    /// How long a client may take for a response of this size.
+    #[total]
+    pub fn time_to_send(&self, size: usize) -> u64 {
+        let rate = if self.send_rate == 0 { 1 } else { self.send_rate };
+        self.send_time.saturating_add((size as u64).saturating_mul(1_000) / rate)
+    }
+}

@@ -1,0 +1,50 @@
+//! The gzip format (RFC 1952), for texts that are in memory.
+//!
+//! The compressed stream itself comes from `deflate`, which is part of the zlib example of
+//! the Rattle toolchain (Apache-2.0). This crate puts the head before it, and the sum and
+//! the length after it.
+//!
+//! The contract of `pack` is the round trip: a decoder that follows RFC 1951 and RFC 1952
+//! to the letter gets exactly the text back.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod crc32;
+
+pub use crc32::crc32;
+
+use bytes::put;
+use deflate::{Kernels, deflate};
+
+/// ID1 and ID2, CM for deflate, no flags, no time, no word about the level, and an unknown system.
+const HEAD: [u8; 10] = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255];
+/// The effort of the encoder, from 0 to 10.
+const LEVEL: u8 = 6;
+
+/// The room that a member for `len` bytes needs. None is longer.
+#[total]
+fn most(len: usize) -> usize
+    requires { 2 * len < 2 ^ usize_bits }
+    ensures { result ≡ specs.most len }
+{
+    18 + len + 5 * (len / 65_535 + 1)
+}
+
+/// The text as one gzip member, in a buffer of just its size.
+#[total]
+pub fn pack(text: &[u8]) -> Vec<u8>
+    ensures unpacks { specs.gunzip result ≡ Some text.now }
+    ensures short { length result ≤ specs.most (length text.now) }
+{
+    let mut out = Vec::zeroed(most(text.len()));
+    let (head, body) = out.split_at_mut(HEAD.len());
+    head.copy_from_slice(&HEAD);
+    let len = deflate(text, LEVEL, Kernels::None, body);
+    put(body, len, &crc32(text).to_le_bytes());
+    // The low half of the length, as ISIZE is.
+    put(body, len + 4, text.len().to_le_bytes().split_at(4).0);
+    out[..HEAD.len() + len + 8].to_vec()
+}
+
+#[cfg(test)]
+mod tests;

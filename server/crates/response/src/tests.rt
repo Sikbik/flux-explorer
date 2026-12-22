@@ -1,0 +1,108 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn written(head: &Head<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_head(&mut out, head);
+    out
+}
+
+fn has(head: &[u8], wanted: &[u8]) -> bool
+    panics_only_if { ⊤ }
+{
+    head.windows(wanted.len()).any(|part| part == wanted)
+}
+
+#[test]
+fn a_whole_head()
+    panics_only_if { ⊤ }
+{
+    let mut head = Head::new(200, Length::Exactly(1_234), Cache::Forever, 784_111_777);
+    head.kind = Value::new(b"text/css; charset=utf-8");
+    head.etag = Value::new(b"\"abc\"");
+    head.coding = Value::new(b"br");
+    head.vary = Value::new(b"Accept-Encoding");
+    let out = written(&head);
+    assert!(out.starts_with(b"HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\
+        Content-Type: text/css; charset=utf-8\r\nContent-Length: 1234\r\nContent-Encoding: br\r\n\
+        Cache-Control: public, max-age=31536000, immutable\r\nETag: \"abc\"\r\nVary: Accept-Encoding\r\n\
+        Content-Security-Policy: default-src 'self'; "));
+    assert!(out.ends_with(b"\r\n\r\n"));
+    assert!(!has(out.as_slice(), b"Connection:"));
+}
+
+/// Every line has a name, a colon, a space and a value, and only the last is empty.
+#[test]
+fn every_head_is_well_formed_and_has_the_security_fields()
+    panics_only_if { ⊤ }
+{
+    for status in [200, 204, 304, 400, 404, 405, 408, 413, 431, 500, 502, 503, 504, 505, 299] {
+        let mut head = Head::new(status, Length::UntilClose, Cache::Never, 0);
+        head.closes = true;
+        head.retry_after = Value::new(b"5");
+        let out = written(&head);
+        let text = out.strip_suffix(b"\r\n\r\n").unwrap();
+        let mut count = 0;
+        for line in text.split(|byte| *byte == b'\n') {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            assert!(!line.is_empty() && !line.contains(&b'\r'));
+            if count > 0 {
+                let (name, value) = ascii::split_once(line, b':');
+                assert!(ascii::is_token(name));
+                assert!(value.unwrap().starts_with(b" ") && value.unwrap().len() > 1);
+            }
+            count += 1;
+        }
+        for field in [
+            b"\r\nContent-Security-Policy: ".as_slice(), b"\r\nX-Content-Type-Options: nosniff\r\n",
+            b"\r\nReferrer-Policy: same-origin\r\n", b"\r\nPermissions-Policy: ", b"\r\nConnection: close\r\n",
+            b"\r\nCache-Control: no-store\r\n", b"\r\nRetry-After: 5\r\n",
+        ] {
+            assert!(has(out.as_slice(), field));
+        }
+        assert_eq!(has(out.as_slice(), b"\r\nAllow: GET, HEAD\r\n"), status == 405);
+        assert!(!has(out.as_slice(), b"Content-Length"));
+    }
+}
+
+#[test]
+fn the_policy_allows_what_the_site_needs()
+    panics_only_if { ⊤ }
+{
+    let policy = CONTENT_SECURITY_POLICY;
+    assert!(has(policy, b"; connect-src 'self' https://api.runonflux.io https://stats.runonflux.io \
+https://explorer.runonflux.io wss://explorer.runonflux.io; "));
+    assert!(has(policy, b"; worker-src 'self' blob:; "));
+    assert!(!has(policy, b"  ") && !has(PERMISSIONS_POLICY, b"  "));
+    assert!(!has(policy, b"'unsafe-eval'") && !has(policy, b"script-src 'self' 'unsafe-inline'"));
+}
+
+#[test]
+fn what_the_api_says_of_caching_is_kept()
+    panics_only_if { ⊤ }
+{
+    let said = written(&Head::new(200, Length::Exactly(0), Cache::Upstream(Value::new(b"immutable")), 0));
+    assert!(has(said.as_slice(), b"\r\nCache-Control: immutable\r\n"));
+    let silent = written(&Head::new(200, Length::Exactly(0), Cache::Upstream(None), 0));
+    assert!(!has(silent.as_slice(), b"Cache-Control"));
+}
+
+#[test]
+fn errors_are_json()
+    panics_only_if { ⊤ }
+{
+    let body = error_body(b"not_found", b"There is no such page.");
+    assert!(body == b"{\"error\":{\"code\":\"not_found\",\"message\":\"There is no such page.\"}}".to_vec());
+}
+
+#[test]
+fn a_stream_is_not_held_back()
+    panics_only_if { ⊤ }
+{
+    let out = written(&Head::new(200, Length::UntilClose, Cache::Stream, 0));
+    assert!(has(out.as_slice(), b"\r\nCache-Control: no-store, no-transform\r\n"));
+    assert!(has(out.as_slice(), b"\r\nX-Accel-Buffering: no\r\n"));
+    let out = written(&Head::new(200, Length::UntilClose, Cache::Never, 0));
+    assert!(!has(out.as_slice(), b"X-Accel-Buffering"));
+}

@@ -1,0 +1,118 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+pub mod Member
+pub mod Sums
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, is_nil
+from Rattle.format.specs.Bytes use little_endian
+from Rattle.gzip.crate.contracts {𝓁} use crc32-TABLES-value
+use Rattle.gzip.crate.needs {𝓁} as needs
+from Rattle.gzip.crate.proofs.Member use tail, unpacks
+from Rattle.gzip.crate.proofs.Sums use eight, step-byte
+from Rattle.gzip.specs use gunzip
+from Rattle.gzip.specs.Crc32 use crc32, entry, left, step
+from Rattle.lemmas.specs.Base use take-append-add
+from Rattle.lemmas.specs.Paste use take-paste
+from native.List use drop, get_elem?, length, length-drop, take
+from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- `count` numbers from `first` on
+numbers : (count first : ℕ) → List ℕ
+numbers zero first = []
+numbers (suc count) first = first ∷ numbers count (suc first)
+
+at_numbers : {A : Type 0} (f : ℕ → A) (count first i : ℕ)
+    → i < count
+    → get_elem? (map f (numbers count first)) i ≡ some (f (first + i))
+unfolding numbers
+at_numbers f zero first i below = absurd omega
+at_numbers f (suc count) first zero below = ap (λ n. some (f n)) omega
+at_numbers f (suc count) first (suc i) below =
+    at_numbers f count (suc first) i omega ∙ ap (λ n. some (f n)) omega
+
+tables : crc32-TABLES-value ≡ map (λ k. map (left k) (numbers 256 0)) (numbers 8 0)
+unfolding left entry step numbers
+tables = refl
+
+pub crc32-left-returns : needs.crc32-left-returns-goal
+crc32-left-returns known =
+    let k = known.args.zeros in
+    let row = at_numbers (λ k. map (left k) (numbers 256 0)) 8 0 k known.requires in
+    let item = at_numbers (left k) 256 0 known.args.byte omega in
+    grind_qf (row, item, tables, known.element-value.is, known.element-value-2.is)
+
+-- A list of eight items, from what each index reads
+eight_items : {A : Type 0} (l : List A) {x0 x1 x2 x3 x4 x5 x6 x7 : A}
+    → length l ≡ 8
+    → get_elem? l 0 ≡ some x0 → get_elem? l 1 ≡ some x1
+    → get_elem? l 2 ≡ some x2 → get_elem? l 3 ≡ some x3
+    → get_elem? l 4 ≡ some x4 → get_elem? l 5 ≡ some x5
+    → get_elem? l 6 ≡ some x6 → get_elem? l 7 ≡ some x7
+    → l ≡ [ x0, x1, x2, x3, x4, x5, x6, x7 ]
+eight_items l size e0 e1 e2 e3 e4 e5 e6 e7 =
+    rw (drop_at l 0 e0, drop_at l 1 e1, drop_at l 2 e2, drop_at l 3 e3, drop_at l 4 e4,
+        drop_at l 5 e5, drop_at l 6 e6, drop_at l 7 e7, is_nil (drop 8 l) (omega (length-drop 8 l)))
+
+pub crc32-add_eight-returns : needs.crc32-add_eight-returns-goal
+crc32-add_eight-returns known =
+    let crc = known.args.crc in
+    let bytes = known.to_le_bytes-c0.ensures.value in
+    let c0 : known.element-value.value ≡ crc % 256 = grind_qf (bytes, known.element-value.is) in
+    let c1 : known.element-value-2.value ≡ crc / 256 % 256 =
+      grind_qf (bytes, known.element-value-2.is) in
+    let c2 : known.element-value-3.value ≡ crc / 256 / 256 % 256 =
+      grind_qf (bytes, known.element-value-3.is) in
+    let c3 : known.element-value-4.value ≡ crc / 256 / 256 / 256 % 256 =
+      grind_qf (bytes, known.element-value-4.is) in
+    let chunk = eight_items known.args.chunk.now omega known.element-chunk.is
+      known.element-chunk-2.is known.element-chunk-3.is known.element-chunk-4.is
+      known.element-chunk-5.is known.element-chunk-6.is known.element-chunk-7.is
+      known.element-chunk-8.is in
+    let all = eight crc _ _ _ _ _ _ _ _ omega known.ranges-b0.b0 known.ranges-b1.b1
+      known.ranges-b2.b2 known.ranges-b3.b3 known.ranges-b4.b4 known.ranges-b5.b5
+      known.ranges-b6.b6 known.ranges-b7.b7 in
+    rw chunk (rw all (rw (known.left.ensures.value, known.left-2.ensures.value,
+      known.left-3.ensures.value, known.left-4.ensures.value, known.left-5.ensures.value,
+      known.left-6.ensures.value, known.left-7.ensures.value, known.left-8.ensures.value,
+      c0, c1, c2, c3) refl))
+
+pub crc32-add_one-returns : needs.crc32-add_one-returns-goal
+crc32-add_one-returns known =
+    cc (step-byte known.args.crc known.args.byte omega, known.left.ensures.value)
+
+pub crc32-crc32-returns : needs.crc32-crc32-returns-goal
+unfolding crc32
+crc32-crc32-returns known =
+    let empty = (rw known.in-None-next.is at known.next.ensures.value.lower).0 in
+    ap (λ c. bit_xor c 0xffffffff) (rw empty at known.loop-byte.invariant)
+
+pub pack-returns-clause-unpacks : needs.pack-returns-clause-unpacks-goal
+pack-returns-clause-unpacks known =
+    let text = known.args.text.now in
+    let len = known.deflate-len.result in
+    let stream = known.borrow-deflate.new in
+    let end : known.len-4.result + len + 8 ≡ 10 + (len + 8) = omega in
+    let copy : known.to_vec.result ≡ known.index.result.now =
+      equal_clones _ _ known.to_vec.ensures.value in
+    let cut : known.to_vec.result ≡ take (10 + (len + 8)) known.borrow-deref_mut.new =
+      rw (← end) grind_qf in
+    let sum : known.to_le_bytes.result ≡ little_endian 4 (crc32 text) = grind_qf in
+    let size : known.split_at.result.0.now ≡ little_endian 4 (length text) = grind_qf in
+    let first : take (len + 4) known.borrow-put.new ≡ take len stream ++ known.to_le_bytes.result =
+      grind take-paste in
+    let second : take (len + 8) known.borrow-put-2.new
+        ≡ take (len + 4) known.borrow-put.new ++ known.split_at.result.0.now = grind take-paste in
+    let body : take (len + 8) known.borrow-put-2.new ≡ take len stream ++ tail text =
+      second ∙ rw (first, sum, size) (append_assoc (take len stream) _ _) in
+    let head = [ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255 ] in
+    let whole : known.borrow-deref_mut.new ≡ head ++ known.borrow-put-2.new = grind_qf in
+    let all : known.to_vec.result ≡ head ++ take (len + 8) known.borrow-put-2.new =
+      cut ∙ ap (take (10 + (len + 8))) whole ∙ take-append-add head known.borrow-put-2.new (len + 8) in
+    ap gunzip (all ∙ ap (λ rest. head ++ rest) body)
+    ∙ unpacks text (take len stream) known.deflate-len.ensures.value.0

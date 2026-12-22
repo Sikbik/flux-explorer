@@ -1,0 +1,64 @@
+-- What taking an answer off the shelf and putting one there do to its weight and to what it has.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.shelf.specs use Has, weight, weights
+from Rattle.shelf.types use Place
+from native.List use drop, get_elem?, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub weights-push : (l : List Place) (x : Place) → weights (l ++ [ x ]) ≡ weights l + weight x
+weights-push [] x = omega
+weights-push (y ∷ l) x = omega (weights-push l x)
+
+pub weights-without : (l : List Place) (i : ℕ) {x : Place}
+    → get_elem? l i ≡ some x
+    → weights (take i l ++ drop (suc i) l) + weight x ≡ weights l
+weights-without [] i at = absurd (cc at)
+weights-without (y ∷ l) zero at = grind_qf at
+weights-without (y ∷ l) (suc i) at = omega (weights-without l i at)
+
+pub has-without : (l : List Place) (i : ℕ) (it : Place) → Has (take i l ++ drop (suc i) l) it → Has l it
+has-without [] zero it has = has
+has-without [] (suc i) it has = has
+has-without (x ∷ l) zero it has = inr has
+has-without (x ∷ l) (suc i) it (inl is) = inl is
+has-without (x ∷ l) (suc i) it (inr has) = inr (has-without l i it has)
+
+pub has-at : (l : List Place) (i : ℕ) {x : Place} → get_elem? l i ≡ some x → Has l x
+has-at [] i at = cc at
+has-at (y ∷ l) zero at = inl (cc at)
+has-at (y ∷ l) (suc i) at = inr (has-at l i at)
+
+pub has-push : (l : List Place) (x it : Place) → Has (l ++ [ x ]) it → Has l it ⊎ (it ≡ x)
+has-push [] x it (inl is) = inr (sym is)
+has-push [] x it (inr has) = absurd has
+has-push (y ∷ l) x it (inl is) = inl (inl is)
+has-push (y ∷ l) x it (inr has) = elim (has-push l x it has) [ inl old ↦ inl (inr old) | inr new ↦ inr new ]
+
+-- The same for a vector's `remove`, which counts in another way
+suc_is : (i : ℕ) (l : List Place) → take i l ++ drop (i + 1) l ≡ take i l ++ drop (suc i) l
+suc_is i l = let next : i + 1 ≡ suc i = omega in ap (λ n. take i l ++ drop n l) next
+
+pub lighter : (l new : List Place) (i : ℕ) (x : Place)
+    → get_elem? l i ≡ some x
+    → new ≡ take i l ++ drop (i + 1) l
+    → weights new + weight x ≡ weights l
+lighter l new i x at is = ap (λ m. weights m + weight x) (is ∙ suc_is i l) ∙ weights-without l i at
+
+pub still_has : (l new : List Place) (i : ℕ) (it : Place)
+    → new ≡ take i l ++ drop (i + 1) l
+    → Has new it
+    → Has l it
+still_has l new i it is has = has-without l i it (subst (λ m. Has m it) (is ∙ suc_is i l) has)
+
+-- A weight that fits into a word is known.
+pub known_weight : (found : Option ℕ) (it most : ℕ)
+    → ((n : ℕ) → found ≡ some n → n ≡ it)
+    → (found ≡ none → most ≤ it)
+    → it < most
+    → found ≡ some it
+known_weight none it most right too_large fits = absurd (omega (too_large refl))
+known_weight (some n) it most right too_large fits = ap some (right n refl)

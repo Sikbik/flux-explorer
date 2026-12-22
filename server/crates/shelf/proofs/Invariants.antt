@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.shelf.crate.given use impl-Shelf-find-given, impl-Shelf-put-given
+from Rattle.shelf.specs use Has
+from Rattle.shelf.types use Place
+from RattleGenerated.Prelude use length, ⊤, ◌-◌, ◌≡◌
+
+abbrev pub impl-Shelf-find {𝓁} : impl-Shelf-find-given {𝓁, _}
+impl-Shelf-find = record {
+  loop-at = λ _. ⊤;
+  loop-at-measure = λ now. length now.self.0 - now.at;
+}
+
+abbrev pub impl-Shelf-put {𝓁} : impl-Shelf-put-given {𝓁, _}
+impl-Shelf-put = record {
+  loop-self = λ now.
+    ((it : Place) → Has now.self.old.0 it → Has now.args.self.old.0 it)
+    × (now.self.old.1 ≡ now.args.self.old.1);
+  loop-self-measure = λ now. length now.self.0;
+}

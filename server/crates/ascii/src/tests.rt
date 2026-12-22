@@ -1,0 +1,68 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn decimal(value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_number(&mut out, value);
+    out
+}
+
+#[test]
+fn classes_of_bytes()
+    panics_only_if { ⊤ }
+{
+    assert!(is_digit(b'0') && is_digit(b'9') && !is_digit(b'/') && !is_digit(b':'));
+    assert!(is_letter(b'a') && is_letter(b'Z') && !is_letter(b'@') && !is_letter(b'{'));
+    assert!(is_visible(b'!') && is_visible(b'~') && !is_visible(b' ') && !is_visible(0x7f));
+    assert!(is_field_byte(b' ') && is_field_byte(b'\t') && is_field_byte(0xff));
+    assert!(!is_field_byte(b'\r') && !is_field_byte(b'\n') && !is_field_byte(0) && !is_field_byte(0x7f));
+    assert!(is_token(b"X-Custom_1") && !is_token(b"") && !is_token(b"a b") && !is_token(b"a:"));
+    assert!(all_visible(b"/a?b=c") && all_visible(b"") && !all_visible(b"/a b") && !all_visible(b"a\r"));
+    assert!(is_field_value(b"a b\tc\xc3") && !is_field_value(b"a\nb"));
+}
+
+#[test]
+fn searching_and_trimming()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(find(b"abcabc", b'c'), Some(2));
+    assert_eq!(find(b"abc", b'x'), None);
+    assert!(split_once(b"name: value", b':') == (b"name".as_slice(), Some(b" value".as_slice())));
+    assert!(split_once(b"name:", b':') == (b"name".as_slice(), Some(b"".as_slice())));
+    assert!(split_once(b"name", b':') == (b"name".as_slice(), None));
+    assert!(trim(b" \t a b \t") == b"a b".as_slice());
+    assert!(trim(b" \t ").is_empty());
+    assert!(trim(b"").is_empty());
+}
+
+#[test]
+fn numbers()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(number(b"0", 10), Some(0));
+    assert_eq!(number(b"0010", 10), Some(10));
+    assert_eq!(number(b"11", 10), None);
+    assert_eq!(number(b"", 10), None);
+    assert_eq!(number(b"-1", 10), None);
+    assert_eq!(number(b"1 ", 10), None);
+    assert_eq!(number(b"18446744073709551615", u64::MAX), Some(u64::MAX));
+    assert_eq!(number(b"18446744073709551616", u64::MAX), None);
+    assert_eq!(number(b"000000000000000000001", u64::MAX), None);
+    assert!(decimal(0) == b"0".to_vec());
+    assert!(decimal(1_020) == b"1020".to_vec());
+    assert!(decimal(u64::MAX) == b"18446744073709551615".to_vec());
+}
+
+#[test]
+fn hexadecimal()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(hex_value(b'0'), Some(0));
+    assert_eq!(hex_value(b'f'), Some(15));
+    assert_eq!(hex_value(b'A'), Some(10));
+    assert_eq!(hex_value(b'g'), None);
+    let mut out = Vec::new();
+    push_hex(&mut out, 0x0123_4567_89ab_cdef);
+    assert!(out == b"0123456789abcdef".to_vec());
+}

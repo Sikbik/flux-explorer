@@ -1,0 +1,88 @@
+//! CRC-32, eight bytes at a time.
+
+ghost { from std.List use foldl };
+ghost { use Rattle.gzip.specs.Crc32 as twin };
+
+/// `TABLES[k][n]` is what the byte `n` leaves after `k` more zero bytes.
+static TABLES: [[u32; 256]; 8] = tables();
+
+#[total]
+const fn tables() -> [[u32; 256]; 8] {
+    let mut tables = [[0; 256]; 8];
+    let mut n = 0;
+    while n < 256 {
+        let mut left = n as u32;
+        let mut bits = 8u8;
+        while bits > 0 {
+            left = if left % 2 == 1 { 0xEDB8_8320 ^ (left / 2) } else { left / 2 };
+            bits -= 1;
+        }
+        tables[0][n] = left;
+        n += 1;
+    }
+    let mut k = 0;
+    while k < 7 {
+        let mut n = 0;
+        while n < 256 {
+            let before = tables[k][n];
+            tables[k + 1][n] = tables[0][(before % 256) as usize] ^ (before / 256);
+            n += 1;
+        }
+        k += 1;
+    }
+    tables
+}
+
+/// What `byte` leaves after `zeros` zero bytes.
+#[total]
+#[inline(always)]
+fn left(zeros: usize, byte: u8) -> u32
+    requires { zeros < 8 }
+    ensures { result ≡ twin.left zeros byte }
+{
+    TABLES[zeros][byte as usize]
+}
+
+/// The sum after eight more bytes.
+#[total]
+#[inline(always)]
+fn add_eight(crc: u32, chunk: &[u8; 8]) -> u32
+    ensures { result ≡ foldl twin.step crc chunk.now }
+{
+    let &[b0, b1, b2, b3, b4, b5, b6, b7] = chunk;
+    let [c0, c1, c2, c3] = crc.to_le_bytes();
+    left(7, c0 ^ b0)
+        ^ left(6, c1 ^ b1)
+        ^ left(5, c2 ^ b2)
+        ^ left(4, c3 ^ b3)
+        ^ left(3, b4)
+        ^ left(2, b5)
+        ^ left(1, b6)
+        ^ left(0, b7)
+}
+
+/// The sum after one more byte.
+#[total]
+#[inline(always)]
+fn add_one(crc: u32, byte: u8) -> u32
+    ensures { result ≡ twin.step crc byte }
+{
+    left(0, (crc % 256) as u8 ^ byte) ^ (crc / 256)
+}
+
+/// The CRC-32 of the bytes, as gzip uses it.
+#[total]
+pub fn crc32(bytes: &[u8]) -> u32
+    ensures { result ≡ twin.crc32 bytes.now }
+{
+    let mut crc = 0xFFFF_FFFF;
+    let mut rest = bytes;
+    while let Some((chunk, after)) = rest.split_first_chunk::<8>() {
+        crc = add_eight(crc, chunk);
+        rest = after;
+    }
+    for &byte in rest {
+        crc = add_one(crc, byte);
+    }
+    crc ^ 0xFFFF_FFFF
+}

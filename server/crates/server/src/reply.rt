@@ -1,0 +1,121 @@
+//! The responses that the server makes up itself.
+
+use crate::client::{Following, Manner, Payload, Sending, State};
+use ascii::Value;
+use response::{Cache, Head, Length};
+
+/// Something that a client is told instead of what it asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Problem {
+    /// The request isn't HTTP, or not clear.
+    BadRequest,
+    /// The path has an escape or a segment that no path here has.
+    BadPath,
+    NoSuchFile,
+    BadMethod,
+    /// The rest of the request didn't come.
+    SlowRequest,
+    HasBody,
+    LongHead,
+    BadVersion,
+
+    /// The API can't be reached.
+    Unreachable,
+    /// The API gave an answer that can't be passed on.
+    BadAnswer,
+    /// The API took too long.
+    Late,
+    /// The API doesn't work now, which is what the client asked.
+    NotReady,
+
+    /// The answers in memory leave no room for another.
+    Overloaded,
+    ManyStreams,
+}
+
+impl Problem {
+    #[total]
+    pub fn status(self) -> u16 {
+        match self {
+            Problem::BadRequest | Problem::BadPath => 400,
+            Problem::NoSuchFile => 404,
+            Problem::BadMethod => 405,
+            Problem::SlowRequest => 408,
+            Problem::HasBody => 413,
+            Problem::LongHead => 431,
+            Problem::Unreachable | Problem::BadAnswer => 502,
+            Problem::NotReady | Problem::Overloaded | Problem::ManyStreams => 503,
+            Problem::Late => 504,
+            Problem::BadVersion => 505,
+        }
+    }
+
+    /// The error's name for programs, and its text for people.
+    #[total]
+    fn texts(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Problem::BadRequest => (b"bad_request", b"The request is not valid HTTP."),
+            Problem::BadPath => (b"bad_path", b"The path is not valid."),
+            Problem::NoSuchFile => (b"not_found", b"There is no such file."),
+            Problem::BadMethod => (b"method_not_allowed", b"Only GET and HEAD are allowed."),
+            Problem::SlowRequest => (b"request_timeout", b"The request took too long to arrive."),
+            Problem::HasBody => (b"body_not_allowed", b"A request cannot have a body."),
+            Problem::LongHead => (b"headers_too_large", b"The request has too many or too long headers."),
+            Problem::BadVersion => (b"version_not_supported", b"Only HTTP/1.1 and HTTP/1.0 are supported."),
+            Problem::Unreachable => (b"upstream_unavailable", b"The explorer API cannot be reached."),
+            Problem::BadAnswer => (b"upstream_unavailable", b"The explorer API gave an answer that cannot be used."),
+            Problem::Late => (b"upstream_unavailable", b"The explorer API took too long to answer."),
+            Problem::NotReady => (b"upstream_unavailable", b"The explorer API is not ready."),
+            Problem::Overloaded => (b"overloaded", b"The server is busy. Try again soon."),
+            Problem::ManyStreams => (b"too_many_streams", b"Too many clients follow the events. Try again later."),
+        }
+    }
+
+    /// The response. The connection ends after one to a request that can't be read,
+    /// since nobody knows where the next one starts.
+    #[total]
+    pub fn reply<'a>(self, manner: Manner, time: u64) -> State<'a> {
+        let (code, message) = self.texts();
+        let body = response::error_body(code, message);
+        let mut head = Head::new(self.status(), Length::Exactly(body.len()), Cache::Never, time);
+        head.kind = Some(Value::fixed(b"application/json"));
+        if self.status() == 503 { head.retry_after = Some(Value::fixed(b"5")); }
+        send(&mut head, Payload::Own(body), manner)
+    }
+}
+
+/// Starts a response with this head. A body is left out for a client that asked for
+/// the head alone.
+#[total]
+pub(crate) fn send<'a>(head: &mut Head<'_>, body: Payload<'a>, manner: Manner) -> State<'a> {
+    head.closes = manner.closes;
+    let mut text = Vec::new();
+    response::push_head(&mut text, head);
+    let body = if manner.is_head { Payload::Nothing } else { body };
+    State::Sending(Sending { status: head.status, head: text, body, sent: 0, closes: manner.closes })
+}
+
+/// A short text, such as that of a health check.
+#[total]
+pub(crate) fn text<'a>(text: &'static [u8], manner: Manner, time: u64) -> State<'a> {
+    let mut head = Head::new(200, Length::Exactly(text.len()), Cache::Never, time);
+    head.kind = Some(Value::fixed(b"text/plain; charset=utf-8"));
+    send(&mut head, Payload::Kept(text), manner)
+}
+
+/// Starts an event stream: first the last block if there is one, and then what
+/// follows from the event `next` on. It ends only with the connection.
+#[total]
+pub(crate) fn stream<'a>(latest: Option<&[u8]>, next: u64, manner: Manner, time: u64) -> State<'a> {
+    let mut head = Head::new(200, Length::UntilClose, Cache::Stream, time);
+    head.kind = Some(Value::fixed(b"text/event-stream"));
+    if manner.is_head { return send(&mut head, Payload::Nothing, Manner { is_head: true, closes: true }); }
+    head.closes = true;
+    let mut start = Vec::new();
+    response::push_head(&mut start, &head);
+    let head = start.len();
+    // A browser that loses the stream asks for it again after so many milliseconds.
+    start.extend_from_slice(b"retry: 3000\n\n");
+    if let Some(text) = latest { start.extend_from_slice(text); }
+    State::Following(Following { start, head, next, sent: 0, total: 0 })
+}

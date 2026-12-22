@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.answer.crate.given use body-impl-Body-feed-given, find_end-given
+from RattleGenerated.Prelude use length, ⊤, ◌-◌, ◌≤◌
+
+abbrev pub find_end {𝓁} : find_end-given {𝓁, _}
+find_end = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.input - now.at;
+}
+
+abbrev pub body-impl-Body-feed {𝓁} : body-impl-Body-feed-given {𝓁, _}
+body-impl-Body-feed = record {
+  loop-at = λ now. (now.at ≤ length now.input.now) × (length now.out.old ≤ now.most);
+  loop-at-measure = λ now. length now.input - now.at;
+}

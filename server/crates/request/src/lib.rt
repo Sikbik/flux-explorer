@@ -1,0 +1,271 @@
+//! Reads the head of an HTTP/1 request.
+//!
+//! The rules are those of RFC 9112, read strictly: a lone line feed, a folded
+//! field, a space before a colon, two `Host` fields or a body refuse the request.
+//! So another program in front of this one can't read the same bytes as something
+//! else. The target is a `Word` and `If-None-Match` is a `Value`, so neither can end
+//! its line when it is sent on.
+//!
+//! Its strictness follows the `http` crate of fluxd-rattle (MIT, same owner).
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod codings;
+
+pub use codings::{Coding, Codings};
+
+use ascii::{Value, Word};
+
+/// The most bytes of a head, with the empty line that ends it.
+pub const MAX_HEAD: usize = 16_384;
+/// The most fields of a head.
+pub const MAX_FIELDS: usize = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Head,
+}
+
+/// Why a request gets no answer but an error, after which its connection is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// It isn't HTTP, or not clear.
+    Malformed,
+    /// Its head is too long or has too many fields.
+    TooLong,
+    /// Its method is neither `GET` nor `HEAD`.
+    Method,
+    /// It is of another version than HTTP/1.
+    Version,
+    /// It has a body, which no request here needs.
+    Body,
+}
+
+/// A refused request, with what the log can show of it.
+#[derive(Clone, Copy)]
+pub struct Refused<'a> {
+    pub why: Refusal,
+    /// The method and the target, if there is a line with both.
+    pub line: Option<(Word<'a>, Word<'a>)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
+    pub method: Method,
+    /// The path and the query.
+    pub target: Word<'a>,
+    /// The path alone, with its escapes.
+    pub path: &'a [u8],
+    /// Whether the client may send another request on this connection.
+    pub keeps_alive: bool,
+    pub if_none_match: Option<Value<'a>>,
+    pub codings: Codings,
+}
+
+/// Where a search for the end of a head has got to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scan {
+    /// The head has so many bytes, with the empty line that ends it.
+    Complete(usize),
+    /// There is no end yet. The next search can start here.
+    Incomplete(usize),
+    /// A line ends in a lone line feed.
+    Malformed,
+}
+
+/// Looks for the empty line that ends a head. `from` is what the last search gave, or 0.
+#[total]
+pub fn scan(input: &[u8], from: usize) -> Scan
+    ensures complete { (end : ℕ) → result ≡ types.Complete end → 4 ≤ end × end ≤ length input.now }
+    ensures incomplete { (at : ℕ) → result ≡ types.Incomplete at → from ≤ at × length input.now ≤ at }
+{
+    let mut at = from;
+    while at < input.len() {
+        if input[at] == b'\n' {
+            if at == 0 || input[at - 1] != b'\r' { return Scan::Malformed; }
+            if at >= 3 && input[at - 2] == b'\n' && input[at - 3] == b'\r' {
+                return Scan::Complete(at + 1);
+            }
+        }
+        at += 1;
+    }
+    Scan::Incomplete(at)
+}
+
+/// The next line without its end, and what follows it.
+#[total]
+fn line(text: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now < length text.now }
+{
+    let end = ascii::find(text, b'\n')?;
+    if end == 0 || text[end - 1] != b'\r' { return None; }
+    Some((&text[..end - 1], &text[end + 1..]))
+}
+
+/// The target without the scheme and the host that a client may put before it.
+#[total]
+fn origin_form(target: &[u8]) -> &[u8] {
+    let after = match target.strip_prefix(b"http://") {
+        Some(after) => after,
+        None => match target.strip_prefix(b"https://") {
+            Some(after) => after,
+            None => return target,
+        },
+    };
+    match ascii::find(after, b'/') {
+        Some(place) => &after[place..],
+        None => b"/",
+    }
+}
+
+/// Whether the text can be the name of a host, with or without a port.
+#[total]
+fn is_host(text: &[u8]) -> bool {
+    for &byte in text {
+        let is_plain = ascii::is_letter(byte) || ascii::is_digit(byte);
+        if !is_plain && !matches!(byte, b'.' | b'-' | b'_' | b':' | b'[' | b']' | b'~' | b'%') { return false; }
+    }
+    true
+}
+
+/// What the fields said so far.
+#[derive(Clone, Copy)]
+struct Fields<'a> {
+    has_host: bool,
+    wants_close: bool,
+    if_none_match: Option<Value<'a>>,
+    has_two_conditions: bool,
+    codings: Codings,
+}
+
+impl<'a> Fields<'a> {
+    #[total]
+    fn new() -> Fields<'a> {
+        Fields {
+            has_host: false, wants_close: false, if_none_match: None, has_two_conditions: false,
+            codings: Codings::none(),
+        }
+    }
+
+    /// Reads one field. Those that mean nothing here only have to be well formed.
+    #[total]
+    fn take(&mut self, line: &'a [u8]) -> Result<(), Refusal> {
+        let (name, value) = ascii::split_once(line, b':');
+        let Some(value) = value else { return Err(Refusal::Malformed) };
+        let Some(legible) = Value::new(ascii::trim(value)) else { return Err(Refusal::Malformed) };
+        let value = legible.text();
+        if !ascii::is_token(name) { return Err(Refusal::Malformed); }
+        if name.eq_ignore_ascii_case(b"host") {
+            if self.has_host || !is_host(value) { return Err(Refusal::Malformed); }
+            self.has_host = true;
+        } else if name.eq_ignore_ascii_case(b"connection") {
+            if has_word(value, b"close") { self.wants_close = true; }
+        } else if name.eq_ignore_ascii_case(b"accept-encoding") {
+            self.codings.add(value);
+        } else if name.eq_ignore_ascii_case(b"if-none-match") {
+            if self.if_none_match.is_some() { self.has_two_conditions = true; }
+            self.if_none_match = Some(legible);
+        } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+            return Err(Refusal::Body);
+        } else if name.eq_ignore_ascii_case(b"content-length") {
+            return match ascii::number(value, u64::MAX) {
+                Some(0) => Ok(()),
+                Some(_) => Err(Refusal::Body),
+                None => Err(Refusal::Malformed),
+            };
+        }
+        Ok(())
+    }
+}
+
+/// Whether a list such as that of `Connection` has this word, in any case.
+#[total]
+fn has_word(list: &[u8], word: &[u8]) -> bool {
+    let mut rest = list;
+    loop {
+        let (item, others) = ascii::split_once(rest, b',');
+        if ascii::trim(item).eq_ignore_ascii_case(word) { return true; }
+        match others {
+            Some(others) => rest = others,
+            None => return false,
+        }
+    }
+}
+
+/// Reads a head that `scan` found complete. Its fields are read in one pass, and
+/// nothing is copied.
+#[total]
+pub fn parse<'a>(head: &'a [u8]) -> Result<Request<'a>, Refused<'a>> {
+    // A client may send an empty line after a request, which then comes before the next.
+    let head = match head.strip_prefix(b"\r\n") {
+        Some(rest) => rest,
+        None => head,
+    };
+    let unknown = Refused { why: Refusal::Malformed, line: None };
+    let Some((first, rest)) = line(head) else { return Err(unknown) };
+    let (method, after) = ascii::split_once(first, b' ');
+    let Some(after) = after else { return Err(unknown) };
+    let (target, version) = ascii::split_once(after, b' ');
+    let Some(version) = version else { return Err(unknown) };
+    let (Some(method), Some(target)) = (Word::new(method), Word::new(origin_form(target))) else {
+        return Err(unknown);
+    };
+    let known = match read_first(method.text(), target.text(), version) {
+        Ok(known) => known,
+        Err(why) => return Err(Refused { why, line: Some((method, target)) }),
+    };
+    match read_fields(rest) {
+        Ok(fields) => {
+            let is_old = version == b"HTTP/1.0";
+            if !fields.has_host && !is_old {
+                return Err(Refused { why: Refusal::Malformed, line: Some((method, target)) });
+            }
+            Ok(Request {
+                method: known,
+                target,
+                path: ascii::split_once(target.text(), b'?').0,
+                keeps_alive: !is_old && !fields.wants_close,
+                if_none_match: if fields.has_two_conditions { None } else { fields.if_none_match },
+                codings: fields.codings,
+            })
+        }
+        Err(why) => Err(Refused { why, line: Some((method, target)) }),
+    }
+}
+
+/// Checks the words of the first line.
+#[total]
+fn read_first(method: &[u8], target: &[u8], version: &[u8]) -> Result<Method, Refusal> {
+    if version != b"HTTP/1.1" && version != b"HTTP/1.0" {
+        let is_other = version.starts_with(b"HTTP/") && ascii::all_visible(version);
+        return Err(if is_other { Refusal::Version } else { Refusal::Malformed });
+    }
+    if !ascii::is_token(method) { return Err(Refusal::Malformed); }
+    let known = if method == b"GET" {
+        Method::Get
+    } else if method == b"HEAD" {
+        Method::Head
+    } else {
+        return Err(Refusal::Method);
+    };
+    if !target.starts_with(b"/") || ascii::find(target, b'#').is_some() { return Err(Refusal::Malformed); }
+    Ok(known)
+}
+
+/// Reads the fields up to the empty line after them.
+#[total]
+fn read_fields(text: &[u8]) -> Result<Fields<'_>, Refusal> {
+    let mut fields = Fields::new();
+    let mut rest = text;
+    for _ in 0..MAX_FIELDS + 1 {
+        let Some((field, after)) = line(rest) else { return Err(Refusal::Malformed) };
+        if field.is_empty() { return Ok(fields); }
+        fields.take(field)?;
+        rest = after;
+    }
+    Err(Refusal::TooLong)
+}
+
+#[cfg(test)]
+mod tests;

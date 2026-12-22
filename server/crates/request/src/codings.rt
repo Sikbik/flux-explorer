@@ -1,0 +1,104 @@
+//! `Accept-Encoding`: which compressed forms a client can read, and which it prefers.
+
+/// A form of a file that a client may ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coding {
+    Identity,
+    Gzip,
+    Brotli,
+}
+
+/// How much a client wants each form, in thousandths. Zero means that it can't read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Codings {
+    brotli: Option<u16>,
+    gzip: Option<u16>,
+    identity: Option<u16>,
+    /// `*` stands for whatever the list doesn't name.
+    others: Option<u16>,
+}
+
+impl Codings {
+    /// What a client accepts that says nothing: the file as it is.
+    #[total]
+    pub fn none() -> Codings { Codings { brotli: None, gzip: None, identity: None, others: None } }
+
+    /// Reads a field's value, which adds to what earlier fields said.
+    #[total]
+    pub(crate) fn add(&mut self, value: &[u8]) {
+        let mut rest = value;
+        loop {
+            let (item, others) = ascii::split_once(rest, b',');
+            let (name, weight) = ascii::split_once(item, b';');
+            let name = ascii::trim(name);
+            let weight = match weight {
+                Some(weight) => thousandths(ascii::trim(weight)),
+                None => 1_000,
+            };
+            if name.eq_ignore_ascii_case(b"br") {
+                self.brotli = Some(weight);
+            } else if name.eq_ignore_ascii_case(b"gzip") || name.eq_ignore_ascii_case(b"x-gzip") {
+                self.gzip = Some(weight);
+            } else if name.eq_ignore_ascii_case(b"identity") {
+                self.identity = Some(weight);
+            } else if name == b"*" {
+                self.others = Some(weight);
+            }
+            match others {
+                Some(others) => rest = others,
+                None => return,
+            }
+        }
+    }
+
+    /// The form to send of those that exist. The file itself always does, and it is
+    /// sent even to a client that refuses it, since that beats sending nothing.
+    #[total]
+    pub fn choose(&self, has_brotli: bool, has_gzip: bool) -> Coding
+        ensures exists {
+            (result ≡ types.Brotli → has_brotli ≡ true) × (result ≡ types.Gzip → has_gzip ≡ true)
+        }
+    {
+        let brotli = if has_brotli { wanted(self.brotli, self.others, 0) } else { 0 };
+        let gzip = if has_gzip { wanted(self.gzip, self.others, 0) } else { 0 };
+        // A client that doesn't mention the plain form can read it, but would rather not.
+        let identity = wanted(self.identity, self.others, 1);
+        if brotli > 0 && brotli >= gzip && brotli >= identity { return Coding::Brotli; }
+        if gzip > 0 && gzip >= identity { return Coding::Gzip; }
+        Coding::Identity
+    }
+}
+
+#[total]
+fn wanted(named: Option<u16>, others: Option<u16>, unnamed: u16) -> u16 {
+    match named {
+        Some(weight) => weight,
+        None => match others {
+            Some(weight) => weight,
+            None => unnamed,
+        },
+    }
+}
+
+/// The weight in `q=0.8`. One that can't be read counts as zero.
+#[total]
+fn thousandths(text: &[u8]) -> u16 {
+    let digits = match text {
+        [b'q' | b'Q', b'=', digits @ ..] => digits,
+        _ => return 0,
+    };
+    let (whole, part) = ascii::split_once(digits, b'.');
+    let part = match part {
+        Some(part) => part,
+        None => b"",
+    };
+    if part.len() > 3 { return 0; }
+    let mut value: u16 = 0;
+    for at in 0..3 {
+        let digit = if at < part.len() { part[at] } else { b'0' };
+        if !ascii::is_digit(digit) { return 0; }
+        value = value.saturating_mul(10).saturating_add(u16::from(digit - b'0'));
+    }
+    if whole == b"1" { return if value == 0 { 1_000 } else { 0 }; }
+    if whole == b"0" { value } else { 0 }
+}

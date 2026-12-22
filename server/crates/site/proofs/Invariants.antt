@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.site.crate.given use place_of-given
+from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌
+
+abbrev pub place_of {𝓁} : place_of-given {𝓁, _}
+place_of = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ length now.files.now);
+  loop-low-measure = λ now. now.high - now.low;
+}

@@ -1,0 +1,14 @@
+"""The web server of Flux Explorer.
+
+The Rattle toolchain is not part of this repository. By default it is taken from a checkout of
+fluxd-rattle beside this one, which pins and builds it. Point somewhere else with
+`--override_module=rattle=/path/to/rattle/rattle`.
+"""
+
+module(name = "flux_explorer_server")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../fluxd-rattle/.toolchain/rattle/rattle",
+)

@@ -1,0 +1,211 @@
+//! The event stream of the API, which the server follows once for all clients.
+//!
+//! It is asked for when the server starts and again whenever it is lost, with waits
+//! that grow while the API doesn't come back. The clients notice nothing but that no
+//! block arrives: their streams stay open.
+
+use crate::client::NEVER;
+use crate::{FEED, Server};
+use answer::Fault;
+use ascii::{Value, Word};
+use call::{Call, Order, Trouble, Went};
+use events::Splitter;
+use names::Names;
+use sockets::Interest;
+
+/// The data of one turn can't be more than this, since a turn has an end.
+const MAX_DATA: usize = 2 << 20;
+
+/// The server's own subscription to the events.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub(crate) struct Feed {
+    names: Names,
+    line: Option<Line>,
+    /// When to try again, if there is no line.
+    again_at: u64,
+    /// How long to wait after the next failure.
+    pause: u64,
+    /// How many addresses of the API didn't work lately.
+    attempt: usize,
+    /// Whether the log last said that the stream is open. At first it said nothing.
+    is_up: Option<bool>,
+}
+
+/// An open connection for the stream.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+struct Line {
+    call: Call,
+    name: u64,
+    told: Interest,
+    splitter: Splitter,
+    /// The head of the answer says that this is an event stream.
+    is_right: bool,
+    /// When the API has to have said something.
+    until: u64,
+}
+
+/// Why the stream is lost, for the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loss {
+    Unreachable,
+    Ended,
+    Silent,
+    NoStream,
+    Unusable,
+}
+
+impl Loss {
+    #[total]
+    fn text(self) -> &'static [u8] {
+        match self {
+            Loss::Unreachable => b"The API cannot be reached for its events. Trying again until it can.",
+            Loss::Ended => b"The event stream of the API has ended. Trying again until it is back.",
+            Loss::Silent => b"The event stream of the API went silent. Trying again until it is back.",
+            Loss::NoStream => b"The API gives no event stream. Trying again until it does.",
+            Loss::Unusable => b"The event stream of the API cannot be read. Trying again until it can.",
+        }
+    }
+}
+
+impl Feed {
+    #[total]
+    pub fn new(pause: u64) -> Feed {
+        Feed { names: Names::new(1, FEED), line: None, again_at: 0, pause, attempt: 0, is_up: None }
+    }
+}
+
+impl<'a> Server<'a> {
+    /// Asks for the stream if there is none and it is time to.
+    #[unconfined]
+    pub(crate) fn check_feed(&mut self) {
+        if let Some(line) = &self.feed.line {
+            if self.now >= line.until {
+                let loss = if line.call.is_connected() { Loss::Silent } else { Loss::Unreachable };
+                self.lose_feed(loss);
+            }
+            return;
+        }
+        if self.stop_by.is_some() || self.now < self.feed.again_at { return; }
+        let order = Order {
+            target: Word::fixed(b"/api/v1/events"), host: self.host, accept: Value::fixed(b"text/event-stream"),
+            takes_brotli: false, takes_gzip: false, if_none_match: None,
+        };
+        let address = match self.directory.address(self.feed.attempt) {
+            Some(address) => address,
+            None => {
+                self.feed.attempt = 0;
+                match self.directory.address(0) {
+                    Some(address) => address,
+                    None => return self.lose_feed(Loss::Unreachable),
+                }
+            }
+        };
+        let Ok(call) = Call::start(address, order.text()) else { return self.lose_feed(Loss::Unreachable) };
+        let Some((name, _)) = self.feed.names.claim() else { return };
+        let told = call.interest();
+        let is_added = self.poller.add(call.socket(), name, told).is_ok();
+        let until = self.now.saturating_add(self.limits.connect_time);
+        self.feed.line = Some(Line { call, name, told, splitter: Splitter::new(), is_right: false, until });
+        if !is_added { self.lose_feed(Loss::Unreachable); }
+    }
+
+    /// Reads what the API has sent, and gives the events to the clients.
+    #[unconfined]
+    pub(crate) fn turn_feed(&mut self, name: u64) {
+        let Some(mut line) = self.feed.line.take() else { return };
+        if line.name != name {
+            self.feed.line = Some(line);
+            return;
+        }
+        let (mut data, mut events) = (Vec::new(), Vec::new());
+        let went = line.call.advance(&mut self.buffer, &mut data, MAX_DATA);
+        let is_right = line.is_right || match line.call.answer() {
+            Some(answer) => {
+                let kind = match answer.kind {
+                    Some(kind) => kind.text(),
+                    None => b"",
+                };
+                if answer.status != 200 || !kind.starts_with(b"text/event-stream") {
+                    self.feed.line = Some(line);
+                    return self.lose_feed(Loss::NoStream);
+                }
+                true
+            }
+            None => false,
+        };
+        if is_right && !line.is_right {
+            line.is_right = true;
+            self.note_feed(true, b"The event stream of the API is open.");
+        }
+        let is_readable = line.splitter.feed(data.as_slice(), &mut events).is_ok();
+        let is_new = self.publish(events);
+        // Once there is data, the API is well.
+        if !data.is_empty() {
+            self.feed.pause = self.limits.retry_least;
+            self.feed.attempt = 0;
+        }
+        // It got a turn because it moved.
+        if line.call.is_connected() { line.until = self.now.saturating_add(self.limits.feed_silence); }
+        let loss = match went {
+            Went::On if is_readable => None,
+            Went::On | Went::Wrong(Trouble::Bad(Fault::Malformed | Fault::TooLarge)) => Some(Loss::Unusable),
+            Went::Wrong(Trouble::Unreachable) => Some(Loss::Unreachable),
+            Went::Done | Went::Wrong(_) => Some(Loss::Ended),
+        };
+        let wanted = line.call.interest();
+        let is_armed = wanted == line.told || self.poller.change(line.call.socket(), line.name, wanted).is_ok();
+        line.told = wanted;
+        self.feed.line = Some(line);
+        if let Some(loss) = loss {
+            self.lose_feed(loss);
+        } else if !is_armed {
+            self.lose_feed(Loss::Ended);
+        }
+        if is_new { self.wake_followers(); }
+    }
+
+    /// Keeps the events for the clients. After a break the API may tell the last block
+    /// again, which the clients know already.
+    fn publish(&mut self, events: Vec<events::Event>) -> bool {
+        let mut is_new = false;
+        for event in events {
+            let is_known = match self.hub.latest() {
+                Some(latest) => latest == event.text.as_slice(),
+                None => false,
+            };
+            if is_known { continue; }
+            self.hub.publish(event);
+            is_new = true;
+        }
+        is_new
+    }
+
+    /// Closes the line, if there is one, and plans the next try.
+    #[unconfined]
+    fn lose_feed(&mut self, loss: Loss) {
+        self.end_feed();
+        self.feed.attempt = self.feed.attempt.saturating_add(1);
+        self.feed.again_at = self.now.saturating_add(self.feed.pause);
+        let next = self.feed.pause.saturating_mul(2);
+        self.feed.pause = if next > self.limits.retry_most { self.limits.retry_most } else { next };
+        self.note_feed(false, loss.text());
+    }
+
+    /// Closes the line for good, unless a later check opens another.
+    #[unconfined]
+    pub(crate) fn end_feed(&mut self) {
+        if let Some(line) = self.feed.line.take() { self.feed.names.release(line.name); }
+        self.feed.again_at = NEVER;
+    }
+
+    /// Says in the log whether the stream is open, once for each change.
+    fn note_feed(&mut self, is_up: bool, text: &'static [u8]) {
+        if self.feed.is_up == Some(is_up) { return; }
+        self.feed.is_up = Some(is_up);
+        self.journal.notice(self.time, text);
+    }
+}

@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.call.crate.given use impl-Call-advance-given
+from RattleGenerated.Prelude use length, ◌≤◌
+
+abbrev pub impl-Call-advance {𝓁} : impl-Call-advance-given {𝓁, _}
+impl-Call-advance = record {
+  loop-self = λ now. length now.out.old ≤ now.most;
+}

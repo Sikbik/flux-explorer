@@ -1,0 +1,318 @@
+//! The server. One thread serves every client, and never waits for one of them.
+//!
+//! Linux says which connections are ready, and each of those gets a turn: it goes on
+//! until it would have to wait, or has had enough. So a client that is slow, silent or
+//! hostile costs a place and some memory, never the time of the others. `Limits` has
+//! the number of places, the bytes and the times.
+//!
+//! - `serve` reads the requests and sends the responses.
+//! - `relay` asks the API on behalf of the clients.
+//! - `pack` lets a second thread pack the API's answers with gzip, and keeps them.
+//! - `feed` follows the event stream of the API, once for all clients.
+//!
+//! Nothing here can panic, which the proof checks. A connection that is taken out of
+//! its place and not put back is closed, so a mistake in the logic would cost that
+//! connection alone.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod client;
+mod feed;
+mod limits;
+mod pack;
+mod relay;
+mod reply;
+mod serve;
+
+pub use limits::Limits;
+
+use ascii::Word;
+use client::{Client, NEVER, State};
+use directory::Directory;
+use events::Hub;
+use feed::Feed;
+use journal::Journal;
+use names::{KINDS, Names};
+use pack::Job;
+use press::Press;
+use relay::Fetch;
+use shelf::Shelf;
+use site::Site;
+use sockets::{Accepted, Event, Interest, Listener, Poller};
+use std::io;
+use std::os::linux;
+use std::time::{Instant, UNIX_EPOCH};
+
+// The kinds of names. The listener, the stop signal and the press have fixed names of the first kind.
+const DOOR: u64 = 0;
+const STOP: u64 = KINDS;
+const PRESS: u64 = 2 * KINDS;
+const CLIENT: u64 = 1;
+const CALL: u64 = 2;
+const FEED: u64 = 3;
+
+/// So many clients are accepted in one turn.
+const ACCEPTS: usize = 64;
+
+/// What the server works with.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub struct Parts<'a> {
+    pub site: &'a Site,
+    /// Where the API is.
+    pub directory: &'a Directory,
+    /// What the API is called in requests.
+    pub host: Word<'a>,
+    pub listener: Listener,
+    /// Where the log goes. Its owner keeps it open.
+    pub output: i32,
+    pub limits: Limits,
+}
+
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub struct Server<'a> {
+    site: &'a Site,
+    directory: &'a Directory,
+    host: Word<'a>,
+    limits: Limits,
+
+    poller: Poller,
+    door: Option<Listener>,
+    /// When clients are accepted again, if they aren't now.
+    door_opens: Option<u64>,
+
+    names: Names,
+    clients: Vec<Option<Client<'a>>>,
+    call_names: Names,
+    calls: Vec<Option<Fetch>>,
+    /// Some client may be waiting for the turn of its call.
+    has_queue: bool,
+    /// At least the bytes of the API's answers in memory.
+    held: usize,
+
+    press: Press,
+    /// What the press has now.
+    jobs: Vec<Job>,
+    last_job: u64,
+    shelf: Shelf,
+
+    feed: Feed,
+    hub: Hub,
+    beat_at: u64,
+
+    journal: Journal,
+    started: Instant,
+    /// Milliseconds since the start.
+    now: u64,
+    /// Seconds since 1970.
+    time: u64,
+    tick_at: u64,
+    /// The server is to end, at this time at the latest.
+    stop_by: Option<u64>,
+    buffer: [u8; 16_384],
+}
+
+impl<'a> Server<'a> {
+    #[unconfined]
+    pub fn new(parts: Parts<'a>) -> io::Result<Server<'a>> {
+        let Parts { site, directory, host, listener, output, limits } = parts;
+        let poller = Poller::new()?;
+        poller.add_listener(&listener, DOOR)?;
+        let press = Press::start()?;
+        poller.add_descriptor(press.descriptor(), PRESS)?;
+        let (mut clients, mut calls) = (Vec::new(), Vec::new());
+        for _ in 0..limits.clients { clients.push(None); }
+        for _ in 0..limits.calls { calls.push(None); }
+        let mut server = Server {
+            site, directory, host, limits, poller, door: Some(listener), door_opens: None,
+            names: Names::new(limits.clients, CLIENT), clients,
+            call_names: Names::new(limits.calls, CALL), calls, has_queue: false, held: 0,
+            press, jobs: Vec::new(), last_job: 0, shelf: Shelf::new(limits.shelf),
+            feed: Feed::new(limits.retry_least), hub: Hub::new(), beat_at: limits.beat_time,
+            journal: Journal::new(output), started: Instant::try_now()?, now: 0, time: 0, tick_at: 0, stop_by: None,
+            buffer: [0; 16_384],
+        };
+        server.read_clocks()?;
+        Ok(server)
+    }
+
+    /// Serves until something can be read from the descriptor `stop`, and then until the
+    /// responses under way are sent. A second message ends that at once.
+    #[unconfined]
+    pub fn run(&mut self, stop: i32) -> io::Result<()> {
+        self.poller.add_descriptor(stop, STOP)?;
+        let pause = u32::try_from(self.limits.tick).unwrap_or(1_000);
+        while !self.is_over() {
+            let count = self.poller.wait(pause)?;
+            self.read_clocks()?;
+            for index in 0..count {
+                if let Some(event) = self.poller.event(index) { self.take_event(event, stop); }
+            }
+            self.tick();
+            self.begin_queued();
+            self.journal.write(0);
+        }
+        for place in 0..self.clients.len() { self.drop_client(place); }
+        // The last lines may have to wait for their reader, but not for long.
+        for _ in 0..4 { if !self.journal.is_written() { self.journal.write(100); } }
+        Ok(())
+    }
+
+    #[unconfined]
+    fn read_clocks(&mut self) -> io::Result<()> {
+        let passed = Instant::try_now()?.saturating_duration_since(self.started);
+        self.now = passed.as_secs().saturating_mul(1_000).saturating_add(u64::from(passed.subsec_millis()));
+        // Without a calendar, only the dates are wrong.
+        if let Ok(passed) = UNIX_EPOCH.try_elapsed() { self.time = passed.as_secs(); }
+        Ok(())
+    }
+
+    fn is_over(&self) -> bool {
+        match self.stop_by {
+            Some(end) => self.now >= end || self.names.count() == 0,
+            None => false,
+        }
+    }
+
+    #[unconfined]
+    fn take_event(&mut self, event: Event, stop: i32) {
+        match event.token % KINDS {
+            CLIENT => if let Some(place) = self.names.place(event.token) {
+                if event.lost { self.drop_client(place); } else { self.turn(place, event.readable); }
+            },
+            CALL => if let Some(place) = self.call_names.place(event.token) { self.turn_call(place); },
+            FEED => self.turn_feed(event.token),
+            _ => if event.token == DOOR {
+                self.accept();
+            } else if event.token == STOP {
+                self.stop(stop);
+            } else if event.token == PRESS {
+                self.take_packed();
+            },
+        }
+    }
+
+    /// What has to happen at its time, even if no connection is ready.
+    #[unconfined]
+    fn tick(&mut self) {
+        if self.now >= self.beat_at {
+            self.beat_at = self.now.saturating_add(self.limits.beat_time);
+            self.hub.beat();
+            self.wake_followers();
+        }
+        if self.now < self.tick_at { return; }
+        self.tick_at = self.now.saturating_add(self.limits.tick);
+        let had_answers = self.held > 0;
+        self.held = self.count_held();
+        // The heap keeps large blocks for the next use. After a burst they go back to Linux.
+        if had_answers && self.held == 0 { std::alloc::release_kept(); }
+        self.check_clients();
+        self.check_calls();
+        self.check_feed();
+        if let Some(time) = self.door_opens {
+            if self.now >= time { self.set_door(None); }
+        }
+    }
+
+    /// Lets clients in, or keeps them waiting until some time.
+    #[unconfined]
+    fn set_door(&mut self, opens: Option<u64>) {
+        let Some(listener) = &self.door else { return };
+        let interest = if opens.is_none() { Interest::Read } else { Interest::Nothing };
+        if self.poller.change_listener(listener, DOOR, interest).is_ok() { self.door_opens = opens; }
+    }
+
+    /// Accepts who is waiting. If there is no place, whoever has done nothing for the
+    /// longest time has to leave, or else the new ones have to wait. Linux only says
+    /// that somebody is waiting, so nobody has to leave for a second one in a turn.
+    #[unconfined]
+    fn accept(&mut self) {
+        for turn in 0..ACCEPTS {
+            if self.names.is_full() {
+                if turn > 0 { return; }
+                if !self.make_room() {
+                    self.set_door(Some(self.now));
+                    return;
+                }
+            }
+            let Some(listener) = &self.door else { return };
+            match listener.accept() {
+                Accepted::Client(socket) => {
+                    let Some((name, place)) = self.names.claim() else { return };
+                    let until = self.now.saturating_add(self.limits.head_time);
+                    let client = Client::new(socket, name, self.now, until);
+                    if self.poller.add(&client.socket, name, Interest::Read).is_ok() {
+                        self.put_client(place, client);
+                    } else {
+                        self.names.release(name);
+                    }
+                }
+                Accepted::Later => return,
+                Accepted::Full => {
+                    self.set_door(Some(self.now.saturating_add(self.limits.full_pause)));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Closes the connection that has been idle for the longest time, if that is long
+    /// enough. One that is new has had no chance to say what it wants.
+    #[unconfined]
+    fn make_room(&mut self) -> bool {
+        let (mut chosen, mut least) = (None, NEVER);
+        for place in 0..self.clients.len() {
+            if let Some(Some(client)) = self.clients.get(place) {
+                if client.is_idle() && client.since < least {
+                    least = client.since;
+                    chosen = Some(place);
+                }
+            }
+        }
+        if self.now.saturating_sub(least) < self.limits.grace_time { return false; }
+        let Some(place) = chosen else { return false };
+        self.drop_client(place);
+        true
+    }
+
+    /// The program is told to end.
+    #[unconfined]
+    fn stop(&mut self, stop: i32) {
+        let mut message = [0; 128];
+        linux::read(stop.cast_unsigned(), &mut message);
+        if self.stop_by.is_some() {
+            self.stop_by = Some(self.now);
+            return;
+        }
+        self.stop_by = Some(self.now.saturating_add(self.limits.stop_time));
+        self.journal.notice(self.time, b"Stopping.");
+        self.door = None;
+        self.end_feed();
+        for place in 0..self.clients.len() {
+            let is_done = match self.clients.get(place) {
+                Some(Some(client)) => client.is_following() || (client.is_idle() && client.is_empty()),
+                _ => false,
+            };
+            if is_done { self.drop_client(place); }
+        }
+    }
+
+    /// Takes a client out of its place for its turn.
+    fn take_client(&mut self, place: usize) -> Option<Client<'a>> { self.clients.get_mut(place)?.take() }
+
+    #[unconfined]
+    fn put_client(&mut self, place: usize, client: Client<'a>) {
+        if let Some(slot) = self.clients.get_mut(place) { *slot = Some(client); }
+    }
+
+    #[unconfined]
+    fn drop_client(&mut self, place: usize) {
+        if let Some(client) = self.take_client(place) { self.part(client); }
+    }
+}
+
+#[cfg(test)]
+mod tests;

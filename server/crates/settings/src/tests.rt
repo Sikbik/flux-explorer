@@ -1,0 +1,116 @@
+#![dialect(Rust)]
+
+use super::*;
+
+const NOTHING: Given<'static> = Given { listen: None, root: None, api: None };
+
+fn settings(arguments: &[&'static [u8]], variables: Given<'static>) -> Settings
+    panics_only_if { ⊤ }
+{
+    match read(arguments, variables) {
+        Ok(Command::Serve(settings)) => settings,
+        _ => panic!(),
+    }
+}
+
+fn mistake(arguments: &[&'static [u8]], variables: Given<'static>) -> Mistake<'static>
+    panics_only_if { ⊤ }
+{
+    match read(arguments, variables) {
+        Err(mistake) => mistake,
+        Ok(_) => panic!(),
+    }
+}
+
+#[test]
+fn only_the_folder_has_no_default()
+    panics_only_if { ⊤ }
+{
+    let it = settings(&[b"--root", b"/site"], NOTHING);
+    assert!(it.root == b"/site".to_vec());
+    assert_eq!(it.listen.to_string().as_str(), "0.0.0.0:8080");
+    assert!(it.api.port == 8124 && it.api.text().text() == b"127.0.0.1:8124");
+    assert!(matches!(it.api.host, Host::Address(ip) if ip.to_string().as_str() == "127.0.0.1"));
+    assert_eq!(mistake(&[], NOTHING), Mistake::NoRoot);
+    assert_eq!(mistake(&[b"--root="], NOTHING), Mistake::NoRoot);
+}
+
+#[test]
+fn a_flag_wins_over_a_variable()
+    panics_only_if { ⊤ }
+{
+    let variables = Given { listen: Some(b"127.0.0.1:1"), root: Some(b"/a"), api: Some(b"10.0.0.2:5") };
+    let it = settings(&[], variables);
+    assert!(it.root == b"/a".to_vec() && it.listen.port() == 1 && it.api.port == 5);
+    let it = settings(&[b"--listen=[::1]:2", b"--root", b"/b"], variables);
+    assert!(it.root == b"/b".to_vec() && it.api.port == 5);
+    assert_eq!(it.listen.to_string().as_str(), "[::1]:2");
+}
+
+#[test]
+fn an_empty_variable_is_none()
+    panics_only_if { ⊤ }
+{
+    let it = settings(&[], Given { listen: Some(b""), root: Some(b"/a"), api: Some(b"") });
+    assert!(it.listen.port() == 8080 && it.api.port == 8124);
+    assert_eq!(mistake(&[], Given { listen: None, root: Some(b""), api: None }), Mistake::NoRoot);
+}
+
+#[test]
+fn an_api_can_have_a_name()
+    panics_only_if { ⊤ }
+{
+    for text in [b"fluxd:8124".as_slice(), b"http://fluxd:8124", b"http://fluxd:8124/", b"fluxd:8124/"] {
+        let it = settings(&[b"--root=x", b"--api", text], NOTHING);
+        assert!(matches!(&it.api.host, Host::Name(name) if name.as_str() == "fluxd"));
+        assert!(it.api.port == 8124 && it.api.text().text() == b"fluxd:8124");
+    }
+    let it = settings(&[b"--root=x", b"--api", b"http://[::1]:80"], NOTHING);
+    assert!(matches!(it.api.host, Host::Address(ip) if ip.to_string().as_str() == "::1"));
+}
+
+#[test]
+fn refuses_what_it_cannot_use()
+    panics_only_if { ⊤ }
+{
+    for text in [
+        b"".as_slice(), b"fluxd", b"fluxd:", b"fluxd:0", b"fluxd:65536", b"fluxd:1:2", b":8124", b"127.0.0.1", b"a b:1",
+        b"-a:1", b"fluxd:80/api", b"user@host:1", b"127.0.0.1:0", b"h\xc3\xa9:1",
+    ] {
+        assert_eq!(mistake(&[b"--root=x", b"--api", text], NOTHING), Mistake::Api(text));
+    }
+    for text in [b"".as_slice(), b"8080", b":8080", b"localhost:8080", b"0.0.0.0", b"0.0.0.0:65536", b"1.2.3:80", b"\xff"] {
+        assert_eq!(mistake(&[b"--root=x", b"--listen", text], NOTHING), Mistake::Listen(text));
+    }
+    assert_eq!(mistake(&[b"--root=x", b"--api=https://a:1"], NOTHING), Mistake::Secure(b"https://a:1"));
+}
+
+#[test]
+fn refuses_arguments_that_make_no_sense()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(mistake(&[b"serve"], NOTHING), Mistake::Unknown(b"serve"));
+    assert_eq!(mistake(&[b"--port=1"], NOTHING), Mistake::Unknown(b"--port=1"));
+    assert_eq!(mistake(&[b"--port", b"1"], NOTHING), Mistake::Unknown(b"--port"));
+    assert_eq!(mistake(&[b""], NOTHING), Mistake::Unknown(b""));
+    assert_eq!(mistake(&[b"--root"], NOTHING), Mistake::NoValue(b"--root"));
+    assert_eq!(mistake(&[b"--root=a", b"--root", b"b"], NOTHING), Mistake::Twice(b"--root"));
+}
+
+#[test]
+fn help_and_version_need_nothing_else()
+    panics_only_if { ⊤ }
+{
+    assert!(matches!(read(&[b"--help"], NOTHING), Ok(Command::ShowUsage)));
+    assert!(matches!(read(&[b"--root=x", b"-h"], NOTHING), Ok(Command::ShowUsage)));
+    assert!(matches!(read(&[b"--version"], NOTHING), Ok(Command::ShowVersion)));
+    assert!(matches!(read(&[b"-V"], NOTHING), Ok(Command::ShowVersion)));
+}
+
+#[test]
+fn mistakes_are_shown_without_strange_bytes()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(Mistake::Unknown(b"a b\n\x1b").to_string().as_str(), "\"a b??\" isn't an option.");
+    assert_eq!(Mistake::Listen(b"").to_string().as_str(), "An empty text isn't an address to listen on, such as 0.0.0.0:8080.");
+}

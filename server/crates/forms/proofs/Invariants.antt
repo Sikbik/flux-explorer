@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.forms.crate.given use has_item-given, tags-first-given, tags-matches-given, tags-question-given
+from RattleGenerated.Prelude use length, ⊤, ◌≤◌
+
+abbrev pub has_item {𝓁} : has_item-given {𝓁, _}
+has_item = record {
+  loop-name = λ _. ⊤;
+  loop-name-measure = λ now. length now.rest;
+}
+
+abbrev pub tags-first {𝓁} : tags-first-given {𝓁, _}
+tags-first = record {
+  loop-start = λ now. length now.start.now ≤ length now.list.now;
+  loop-start-measure = λ now. length now.start;
+}
+
+abbrev pub tags-matches {𝓁} : tags-matches-given {𝓁, _}
+tags-matches = record {
+  loop-rest = λ _. ⊤;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub tags-question {𝓁} : tags-question-given {𝓁, _}
+tags-question = record {
+  loop-rest = λ _. ⊤;
+  loop-rest-measure = λ now. length now.rest;
+}

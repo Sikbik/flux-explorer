@@ -1,0 +1,43 @@
+//! How one thread wakes another that waits for sockets.
+
+use crate::descriptor;
+use std::io;
+use std::os::linux;
+
+const EFD_NONBLOCK_CLOEXEC: u32 = 0x8_0800;
+
+/// A descriptor (`eventfd`) that a `Poller` finds ready to read once somebody has rung.
+/// Any number of rings before the next `silence` are one.
+pub struct Bell {
+    descriptor: u32,
+}
+
+impl Drop for Bell {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self) {
+        unsafe { linux::close(self.descriptor) };
+    }
+}
+
+impl Bell {
+    #[unconfined]
+    pub fn new() -> io::Result<Bell> {
+        Ok(Bell { descriptor: descriptor(linux::eventfd2(0, EFD_NONBLOCK_CLOEXEC))? })
+    }
+
+    /// For `Poller::add_descriptor`.
+    pub fn descriptor(&self) -> i32 { self.descriptor.cast_signed() }
+
+    /// It fails only if there were very many rings already, and then one more changes nothing.
+    #[unconfined]
+    pub fn ring(&self) {
+        let _ = linux::write(self.descriptor, &1_u64.to_le_bytes());
+    }
+
+    #[unconfined]
+    pub fn silence(&self) {
+        let _ = linux::read(self.descriptor, &mut [0; 8]);
+    }
+}

@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, refl, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+
+-- `0` to `9`.
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+-- A letter in either case.
+abbrev pub is_letter : ℕ → Bool
+is_letter byte = (leb 97 byte && leb byte 122) || (leb 65 byte && leb byte 90)
+
+-- `!` to `~`.
+abbrev pub is_visible : ℕ → Bool
+is_visible byte = leb 33 byte && leb byte 126
+
+-- Printed characters, spaces, tabs and the bytes past ASCII.
+abbrev pub is_field_byte : ℕ → Bool
+is_field_byte byte = is_visible byte || eqb byte 32 || eqb byte 9 || leb 128 byte
+
+abbrev pub all_visible : List ℕ → Bool
+all_visible [] = true
+all_visible (byte ∷ rest) = is_visible byte && all_visible rest
+
+abbrev pub is_field_value : List ℕ → Bool
+is_field_value [] = true
+is_field_value (byte ∷ rest) = is_field_byte byte && is_field_value rest
+
+-- A value that passed can't end its line, so it can't start another field.
+pub no_line_ends : (is_field_byte 13 ≡ false) × (is_field_byte 10 ≡ false) × (is_field_byte 0 ≡ false)
+no_line_ends = (refl, refl, refl)
+
+-- What is visible can't end a request line's word either.
+pub no_spaces : (is_visible 32 ≡ false) × (is_visible 13 ≡ false) × (is_visible 10 ≡ false)
+no_spaces = (refl, refl, refl)

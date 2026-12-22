@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "request",
+    deps = [
+        "//crates/ascii",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "request_test",
+    size = "small",
+    crate = ":request",
+)

@@ -1,0 +1,33 @@
+-- RFC 1952: what a gzip member decodes to, and the most bytes that one of `pack` takes.
+
+pub mod Crc32
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.common.specs.Claims use deflate_bound
+from Rattle.format.specs.Bytes use ByteParser, little_endian
+from Rattle.format.specs.Deflate use inflate
+from Rattle.format.specs.Parser use all_of, expect, next, pure, times, ◌>>=◌, ◌>>◌
+from Rattle.gzip.specs.Crc32 use crc32
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+
+-- A member without optional fields, since `pack` writes none.
+abbrev pub member : ByteParser (List ℕ)
+member = do
+  -- ID1, ID2, CM for deflate, and FLG
+  expect [ 0x1f, 0x8b, 8, 0 ]
+  -- MTIME, XFL and OS, which say nothing about the text
+  times 6 next
+  text ← inflate
+  expect (little_endian 4 (crc32 text))
+  -- ISIZE, the length's low 32 bits
+  expect (little_endian 4 (length text))
+  pure text
+
+unfoldable pub gunzip : List ℕ → Option (List ℕ)
+gunzip = all_of member
+
+-- The fields around the stream take 18 bytes.
+abbrev pub most : ℕ → ℕ
+most n = 18 + deflate_bound n

@@ -1,0 +1,4 @@
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.webpath.specs use is_all_plain, never_leaves, run_push
+
+pub ruleset default_tactic = (auto, run_push, never_leaves, is_all_plain)

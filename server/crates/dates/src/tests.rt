@@ -1,0 +1,74 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn http(seconds: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_http(&mut out, seconds);
+    out
+}
+
+fn log(seconds: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_log(&mut out, seconds);
+    out
+}
+
+// The expected texts are from `date -u -d @SECONDS`.
+#[test]
+fn known_times()
+    panics_only_if { ⊤ }
+{
+    assert!(http(0) == b"Thu, 01 Jan 1970 00:00:00 GMT".to_vec());
+    assert!(http(784_111_777) == b"Sun, 06 Nov 1994 08:49:37 GMT".to_vec());
+    assert!(http(951_782_399) == b"Mon, 28 Feb 2000 23:59:59 GMT".to_vec());
+    assert!(http(951_782_400) == b"Tue, 29 Feb 2000 00:00:00 GMT".to_vec());
+    assert!(http(951_868_800) == b"Wed, 01 Mar 2000 00:00:00 GMT".to_vec());
+    assert!(http(1_735_689_599) == b"Tue, 31 Dec 2024 23:59:59 GMT".to_vec());
+    assert!(http(1_735_689_600) == b"Wed, 01 Jan 2025 00:00:00 GMT".to_vec());
+    assert!(http(4_107_542_400) == b"Mon, 01 Mar 2100 00:00:00 GMT".to_vec());
+    assert!(log(1_797_904_628) == b"2026-12-22T01:57:08Z".to_vec());
+}
+
+#[test]
+fn the_last_time_is_the_end_of_9999()
+    panics_only_if { ⊤ }
+{
+    assert!(log(LAST) == b"9999-12-31T23:59:59Z".to_vec());
+    assert!(log(u64::MAX) == b"9999-12-31T23:59:59Z".to_vec());
+}
+
+/// Walks through every day until the year 2400 and counts along.
+#[test]
+fn every_day_follows_the_one_before()
+    panics_only_if { ⊤ }
+{
+    let mut last = civil(0);
+    let mut day: u64 = 1;
+    while day < 157_054 {
+        let next = civil(day * 86_400);
+        assert_eq!(next.weekday, (last.weekday + 1) % 7);
+        if next.day == 1 {
+            let is_leap = last.year % 4 == 0 && (last.year % 100 != 0 || last.year % 400 == 0);
+            let length = match last.month {
+                2 => if is_leap { 29 } else { 28 },
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            };
+            assert_eq!(last.day, length);
+            if next.month == 1 {
+                assert_eq!(last.month, 12);
+                assert_eq!(next.year, last.year + 1);
+            } else {
+                assert_eq!(next.month, last.month + 1);
+                assert_eq!(next.year, last.year);
+            }
+        } else {
+            assert_eq!(next.day, last.day + 1);
+            assert_eq!(next.month, last.month);
+            assert_eq!(next.year, last.year);
+        }
+        last = next;
+        day += 1;
+    }
+}

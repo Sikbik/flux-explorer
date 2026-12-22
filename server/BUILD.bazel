@@ -1,0 +1,6 @@
+# `bazel build //:flux_explorer` checks every proof and builds the server.
+alias(
+    name = "flux_explorer",
+    actual = "//crates/flux_explorer",
+    visibility = ["//visibility:public"],
+)

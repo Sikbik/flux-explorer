@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≡◌, ◌∷◌, []
+from native.List use get_elem?, set
+from native.Nat use le_of_suc-le-suc, not-suc-le-zero
+from Prim.Native.Nat use suc, zero
+from std.Option use Option, some
+from std.Path use refl
+
+-- A place that got a new name has that name.
+pub read_replaced : (l : List (Option ℕ)) (i : ℕ) (it : Option ℕ) → i < length l → get_elem? (set l i it) i ≡ some it
+read_replaced [] i it inside = absurd (not-suc-le-zero inside)
+read_replaced (x ∷ xs) zero it inside = refl
+read_replaced (x ∷ xs) (suc i) it inside = read_replaced xs i it (le_of_suc-le-suc inside)
+
+pub ruleset default_tactic = (with_elements, read_replaced)

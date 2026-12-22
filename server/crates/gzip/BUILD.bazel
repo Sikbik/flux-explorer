@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "gzip",
+    deps = [
+        "@rattle//examples/zlib/bytes",
+        "@rattle//examples/zlib/common",
+        "@rattle//examples/zlib/deflate",
+        "@rattle//examples/zlib/format",
+        # Only the tests use this one.
+        "@rattle//examples/zlib/inflate",
+        "@rattle//examples/zlib/lemmas",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "gzip_test",
+    size = "small",
+    crate = ":gzip",
+)

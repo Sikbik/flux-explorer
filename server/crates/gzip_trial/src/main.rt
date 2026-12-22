@@ -1,0 +1,35 @@
+//! A trial of the `gzip` crate, for other tools to check.
+//!
+//! `gzip_trial` packs standard input to standard output. `gzip_trial ROUNDS` packs it that many times
+//! instead, and prints both sizes and the times of the fastest round, in microseconds.
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+use std::env;
+use std::hint::black_box;
+use std::io::{self, Read, Write};
+use std::time::Instant;
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    let mut text = Vec::new();
+    if io::stdin().read_to_end(&mut text).is_err() {
+        return 1;
+    }
+    let Some(rounds) = env::args().nth(1) else {
+        return if io::stdout().write_all(&gzip::pack(&text)).is_ok() { 0 } else { 1 };
+    };
+    let rounds: u32 = rounds.parse().unwrap_or(1);
+    let (mut fastest, mut fastest_sum, mut packed, mut sum) = (u128::MAX, u128::MAX, 0, 0);
+    for _ in 0..rounds {
+        let start = Instant::now();
+        packed = gzip::pack(black_box(&text)).len();
+        fastest = fastest.min(start.elapsed().as_micros());
+        let start = Instant::now();
+        sum = gzip::crc32(black_box(&text));
+        fastest_sum = fastest_sum.min(start.elapsed().as_micros());
+    }
+    println!("{} to {packed} bytes in {fastest} us, of which {fastest_sum} us for the CRC-32, {sum:08x}", text.len());
+    0
+}

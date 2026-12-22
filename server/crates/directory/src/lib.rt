@@ -1,0 +1,49 @@
+//! Where the API is now.
+//!
+//! In a cluster the API has a name, and the address behind it can change while the
+//! server runs. Looking a name up may take seconds, so a thread of its own does it
+//! again and again, and the server only reads the last result.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::io;
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::Mutex;
+
+/// The most addresses of one name that are kept.
+const MAX_ADDRESSES: usize = 8;
+
+/// The addresses of the API, in the order in which to try them.
+#[derive(Drop)]
+pub struct Directory {
+    known: Mutex<Vec<SocketAddr>>,
+}
+
+impl Directory {
+    /// A directory that knows these addresses, or none for now.
+    pub fn new(known: Vec<SocketAddr>) -> Directory { Directory { known: Mutex::new(known) } }
+
+    /// The address to try after so many others didn't work.
+    pub fn address(&self, attempt: usize) -> Option<SocketAddr> { self.known.lock().get(attempt).copied() }
+
+    fn is_empty(&self) -> bool { self.known.lock().is_empty() }
+
+    /// Looks the name up once. If that fails, the last addresses stay, since a name
+    /// server that is down doesn't mean that the API is.
+    #[unconfined]
+    pub fn refresh(&self, name: &str, port: u16) -> io::Result<()> {
+        let mut found = Vec::new();
+        for address in (name, port).to_socket_addrs()? {
+            if found.len() < MAX_ADDRESSES { found.push(address); }
+        }
+        if found.is_empty() { return Err(io::Error::from(io::ErrorKind::NotFound)); }
+        *self.known.lock() = found;
+        Ok(())
+    }
+
+    /// Whether the next look-up shouldn't wait as long as usual.
+    pub fn is_urgent(&self) -> bool { self.is_empty() }
+}
+
+#[cfg(test)]
+mod tests;

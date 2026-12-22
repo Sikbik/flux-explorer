@@ -1,0 +1,160 @@
+#![dialect(Rust)]
+
+use super::*;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::PathBuf;
+
+fn entry(name: &[u8], bytes: &[u8]) -> (Vec<u8>, Vec<u8>) { (name.to_vec(), bytes.to_vec()) }
+
+fn sample() -> Site
+    panics_only_if { ⊤ }
+{
+    let entries = vec![
+        entry(b"robots.txt", b"all"), entry(b"assets/app-1.js.gz", b"gzip"), entry(b"index.html", b"page"),
+        entry(b"assets/app-1.js", b"plain"), entry(b"assets/app-1.js.br", b"brotli"), entry(b"favicon.svg", b"<svg/>"),
+        entry(b"data.tar.gz", b"alone"), entry(b"index.html.gz", b"page gzip"), entry(b"assets/globe.bin", b"\x00\x01"),
+    ];
+    Site::new(entries).unwrap()
+}
+
+fn accepting(text: &'static [u8]) -> request::Codings
+    panics_only_if { ⊤ }
+{
+    let mut head = b"GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: ".to_vec();
+    head.extend_from_slice(text);
+    head.extend_from_slice(b"\r\n\r\n");
+    match request::parse(head.as_slice()) {
+        Ok(request) => request.codings,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+fn finds_files_by_their_whole_name()
+    panics_only_if { ⊤ }
+{
+    let site = sample();
+    assert_eq!(site.len(), 6);
+    for name in [b"robots.txt".as_slice(), b"assets/app-1.js", b"index.html", b"favicon.svg", b"data.tar.gz"] {
+        assert!(site.find(name).unwrap().name() == name);
+    }
+    for name in [b"robots".as_slice(), b"assets", b"assets/", b"app-1.js", b"assets/app-1.js.gz", b"Robots.txt", b"", b"../x"] {
+        assert!(site.find(name).is_none());
+    }
+}
+
+#[test]
+fn unknown_pages_belong_to_the_app_and_unknown_files_are_missing()
+    panics_only_if { ⊤ }
+{
+    let site = sample();
+    assert!(matches!(site.look_up(b""), Found::File(file) if file.name() == b"index.html"));
+    assert!(matches!(site.look_up(b"robots.txt"), Found::File(_)));
+    for path in [b"blocks".as_slice(), b"tx/ab12", b"address/t1abc", b"nodes/10.0.0.1:16127", b"tx/"] {
+        assert!(matches!(site.look_up(path), Found::App(file) if file.name() == b"index.html"));
+    }
+    for path in [b"assets/app-0.js".as_slice(), b"wp-login.php", b"a/b.html", b"favicon.ico"] {
+        assert!(matches!(site.look_up(path), Found::Missing));
+    }
+}
+
+#[test]
+fn sends_the_form_that_a_client_can_read()
+    panics_only_if { ⊤ }
+{
+    let site = sample();
+    let app = site.find(b"assets/app-1.js").unwrap();
+    assert!(app.varies() && app.is_hashed());
+    let (form, coding) = app.form(&accepting(b"gzip, br"));
+    assert!(form.bytes == b"brotli".to_vec() && coding == Coding::Brotli);
+    let (form, coding) = app.form(&accepting(b"gzip"));
+    assert!(form.bytes == b"gzip".to_vec() && coding == Coding::Gzip);
+    let (form, coding) = app.form(&accepting(b"deflate"));
+    assert!(form.bytes == b"plain".to_vec() && coding == Coding::Identity);
+
+    // This one has no brotli form.
+    let page = site.index();
+    assert!(page.varies() && !page.is_hashed());
+    let (form, coding) = page.form(&accepting(b"gzip, br"));
+    assert!(form.bytes == b"page gzip".to_vec() && coding == Coding::Gzip);
+    let icon = site.find(b"favicon.svg").unwrap();
+    assert!(!icon.varies());
+    assert!(icon.form(&accepting(b"gzip, br")).1 == Coding::Identity);
+}
+
+#[test]
+fn a_site_needs_an_index()
+    panics_only_if { ⊤ }
+{
+    assert!(matches!(Site::new(vec![entry(b"a.html", b"")]), Err(NoIndex)));
+    assert!(matches!(Site::new(Vec::new()), Err(NoIndex)));
+    assert!(Site::new(vec![entry(b"index.html", b"")]).is_ok());
+}
+
+#[test]
+fn types_of_files()
+    panics_only_if { ⊤ }
+{
+    let known: [(&[u8], &[u8]); 14] = [
+        (b"index.html", b"text/html; charset=utf-8"), (b"a.js", b"text/javascript; charset=utf-8"),
+        (b"a.css", b"text/css; charset=utf-8"), (b"a.json", b"application/json"), (b"a.svg", b"image/svg+xml"),
+        (b"a.png", b"image/png"), (b"a.jpg", b"image/jpeg"), (b"a.webp", b"image/webp"), (b"a.woff2", b"font/woff2"),
+        (b"a.wasm", b"application/wasm"), (b"a.txt", b"text/plain; charset=utf-8"), (b"a.ico", b"image/x-icon"),
+        (b"a.bin", b"application/octet-stream"), (b"LICENSE", b"application/octet-stream"),
+    ];
+    for (name, kind) in known { assert!(kind_of(name).text() == kind); }
+}
+
+#[test]
+fn tags_tell_versions_apart()
+    panics_only_if { ⊤ }
+{
+    let one = Form::new(b"one".to_vec());
+    let same = Form::new(b"one".to_vec());
+    let other = Form::new(b"two".to_vec());
+    let tag = one.etag().text();
+    assert!(tag == same.etag().text() && tag != other.etag().text());
+    assert_eq!(tag.len(), 20);
+    assert!(tag.starts_with(b"\"") && tag.ends_with(b"-3\""));
+}
+
+#[unconfined]
+fn scratch(name: &str) -> PathBuf
+    panics_only_if { ⊤ }
+{
+    PathBuf::from(std::env::var("TEST_TMPDIR").unwrap()).as_path().join(name)
+}
+
+#[test]
+#[unconfined]
+fn loads_plain_files_and_nothing_else()
+    panics_only_if { ⊤ }
+{
+    let outside = scratch("outside.txt");
+    fs::write(&outside, b"secret").unwrap();
+    let root = scratch("site");
+    let root = root.as_path();
+    fs::create_dir_all(root.join("assets/deep")).unwrap();
+    fs::write(root.join("index.html"), b"page").unwrap();
+    fs::write(root.join("assets/a.js"), b"script").unwrap();
+    fs::write(root.join("assets/deep/b.bin"), b"\x00\xff").unwrap();
+    fs::write(root.join(".env"), b"hidden").unwrap();
+    symlink(&outside, root.join("link.txt")).unwrap();
+    symlink(root, root.join("loop")).unwrap();
+    let site = Site::new(match load(root) {
+        Ok(entries) => entries,
+        Err(_) => panic!(),
+    }).unwrap();
+    assert_eq!(site.len(), 3);
+    assert!(site.find(b"assets/deep/b.bin").unwrap().plain.bytes == b"\x00\xff".to_vec());
+    assert!(site.find(b"link.txt").is_none() && site.find(b".env").is_none());
+}
+
+#[test]
+#[unconfined]
+fn a_folder_that_is_not_there_is_an_error()
+    panics_only_if { ⊤ }
+{
+    assert!(matches!(load(scratch("missing").as_path()), Err(LoadError::Io(name, _)) if name.is_empty()));
+}

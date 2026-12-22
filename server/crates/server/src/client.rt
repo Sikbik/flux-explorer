@@ -1,0 +1,292 @@
+//! One client's connection, and what it is doing.
+
+use ascii::Word;
+use request::Method;
+use shelf::Packed;
+use sockets::{Interest, Socket};
+use std::rc::Rc;
+
+/// A time that never comes.
+pub(crate) const NEVER: u64 = u64::MAX;
+
+/// A connection from a browser or a proxy.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub(crate) struct Client<'a> {
+    pub socket: Socket,
+    pub name: u64,
+    /// What the poller was last told to look for.
+    pub told: Interest,
+    /// What has arrived. The first `used` bytes are done with.
+    pub input: Vec<u8>,
+    pub used: usize,
+    /// There is no end of a head before this place, counted from `used`.
+    pub scanned: usize,
+    pub state: State<'a>,
+    /// When it began what it does now: the state, or the request that it is sending.
+    pub since: u64,
+    /// When that ends, whatever happens.
+    pub until: u64,
+    /// The request that is being answered, until its line is in the log.
+    pub asked: Option<Asked>,
+    /// Its turn ended early, so there may be more to do at once.
+    pub is_eager: bool,
+}
+
+#[derive(Drop)]
+pub(crate) enum State<'a> {
+    /// Waits for a request, or for the rest of one.
+    Reading,
+    /// Waits for the answer of the API.
+    Waiting(Errand),
+    /// Waits until that answer is packed.
+    Packing(Packing),
+    Sending(Sending<'a>),
+    /// Gets each event as it comes.
+    Following(Following),
+    /// Has got the last response. What still arrives is thrown away, so that Linux
+    /// doesn't cut the connection before the client has read that response.
+    Draining,
+}
+
+/// How a client wants its response, whatever that is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Manner {
+    /// It asked for the head alone.
+    pub is_head: bool,
+    /// The connection ends after this response.
+    pub closes: bool,
+}
+
+/// What is asked of the API for a client.
+#[derive(Drop)]
+pub(crate) struct Errand {
+    pub purpose: Purpose,
+    pub manner: Manner,
+    pub wish: Wish,
+    /// The call that brings the answer, once it has its turn.
+    pub call: Option<u64>,
+    /// The call of another client that brings the same, if there is one.
+    pub behind: Option<u64>,
+    /// It has waited for such a call in vain, and won't do that again.
+    pub is_alone: bool,
+    /// The tag of the version that the server has or will have soon. The API was asked
+    /// whether that is current.
+    pub hint: Option<Vec<u8>>,
+}
+
+impl Errand {
+    #[total]
+    pub fn new(purpose: Purpose, manner: Manner, wish: Wish) -> Errand {
+        Errand { purpose, manner, wish, call: None, behind: None, is_alone: false, hint: None }
+    }
+}
+
+/// The parts of a request that the answer depends on.
+#[derive(Drop)]
+pub(crate) struct Wish {
+    /// The path with the query, as the client sent them.
+    pub target: Vec<u8>,
+    /// Its `If-None-Match`.
+    pub condition: Option<Vec<u8>>,
+    pub takes_brotli: bool,
+    pub takes_gzip: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// The client gets the answer.
+    Relay,
+    /// The client only wants to know whether there is one.
+    Probe,
+}
+
+/// An answer that the press has now, and what else its response will say.
+#[derive(Drop)]
+pub(crate) struct Packing {
+    pub job: u64,
+    pub manner: Manner,
+    pub terms: Terms,
+}
+
+/// What the API says about keeping an answer.
+#[derive(Clone, Drop)]
+pub(crate) struct Terms {
+    /// Its `Cache-Control`.
+    pub cache: Option<Vec<u8>>,
+    /// Its `Vary`, with what the packed form adds.
+    pub vary: Vec<u8>,
+}
+
+/// A response on its way.
+#[derive(Drop)]
+pub(crate) struct Sending<'a> {
+    pub status: u16,
+    pub head: Vec<u8>,
+    pub body: Payload<'a>,
+    /// So many bytes are gone, those of the head first.
+    pub sent: usize,
+    pub closes: bool,
+}
+
+#[derive(Drop)]
+pub(crate) enum Payload<'a> {
+    Nothing,
+    /// A file of the site.
+    Kept(&'a [u8]),
+    /// An answer of the API, or an error.
+    Own(Vec<u8>),
+    /// A packed answer. Others may be getting the same, and the shelf may have it too.
+    Packed(Rc<Packed>),
+}
+
+impl Payload<'_> {
+    #[total]
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Payload::Nothing => &[],
+            Payload::Kept(bytes) => *bytes,
+            Payload::Own(bytes) => bytes.as_slice(),
+            Payload::Packed(answer) => answer.body.as_slice(),
+        }
+    }
+}
+
+impl Sending<'_> {
+    /// What is left of the head and of the body.
+    #[total]
+    pub fn left(&self) -> (&[u8], &[u8]) {
+        let body = self.body.bytes();
+        match self.head.get(self.sent..) {
+            Some(head) => (head, body),
+            None => (&[], body.get(self.body_sent() as usize..).unwrap_or(&[])),
+        }
+    }
+
+    /// How much of the body is gone.
+    #[total]
+    pub fn body_sent(&self) -> u64 { self.sent.saturating_sub(self.head.len()) as u64 }
+}
+
+/// Where a follower of the events is.
+#[derive(Drop)]
+pub(crate) struct Following {
+    /// The head of the response and the last block, which come before the live events.
+    pub start: Vec<u8>,
+    /// The size of the head alone.
+    pub head: usize,
+    /// The event to send after that.
+    pub next: u64,
+    /// So many bytes are gone, of the start or else of that event.
+    pub sent: usize,
+    /// All that this client got, with the head.
+    pub total: u64,
+}
+
+/// What the log will say about a request.
+#[derive(Drop)]
+pub(crate) struct Asked {
+    pub method: Vec<u8>,
+    pub target: Vec<u8>,
+    /// When it was read.
+    pub at: u64,
+}
+
+/// The log shows no more than this of a word.
+const MAX_SHOWN: usize = 1_025;
+
+#[total]
+fn shown(word: Word<'_>) -> Vec<u8> {
+    let text = word.text();
+    text.get(..MAX_SHOWN).unwrap_or(text).to_vec()
+}
+
+impl Asked {
+    #[total]
+    pub fn new(method: Word<'_>, target: Word<'_>, at: u64) -> Asked {
+        Asked { method: shown(method), target: shown(target), at }
+    }
+
+    #[total]
+    pub fn of(method: Method, target: Word<'_>, at: u64) -> Asked {
+        let method: Word<'static> = match method {
+            Method::Get => Word::fixed(b"GET"),
+            Method::Head => Word::fixed(b"HEAD"),
+        };
+        Asked::new(method, target, at)
+    }
+}
+
+impl<'a> Client<'a> {
+    pub fn new(socket: Socket, name: u64, since: u64, until: u64) -> Client<'a> {
+        Client {
+            socket, name, told: Interest::Read, input: Vec::new(), used: 0, scanned: 0, state: State::Reading, since,
+            until, asked: None, is_eager: false,
+        }
+    }
+
+    /// What to wait for before the next turn.
+    #[total]
+    pub fn interest(&self) -> Interest {
+        if self.is_eager { return Interest::Both; }
+        match &self.state {
+            State::Reading | State::Draining => Interest::Read,
+            State::Waiting(_) | State::Packing(_) => Interest::Nothing,
+            State::Sending(_) => Interest::Write,
+            State::Following(_) => Interest::of(true, self.until != NEVER),
+        }
+    }
+
+    /// Whether the connection could be closed without losing a response: the client has
+    /// sent no request yet, or has its last response.
+    #[total]
+    pub fn is_idle(&self) -> bool { matches!(self.state, State::Reading | State::Draining) }
+
+    #[total]
+    pub fn is_following(&self) -> bool { matches!(self.state, State::Following(_)) }
+
+    /// Whether it waits for a call that hasn't begun.
+    #[total]
+    pub fn is_queued(&self) -> bool {
+        matches!(&self.state, State::Waiting(errand) if errand.call.is_none() && errand.behind.is_none())
+    }
+
+    /// Whether it waits for what this call brings to another client.
+    #[total]
+    pub fn is_behind(&self, call: u64) -> bool {
+        matches!(&self.state, State::Waiting(errand) if errand.behind == Some(call))
+    }
+
+    /// Whether it waits for what the press makes of this job.
+    #[total]
+    pub fn needs(&self, job: u64) -> bool { matches!(&self.state, State::Packing(packing) if packing.job == job) }
+
+    /// The bytes of the API's answer that it holds. Of a packed one, which is in memory only
+    /// once, everyone who has it holds a share.
+    #[total]
+    pub fn holds(&self) -> usize {
+        match &self.state {
+            State::Sending(Sending { body: Payload::Own(bytes), .. }) => bytes.len(),
+            State::Sending(Sending { body: Payload::Packed(answer), .. }) => {
+                answer.body.len().checked_div(Rc::strong_count(answer)).unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+
+    /// What has arrived and isn't done with.
+    #[total]
+    pub fn unread(&self) -> &[u8] { self.input.get(self.used..).unwrap_or(&[]) }
+
+    #[total]
+    pub fn is_empty(&self) -> bool { self.unread().is_empty() }
+
+    /// Forgets the requests that are done with.
+    #[total]
+    pub fn compact(&mut self) {
+        if self.used == 0 { return; }
+        if self.used >= self.input.len() { self.input = Vec::new(); } else { self.input.drain(..self.used); }
+        self.used = 0;
+    }
+}

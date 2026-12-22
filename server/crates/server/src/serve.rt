@@ -1,0 +1,386 @@
+//! The turns of the clients: reading requests, and sending responses and events.
+
+use crate::Server;
+use crate::client::{Asked, Client, Manner, NEVER, Payload, State};
+use crate::reply::{self, Problem};
+use ascii::{Value, Word};
+use events::Held;
+use journal::Entry;
+use request::{Coding, MAX_HEAD, Method, Refusal, Refused, Request, Scan};
+use response::{Cache, Head, Length};
+use site::{File, Found};
+use sockets::Moved;
+
+/// So many steps in one turn. Then other clients come first.
+const STEPS: usize = 64;
+/// The status in the log for a client that left before it got an answer, as in nginx.
+const CLIENT_LEFT: u16 = 499;
+
+/// What came of a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// There may be more to do.
+    On,
+    /// Nothing more can be done until something happens.
+    Rest,
+    /// The connection is to be closed.
+    Over,
+}
+
+impl<'a> Server<'a> {
+    /// Lets a client go on as far as it can without waiting.
+    #[unconfined]
+    pub(crate) fn turn(&mut self, place: usize, is_readable: bool) {
+        let Some(mut client) = self.take_client(place) else { return };
+        if is_readable && client.is_following() && !self.still_listens(&client) {
+            self.part(client);
+            return;
+        }
+        self.go_on(place, client);
+    }
+
+    /// The same for a client that is out of its place, and puts it back unless it is over.
+    #[unconfined]
+    pub(crate) fn go_on(&mut self, place: usize, mut client: Client<'a>) {
+        client.is_eager = true;
+        for _ in 0..STEPS {
+            let step = match &client.state {
+                State::Reading => self.read(&mut client),
+                State::Waiting(_) | State::Packing(_) => Step::Rest,
+                State::Sending(_) => self.send(&mut client),
+                State::Following(_) => self.follow(&mut client),
+                State::Draining => self.drain(&client),
+            };
+            match step {
+                Step::On => {}
+                Step::Rest => {
+                    client.is_eager = false;
+                    break;
+                }
+                Step::Over => {
+                    self.part(client);
+                    return;
+                }
+            }
+        }
+        let wanted = client.interest();
+        if wanted != client.told {
+            if self.poller.change(&client.socket, client.name, wanted).is_err() {
+                self.part(client);
+                return;
+            }
+            client.told = wanted;
+        }
+        self.put_client(place, client);
+    }
+
+    /// Looks for a whole request, and reads more if there is none.
+    #[unconfined]
+    fn read(&mut self, client: &mut Client<'a>) -> Step {
+        match request::scan(client.unread(), client.scanned) {
+            Scan::Complete(size) => {
+                self.respond(client, size);
+                return Step::On;
+            }
+            Scan::Malformed => {
+                self.refuse(client, &Refused { why: Refusal::Malformed, line: None });
+                return Step::On;
+            }
+            Scan::Incomplete(at) => client.scanned = at,
+        }
+        if client.unread().len() >= MAX_HEAD {
+            self.refuse(client, &Refused { why: Refusal::TooLong, line: None });
+            return Step::On;
+        }
+        client.compact();
+        match client.socket.read(&mut self.buffer) {
+            Moved::Bytes(count) => {
+                if client.is_empty() {
+                    client.since = self.now;
+                    client.until = self.now.saturating_add(self.limits.head_time);
+                }
+                client.input.extend_from_slice(self.buffer.get(..count).unwrap_or(&[]));
+                Step::On
+            }
+            Moved::Later => Step::Rest,
+            Moved::End | Moved::Broken => Step::Over,
+        }
+    }
+
+    /// Answers the request in the next so many bytes.
+    #[unconfined]
+    fn respond(&mut self, client: &mut Client<'a>, size: usize) {
+        let input = std::mem::take(&mut client.input);
+        let end = client.used.saturating_add(size);
+        let head = input.get(client.used..end).unwrap_or(&[]);
+        client.used = end;
+        client.scanned = 0;
+        match request::parse(head) {
+            Ok(request) => {
+                let state = self.answer(client, &request);
+                self.enter(client, state);
+            }
+            Err(refused) => self.refuse(client, &refused),
+        }
+        client.input = input;
+    }
+
+    /// Finds out what a request is for.
+    #[unconfined]
+    fn answer(&mut self, client: &mut Client<'a>, request: &Request<'_>) -> State<'a> {
+        let manner = Manner {
+            is_head: request.method == Method::Head, closes: !request.keeps_alive || self.stop_by.is_some(),
+        };
+        client.asked = Some(Asked::of(request.method, request.target, self.now));
+        let Ok(path) = webpath::resolve(request.path) else {
+            return Problem::BadPath.reply(manner, self.time);
+        };
+        match path.as_slice() {
+            b"healthz" => {
+                client.asked = None;
+                reply::text(b"ok\n", manner, self.time)
+            }
+            b"readyz" => {
+                client.asked = None;
+                self.probe(client, manner)
+            }
+            b"api/v1/events" => self.subscribe(manner),
+            b"api" | [b'a', b'p', b'i', b'/', ..] => self.relay(client, request, manner),
+            path => self.file(path, request, manner),
+        }
+    }
+
+    /// Sends a file of the site, or only says that the client has it already.
+    fn file(&self, path: &[u8], request: &Request<'_>, manner: Manner) -> State<'a> {
+        let site: &'a site::Site = self.site;
+        let (file, cache): (&'a File, Cache<'static>) = match site.look_up(path) {
+            Found::File(file) if file.is_hashed() => (file, Cache::Forever),
+            Found::File(file) if file.name() != site.index().name() => (file, Cache::Hour),
+            Found::File(file) | Found::App(file) => (file, Cache::Revalidate),
+            Found::Missing => return Problem::NoSuchFile.reply(manner, self.time),
+        };
+        let (form, coding) = file.form(&request.codings);
+        let etag = form.etag();
+        let is_known = match request.if_none_match {
+            Some(condition) => forms::matches(condition.text(), etag.text()),
+            None => false,
+        };
+        let (status, length) = if is_known { (304, Length::NoBody) } else { (200, Length::Exactly(form.bytes.len())) };
+        let mut head = Head::new(status, length, cache, self.time);
+        head.etag = Some(etag);
+        if file.varies() { head.vary = Some(Value::fixed(b"Accept-Encoding")); }
+        if is_known { return reply::send(&mut head, Payload::Nothing, manner); }
+        head.kind = Some(file.kind());
+        head.coding = match coding {
+            Coding::Identity => None,
+            Coding::Gzip => Some(Value::fixed(b"gzip")),
+            Coding::Brotli => Some(Value::fixed(b"br")),
+        };
+        reply::send(&mut head, Payload::Kept(form.bytes.as_slice()), manner)
+    }
+
+    /// Starts the event stream for a client, if there is room for one more.
+    fn subscribe(&self, manner: Manner) -> State<'a> {
+        let mut count: usize = 0;
+        for place in 0..self.clients.len() {
+            let is_one = matches!(self.clients.get(place), Some(Some(client)) if client.is_following());
+            count = count.saturating_add(is_one as usize);
+        }
+        if count >= self.limits.streams { return Problem::ManyStreams.reply(manner, self.time); }
+        reply::stream(self.hub.latest(), self.hub.next(), manner, self.time)
+    }
+
+    /// Answers a request that can't be read with an error, and ends the connection.
+    fn refuse(&mut self, client: &mut Client<'a>, refused: &Refused<'_>) {
+        let (method, target) = refused.line.unwrap_or((Word::fixed(b"-"), Word::fixed(b"-")));
+        client.asked = Some(Asked::new(method, target, self.now));
+        let problem = match refused.why {
+            Refusal::Malformed => Problem::BadRequest,
+            Refusal::TooLong => Problem::LongHead,
+            Refusal::Method => Problem::BadMethod,
+            Refusal::Version => Problem::BadVersion,
+            Refusal::Body => Problem::HasBody,
+        };
+        self.give_up(client, problem, method.text() == b"HEAD");
+    }
+
+    /// Ends the connection after an error.
+    fn give_up(&mut self, client: &mut Client<'a>, problem: Problem, is_head: bool) {
+        let state = problem.reply(Manner { is_head, closes: true }, self.time);
+        self.enter(client, state);
+    }
+
+    /// Puts a client into a state, which also says how long that may last.
+    pub(crate) fn enter(&self, client: &mut Client<'a>, state: State<'a>) {
+        let time = match &state {
+            State::Sending(sending) => {
+                self.limits.time_to_send(sending.head.len().saturating_add(sending.body.bytes().len()))
+            }
+            State::Waiting(errand) => self.time_for(errand.purpose),
+            // It has what is left of the time for the whole answer.
+            State::Packing(_) => client.until.saturating_sub(self.now),
+            State::Following(_) => NEVER,
+            State::Draining => self.limits.drain_time,
+            State::Reading if client.is_empty() => self.limits.idle_time,
+            State::Reading => self.limits.head_time,
+        };
+        client.since = self.now;
+        client.until = self.now.saturating_add(time);
+        client.state = state;
+    }
+
+    /// Sends more of a response, and ends it once all is gone.
+    #[unconfined]
+    fn send(&mut self, client: &mut Client<'a>) -> Step {
+        let State::Sending(sending) = &mut client.state else { return Step::Over };
+        let (head, body) = sending.left();
+        if !head.is_empty() || !body.is_empty() {
+            return match client.socket.write(head, body) {
+                Moved::Bytes(count) => {
+                    sending.sent = sending.sent.saturating_add(count);
+                    Step::On
+                }
+                Moved::Later => Step::Rest,
+                Moved::End | Moved::Broken => Step::Over,
+            };
+        }
+        let closes = sending.closes || self.stop_by.is_some();
+        self.note(client);
+        if closes {
+            client.socket.finish();
+            client.input = Vec::new();
+            self.enter(client, State::Draining);
+        } else {
+            self.enter(client, State::Reading);
+        }
+        Step::On
+    }
+
+    /// Sends more of the event stream. A client that is so slow that its next event is
+    /// gone loses the connection, and its browser asks for a new one.
+    #[unconfined]
+    fn follow(&mut self, client: &mut Client<'a>) -> Step {
+        let State::Following(it) = &mut client.state else { return Step::Over };
+        let is_start = !it.start.is_empty();
+        let text = if is_start {
+            it.start.as_slice()
+        } else {
+            match self.hub.get(it.next) {
+                Held::Ready(text) => text,
+                Held::NotYet => return Step::Rest,
+                Held::Gone => return Step::Over,
+            }
+        };
+        let left = text.get(it.sent..).unwrap_or(&[]);
+        if left.is_empty() {
+            if is_start { it.start = Vec::new(); } else { it.next = it.next.saturating_add(1); }
+            it.sent = 0;
+            return Step::On;
+        }
+        match client.socket.write(left, &[]) {
+            Moved::Bytes(count) => {
+                it.sent = it.sent.saturating_add(count);
+                it.total = it.total.saturating_add(count as u64);
+                client.until = NEVER;
+                Step::On
+            }
+            Moved::Later => {
+                // It has to take something before this time.
+                if client.until == NEVER { client.until = self.now.saturating_add(self.limits.send_time); }
+                Step::Rest
+            }
+            Moved::End | Moved::Broken => Step::Over,
+        }
+    }
+
+    /// Whether a follower is still there. It has nothing to say, so what it sends is
+    /// thrown away.
+    #[unconfined]
+    fn still_listens(&mut self, client: &Client<'a>) -> bool {
+        matches!(client.socket.read(&mut self.buffer), Moved::Bytes(_) | Moved::Later)
+    }
+
+    #[unconfined]
+    fn drain(&mut self, client: &Client<'a>) -> Step {
+        match client.socket.read(&mut self.buffer) {
+            Moved::Bytes(_) => Step::On,
+            Moved::Later => Step::Rest,
+            Moved::End | Moved::Broken => Step::Over,
+        }
+    }
+
+    /// Sends the events that are new to everyone who follows them. Whoever is stuck
+    /// gets a turn when there is room again.
+    #[unconfined]
+    pub(crate) fn wake_followers(&mut self) {
+        for place in 0..self.clients.len() {
+            let is_free = match self.clients.get(place) {
+                Some(Some(client)) => client.is_following() && client.until == NEVER,
+                _ => false,
+            };
+            if is_free { self.turn(place, false); }
+        }
+    }
+
+    /// Ends what has taken too long.
+    #[unconfined]
+    pub(crate) fn check_clients(&mut self) {
+        for place in 0..self.clients.len() {
+            let is_late = matches!(self.clients.get(place), Some(Some(client)) if client.until <= self.now);
+            if is_late { self.expire(place); }
+        }
+    }
+
+    #[unconfined]
+    fn expire(&mut self, place: usize) {
+        let Some(mut client) = self.take_client(place) else { return };
+        match &client.state {
+            State::Reading if !client.is_empty() => {
+                client.asked = Some(Asked::new(Word::fixed(b"-"), Word::fixed(b"-"), self.now));
+                self.give_up(&mut client, Problem::SlowRequest, false);
+            }
+            State::Waiting(errand) => {
+                let (call, problem) = (errand.call, errand.purpose.problem(Problem::Late));
+                let state = problem.reply(errand.manner, self.time);
+                if let Some(name) = call { self.end_call(name); }
+                self.enter(&mut client, state);
+            }
+            State::Packing(packing) => {
+                let state = Problem::Late.reply(packing.manner, self.time);
+                self.enter(&mut client, state);
+            }
+            _ => {
+                self.part(client);
+                return;
+            }
+        }
+        self.go_on(place, client);
+    }
+
+    /// Lets a client go. Its connection closes when it is dropped here.
+    #[unconfined]
+    pub(crate) fn part(&mut self, mut client: Client<'a>) {
+        self.note(&mut client);
+        let call = match &client.state {
+            State::Waiting(errand) => errand.call,
+            _ => None,
+        };
+        if let Some(name) = call { self.end_call(name); }
+        self.names.release(client.name);
+    }
+
+    /// Writes the line about a request into the log.
+    fn note(&mut self, client: &mut Client<'a>) {
+        let Some(asked) = client.asked.take() else { return };
+        let (status, bytes) = match &client.state {
+            State::Sending(sending) => (sending.status, sending.body_sent()),
+            State::Following(it) => (200, it.total.saturating_sub(it.head as u64)),
+            _ => (CLIENT_LEFT, 0),
+        };
+        self.journal.response(&Entry {
+            time: self.time, status, bytes, millis: self.now.saturating_sub(asked.at),
+            method: Word::new(asked.method.as_slice()).unwrap_or(Word::fixed(b"-")),
+            target: Word::new(asked.target.as_slice()).unwrap_or(Word::fixed(b"-")),
+        });
+    }
+}

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "flux_explorer",
+    o3 = True,
+    visibility = ["//visibility:public"],
+    whole_program = True,
+    deps = [
+        "//crates/directory",
+        "//crates/server",
+        "//crates/settings",
+        "//crates/site",
+        "//crates/sockets",
+        "@rattle//library/std",
+    ],
+)

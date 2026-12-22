@@ -1,0 +1,202 @@
+//! One request to the API, and its answer as it comes in.
+//!
+//! A `Call` never waits. `advance` does what can be done now, and the caller comes
+//! back when the socket is ready for `interest`. The data of the answer goes to the
+//! caller, who says how much of it may be in memory.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod order;
+
+pub use order::Order;
+
+use answer::{Answer, Body, Fault, Framing, Progress};
+use sockets::{Interest, Moved, Socket};
+use std::net::SocketAddr;
+
+/// So many reads or writes in one turn. Then other connections come first.
+const MOVES: usize = 64;
+
+/// Why there is no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// There is no connection to the API.
+    Unreachable,
+    /// The connection was lost before the answer began.
+    Lost,
+    /// The answer can't be used.
+    Bad(Fault),
+}
+
+/// How far a call got in its turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// It goes on when the socket is ready again. A turn also ends after the head of the
+    /// answer, so that the caller can see that before the rest comes.
+    On,
+    /// The answer is complete.
+    Done,
+    Wrong(Trouble),
+}
+
+#[derive(Clone, Copy)]
+enum Stage {
+    Connecting,
+    /// Sends the request, of which so many bytes are gone.
+    Asking(usize),
+    /// Waits for the end of the answer's head, which isn't before this place.
+    Listening(usize),
+    Reading(Body),
+}
+
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub struct Call {
+    socket: Socket,
+    stage: Stage,
+    request: Vec<u8>,
+    /// The head of the answer, and until its end is found also what follows it.
+    head: Vec<u8>,
+}
+
+impl Call {
+    /// Starts to connect.
+    #[unconfined]
+    pub fn start(address: SocketAddr, request: Vec<u8>) -> Result<Call, Trouble> {
+        match Socket::connect(address) {
+            Ok(socket) => Ok(Call { socket, stage: Stage::Connecting, request, head: Vec::new() }),
+            Err(_) => Err(Trouble::Unreachable),
+        }
+    }
+
+    pub fn socket(&self) -> &Socket { &self.socket }
+
+    /// What to wait for.
+    pub fn interest(&self) -> Interest {
+        match self.stage {
+            Stage::Connecting | Stage::Asking(_) => Interest::Write,
+            Stage::Listening(_) | Stage::Reading(_) => Interest::Read,
+        }
+    }
+
+    /// Whether the API was reached, so that another address would be no better.
+    pub fn is_connected(&self) -> bool { !matches!(self.stage, Stage::Connecting) }
+
+    /// Gives the request back, for a try at another address.
+    #[unconfined]
+    pub fn into_request(self) -> Vec<u8> {
+        let Call { request, .. } = self;
+        request
+    }
+
+    /// What the head of the answer says, once it is there.
+    pub fn answer(&self) -> Option<Answer<'_>> {
+        match self.stage {
+            Stage::Reading(_) => answer::parse(self.head.as_slice()).ok(),
+            _ => None,
+        }
+    }
+
+    /// Goes on as far as it can without waiting. The data of the answer is appended to
+    /// `out`, which won't get longer than `most`.
+    #[unconfined]
+    pub fn advance(&mut self, buffer: &mut [u8; 16_384], out: &mut Vec<u8>, most: usize) -> Went {
+        if out.len() > most { return Went::Wrong(Trouble::Bad(Fault::TooLarge)); }
+        for _ in 0..MOVES {
+            match self.stage {
+                Stage::Connecting => {
+                    if self.socket.connected().is_err() { return Went::Wrong(Trouble::Unreachable); }
+                    self.stage = Stage::Asking(0);
+                }
+                Stage::Asking(sent) => {
+                    let left = self.request.get(sent..).unwrap_or(&[]);
+                    if left.is_empty() {
+                        self.request = Vec::new();
+                        self.stage = Stage::Listening(0);
+                        continue;
+                    }
+                    match self.socket.write(left, &[]) {
+                        Moved::Bytes(count) => self.stage = Stage::Asking(sent.saturating_add(count)),
+                        Moved::Later => return Went::On,
+                        Moved::End | Moved::Broken => return Went::Wrong(Trouble::Lost),
+                    }
+                }
+                Stage::Listening(_) | Stage::Reading(_) => match self.socket.read(buffer) {
+                    Moved::Bytes(count) => {
+                        let data = buffer.get(..count).unwrap_or(&[]);
+                        let had_head = matches!(self.stage, Stage::Reading(_));
+                        match self.take(data, out, most) {
+                            Ok(Progress::More) => {
+                                let has_head = matches!(self.stage, Stage::Reading(_));
+                                if has_head && !had_head { return Went::On; }
+                            }
+                            Ok(Progress::Done) => return Went::Done,
+                            Err(fault) => return Went::Wrong(Trouble::Bad(fault)),
+                        }
+                    }
+                    Moved::Later => return Went::On,
+                    Moved::End => return self.end(),
+                    Moved::Broken => return Went::Wrong(Trouble::Lost),
+                },
+            }
+        }
+        Went::On
+    }
+
+    /// Reads a piece of the answer.
+    fn take(&mut self, data: &[u8], out: &mut Vec<u8>, most: usize) -> Result<Progress, Fault>
+        requires { length out.old ≤ most }
+        ensures { length out.new ≤ most }
+    {
+        let mut from = match self.stage {
+            Stage::Listening(from) => from,
+            Stage::Reading(mut body) => {
+                let progress = body.feed(data, out, most)?;
+                self.stage = Stage::Reading(body);
+                return Ok(progress);
+            }
+            Stage::Connecting | Stage::Asking(_) => return Err(Fault::Malformed),
+        };
+        self.head.extend_from_slice(data);
+        loop {
+            let Some(end) = answer::find_end(self.head.as_slice(), from) else {
+                if self.head.len() > answer::MAX_HEAD { return Err(Fault::TooLarge); }
+                self.stage = Stage::Listening(self.head.len());
+                return Ok(Progress::More);
+            };
+            if end > answer::MAX_HEAD { return Err(Fault::TooLarge); }
+            let parsed = answer::parse(self.head.get(..end).unwrap_or(&[]))?;
+            let (status, framing) = (parsed.status, parsed.framing);
+            if status < 200 {
+                // Only a note that the answer is still to come.
+                self.head.drain(..end);
+                from = 0;
+                continue;
+            }
+            if let Framing::Length(size) = framing {
+                if size > most.saturating_sub(out.len()) { return Err(Fault::TooLarge); }
+            }
+            let rest = self.head.split_off(end);
+            let mut body = Body::new(framing);
+            let progress = body.feed(rest.as_slice(), out, most)?;
+            self.stage = Stage::Reading(body);
+            return Ok(progress);
+        }
+    }
+
+    /// The API closed the connection, which may be how the answer ends.
+    fn end(&self) -> Went {
+        match self.stage {
+            Stage::Reading(body) => match body.end() {
+                Ok(()) => Went::Done,
+                Err(fault) => Went::Wrong(Trouble::Bad(fault)),
+            },
+            _ if self.head.is_empty() => Went::Wrong(Trouble::Lost),
+            _ => Went::Wrong(Trouble::Bad(Fault::CutShort)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

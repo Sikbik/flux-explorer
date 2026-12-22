@@ -1,0 +1,182 @@
+//! Writes the head of a response.
+//!
+//! Whatever a head quotes, such as a type that came from the API, is a `Value` and so
+//! can't end its line. Every head has the security fields, also those of errors.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use ascii::Value;
+
+/// What the browser may load for the site, and what the site may talk to.
+///
+/// Its scripts, workers, fonts and data come from this server. Its live data also
+/// comes from the public Flux services, which `connect-src` lists. A page may start
+/// a worker from a `blob:` that it made, run WebAssembly and set styles, but never
+/// run a script that is written into the page. No other site can show it in a frame.
+const CONTENT_SECURITY_POLICY: &[u8] = b"Content-Security-Policy: default-src 'self'; \
+    script-src 'self' 'wasm-unsafe-eval'; \
+    worker-src 'self' blob:; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; \
+    font-src 'self' data:; \
+    connect-src 'self' https://api.runonflux.io https://stats.runonflux.io https://explorer.runonflux.io \
+    wss://explorer.runonflux.io; \
+    object-src 'none'; \
+    base-uri 'none'; \
+    form-action 'self'; \
+    frame-ancestors 'none'\r\n";
+
+/// The site uses none of these, so neither can anything that gets into it.
+const PERMISSIONS_POLICY: &[u8] = b"Permissions-Policy: accelerometer=(), camera=(), display-capture=(), \
+    geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), \
+    publickey-credentials-get=(), usb=()\r\n";
+
+const OTHER_SECURITY: &[u8] = b"X-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\n";
+
+/// Whether a response may be kept.
+#[derive(Clone, Copy)]
+pub enum Cache<'a> {
+    /// Its address changes with its content, so it never goes stale.
+    Forever,
+    /// For an hour.
+    Hour,
+    /// Only if the server says each time that it is still right.
+    Revalidate,
+    /// Not at all.
+    Never,
+    /// It is a stream of events, which nobody on the way may keep, change or hold back.
+    Stream,
+    /// What the API said, if it said anything.
+    Upstream(Option<Value<'a>>),
+}
+
+/// How the client learns where the body ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Length {
+    /// It has so many bytes. The response to a `HEAD` says this too, and has no body.
+    Exactly(usize),
+    /// It ends with the connection.
+    UntilClose,
+    /// This response never has one.
+    NoBody,
+}
+
+/// Everything that a head can say.
+#[derive(Clone, Copy)]
+pub struct Head<'a> {
+    pub status: u16,
+    pub kind: Option<Value<'a>>,
+    pub length: Length,
+    pub cache: Cache<'a>,
+    pub etag: Option<Value<'a>>,
+    /// The compressed form that the body has.
+    pub coding: Option<Value<'a>>,
+    /// The request's fields that chose this body.
+    pub vary: Option<Value<'a>>,
+    /// When a client that is told to wait may come back, in seconds or as a date.
+    pub retry_after: Option<Value<'a>>,
+    /// Whether the server closes the connection after this response.
+    pub closes: bool,
+    /// Seconds since 1970.
+    pub now: u64,
+}
+
+impl<'a> Head<'a> {
+    /// A head with only what every response has.
+    #[total]
+    pub fn new(status: u16, length: Length, cache: Cache<'a>, now: u64) -> Head<'a> {
+        Head {
+            status, length, cache, now, kind: None, etag: None, coding: None, vary: None, retry_after: None,
+            closes: false,
+        }
+    }
+}
+
+/// The usual words for a status. A client goes by the number, so it may have none.
+#[total]
+fn reason(status: u16) -> &'static [u8] {
+    match status {
+        200 => b"OK",
+        204 => b"No Content",
+        304 => b"Not Modified",
+        400 => b"Bad Request",
+        403 => b"Forbidden",
+        404 => b"Not Found",
+        405 => b"Method Not Allowed",
+        408 => b"Request Timeout",
+        410 => b"Gone",
+        413 => b"Content Too Large",
+        422 => b"Unprocessable Content",
+        429 => b"Too Many Requests",
+        431 => b"Request Header Fields Too Large",
+        500 => b"Internal Server Error",
+        501 => b"Not Implemented",
+        502 => b"Bad Gateway",
+        503 => b"Service Unavailable",
+        504 => b"Gateway Timeout",
+        505 => b"HTTP Version Not Supported",
+        _ => b"",
+    }
+}
+
+#[total]
+fn push_field(out: &mut Vec<u8>, name: &'static [u8], value: Option<Value<'_>>) {
+    if let Some(value) = value {
+        out.extend_from_slice(name);
+        out.extend_from_slice(value.text());
+        out.extend_from_slice(b"\r\n");
+    }
+}
+
+/// Appends a head with the empty line that ends it.
+#[total]
+pub fn push_head(out: &mut Vec<u8>, head: &Head<'_>) {
+    out.extend_from_slice(b"HTTP/1.1 ");
+    ascii::push_number(out, u64::from(head.status));
+    out.push(b' ');
+    out.extend_from_slice(reason(head.status));
+    out.extend_from_slice(b"\r\nDate: ");
+    dates::push_http(out, head.now);
+    out.extend_from_slice(b"\r\n");
+    push_field(out, b"Content-Type: ", head.kind);
+    if let Length::Exactly(size) = head.length {
+        out.extend_from_slice(b"Content-Length: ");
+        ascii::push_number(out, size as u64);
+        out.extend_from_slice(b"\r\n");
+    }
+    push_field(out, b"Content-Encoding: ", head.coding);
+    push_field(out, b"Cache-Control: ", match head.cache {
+        Cache::Forever => Some(Value::fixed(b"public, max-age=31536000, immutable")),
+        Cache::Hour => Some(Value::fixed(b"public, max-age=3600")),
+        Cache::Revalidate => Some(Value::fixed(b"no-cache")),
+        Cache::Never => Some(Value::fixed(b"no-store")),
+        Cache::Stream => Some(Value::fixed(b"no-store, no-transform")),
+        Cache::Upstream(value) => value,
+    });
+    push_field(out, b"ETag: ", head.etag);
+    push_field(out, b"Vary: ", head.vary);
+    push_field(out, b"Retry-After: ", head.retry_after);
+    // Some proxies collect a response before they send it on, unless this forbids it.
+    if matches!(head.cache, Cache::Stream) { out.extend_from_slice(b"X-Accel-Buffering: no\r\n"); }
+    if head.status == 405 { out.extend_from_slice(b"Allow: GET, HEAD\r\n"); }
+    if head.closes { out.extend_from_slice(b"Connection: close\r\n"); }
+    out.extend_from_slice(CONTENT_SECURITY_POLICY);
+    out.extend_from_slice(OTHER_SECURITY);
+    out.extend_from_slice(PERMISSIONS_POLICY);
+    out.extend_from_slice(b"\r\n");
+}
+
+/// The body of an error, in the form that the API uses. Both texts are the server's
+/// own and have nothing to escape.
+#[total]
+pub fn error_body(code: &'static [u8], message: &'static [u8]) -> Vec<u8> {
+    let mut out = b"{\"error\":{\"code\":\"".to_vec();
+    out.extend_from_slice(code);
+    out.extend_from_slice(b"\",\"message\":\"");
+    out.extend_from_slice(message);
+    out.extend_from_slice(b"\"}}");
+    out
+}
+
+#[cfg(test)]
+mod tests;

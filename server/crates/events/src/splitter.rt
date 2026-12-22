@@ -1,0 +1,101 @@
+//! Cuts a stream into events, by the rules of the HTML standard.
+
+/// The most bytes of one event.
+pub const MAX_EVENT: usize = 1_048_576;
+
+/// What an event tells, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A new block.
+    Block,
+    /// Blocks were taken back.
+    Reorg,
+    Other,
+}
+
+/// One event, ready to be sent on. Its lines end in line feeds, and the last is empty.
+#[derive(Drop)]
+pub struct Event {
+    pub kind: Kind,
+    pub text: Vec<u8>,
+}
+
+/// An event has more than `MAX_EVENT` bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLong;
+
+/// The part of the stream that isn't a whole event yet.
+#[derive(Drop)]
+pub struct Splitter {
+    line: Vec<u8>,
+    text: Vec<u8>,
+    kind: Kind,
+    has_data: bool,
+    /// The last byte was a carriage return, so a line feed now belongs to it.
+    after_return: bool,
+
+    ghost bounded: { length line + length text ≤ 1048576 },
+}
+
+impl Splitter {
+    #[total]
+    pub fn new() -> Splitter {
+        Splitter { line: Vec::new(), text: Vec::new(), kind: Kind::Other, has_data: false, after_return: false }
+    }
+
+    /// Reads what has arrived and appends each event that it completes.
+    #[total]
+    pub fn feed(&mut self, input: &[u8], events: &mut Vec<Event>) -> Result<(), TooLong> {
+        for &byte in input {
+            let is_paired = self.after_return && byte == b'\n';
+            self.after_return = byte == b'\r';
+            if is_paired { continue; }
+            if byte == b'\n' || byte == b'\r' {
+                self.end_line(events)?;
+            } else {
+                if self.line.len() + self.text.len() >= MAX_EVENT { return Err(TooLong); }
+                self.line.push(byte);
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes a whole line. An empty one ends the event.
+    #[total]
+    fn end_line(&mut self, events: &mut Vec<Event>) -> Result<(), TooLong> {
+        let line = std::mem::replace(&mut self.line, Vec::new());
+        if line.is_empty() {
+            let mut text = std::mem::replace(&mut self.text, Vec::new());
+            let kind = self.kind;
+            // A browser drops an event that has no data, so there is no use in sending it.
+            if self.has_data {
+                text.push(b'\n');
+                events.push(Event { kind, text });
+            }
+            self.kind = Kind::Other;
+            self.has_data = false;
+            return Ok(());
+        }
+        let (name, value) = ascii::split_once(line.as_slice(), b':');
+        // A comment only shows that the API is there.
+        if name.is_empty() { return Ok(()); }
+        if line.len() + self.text.len() >= MAX_EVENT { return Err(TooLong); }
+        if name == b"data" { self.has_data = true; }
+        if name == b"event" { self.kind = kind_of(value); }
+        self.text.extend_from_slice(line.as_slice());
+        self.text.push(b'\n');
+        Ok(())
+    }
+}
+
+#[total]
+fn kind_of(value: Option<&[u8]>) -> Kind {
+    let name = match value {
+        Some([b' ', name @ ..]) => name,
+        Some(name) => name,
+        None => return Kind::Other,
+    };
+    if name == b"block" { return Kind::Block; }
+    if name == b"reorg" { return Kind::Reorg; }
+    Kind::Other
+}

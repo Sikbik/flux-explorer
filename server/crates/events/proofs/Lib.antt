@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.events.crate.needs as needs
+from Rattle.events.specs use Follows
+from RattleGenerated.Prelude use
+    List, [], drop, inl, inr, length, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use drop-drop, lengths
+from std.Path use ap, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- Dropping one more of the oldest is still publishing the same event.
+drop_one : (first : ℕ) (kept : List (List ℕ)) (text : List ℕ) (first' : ℕ) (kept' : List (List ℕ))
+    (next : ℕ) (rest : List (List ℕ)) → Follows first kept text first' kept' → 1 < length kept' →
+    next ≡ first' + 1 → rest ≡ drop 1 kept' → Follows first kept text next rest
+drop_one first kept text first' kept' next rest (dropped, fits, first-is, kept-is) more next-is rest-is =
+    (dropped + 1, grind (lengths), omega (next-is, first-is),
+      rest-is ∙ ap (drop 1) kept-is ∙ drop-drop 1 dropped (kept ++ [ text ]))
+
+pub hub-impl-Hub-push-loop-self-preserved {𝓁} : needs.hub-impl-Hub-push-loop-self-preserved-goal {𝓁}
+hub-impl-Hub-push-loop-self-preserved known bounded =
+    let before = known.loop-self.invariant bounded in
+    let more : 1 < length known.loop-self.self-kept =
+      elim known.after-if-len-gt64-2.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] in
+    drop_one _ _ _ _ _ _ _ before more
+      (grind_qf only (known.saturating_add-first.ensures.value, bounded, before.1, before.2))
+      known.pop_front-oldest.ensures.rest

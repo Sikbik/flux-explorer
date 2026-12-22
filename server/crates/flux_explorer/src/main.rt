@@ -1,0 +1,131 @@
+//! The web server of Flux Explorer. It serves the website, forwards `/api` to the
+//! explorer API of fluxd-rattle, and passes the API's events on to every browser.
+//!
+//! The proof of this program says that it can't panic, whatever a client or the API
+//! sends.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use directory::Directory;
+use server::{Limits, Parts, Server};
+use settings::{Command, Given, Host, Settings};
+use site::Site;
+use sockets::Listener;
+use std::env;
+use std::ffi::RefOsStr;
+use std::io::{self, Write};
+use std::net::SocketAddr;
+use std::os::fd::AsRawFd;
+use std::path::RefPath;
+use std::signal::{Signal, Signals};
+use std::sync::Arc;
+use std::thread::{self, Builder};
+use std::time::Duration;
+
+const VERSION: &str = "flux_explorer 0.1.0\n";
+/// Standard output, where the log goes.
+const OUTPUT: i32 = 1;
+/// Seconds between two look-ups of the API's name.
+const USUAL_PAUSE: u64 = 30;
+/// The same while no address is known.
+const SHORT_PAUSE: u64 = 2;
+
+#[unconfined]
+#[never_panics]
+fn main() -> u8 {
+    let mut arguments = Vec::new();
+    let mut rest = env::args();
+    let _ = rest.next_bytes();
+    while let Some(argument) = rest.next_bytes() { arguments.push(argument); }
+    let variables = Given {
+        listen: env::var_bytes(b"EXPLORER_LISTEN"), root: env::var_bytes(b"EXPLORER_ROOT"),
+        api: env::var_bytes(b"EXPLORER_API"),
+    };
+    let settings = match settings::read(arguments.as_slice(), variables) {
+        Ok(Command::Serve(settings)) => settings,
+        Ok(Command::ShowUsage) => return say(settings::USAGE),
+        Ok(Command::ShowVersion) => return say(VERSION),
+        Err(mistake) => {
+            complain(&format!("{mistake} See flux_explorer --help."));
+            return 2;
+        }
+    };
+    match serve(settings) {
+        Ok(()) => 0,
+        Err(text) => {
+            complain(&text);
+            1
+        }
+    }
+}
+
+/// Prints a text that was asked for.
+#[unconfined]
+fn say(text: &str) -> u8 {
+    let mut out = io::stdout();
+    let is_written = out.write_all(text.as_bytes()).is_ok() && out.flush().is_ok();
+    if is_written { 0 } else { 1 }
+}
+
+/// Tells the reason for which the program ends. If nobody can read it, the status still says enough.
+#[unconfined]
+fn complain(text: &str) {
+    let _ = io::stderr().write_all(format!("{text}\n").as_bytes());
+}
+
+/// Runs the server until a signal ends it.
+#[unconfined]
+fn serve(settings: Settings) -> Result<(), String> {
+    // Signals can only be subscribed to before the first thread starts.
+    let signals = Signals::new(&[Signal::Terminate, Signal::Interrupt])
+        .map_err(|error| format!("Signals cannot be received: {error}"))?;
+    let root = RefPath::from(RefOsStr::from_bytes(settings.root.as_slice()));
+    let shown_root = String::from_utf8_lossy(settings.root.as_slice()).into_owned();
+    let entries = site::load(root).map_err(|error| format!("The website in {shown_root} cannot be read: {error}"))?;
+    let site = Site::new(entries).map_err(|_| format!("There is no index.html in {shown_root}."))?;
+    let listener = Listener::bind(settings.listen)
+        .map_err(|error| format!("The server cannot listen on {}: {error}", settings.listen))?;
+
+    let port = settings.api.port;
+    let directory = Arc::new(Directory::new(match &settings.api.host {
+        Host::Address(ip) => vec![SocketAddr::new(*ip, port)],
+        Host::Name(_) => Vec::new(),
+    }));
+    if let Host::Name(name) = &settings.api.host {
+        let (name, directory) = (name.clone(), directory.clone());
+        Builder::new().spawn(move || look_up(&name, port, &directory))
+            .map_err(|error| format!("No thread can be started: {error}"))?;
+    }
+
+    let usual = Limits::usual();
+    let limits = match sockets::descriptor_limit() {
+        Some(most) => usual.within(most),
+        None => usual,
+    };
+    let address = listener.address().map_err(|error| format!("The port is unknown: {error}"))?;
+    let host = settings.api.text();
+    let shown_host = String::from_utf8_lossy(host.text()).into_owned();
+    say(&format!(
+        "Serving {} files from {shown_root} on http://{address}, with the API at {shown_host}.\n", site.len(),
+    ));
+    if limits.clients < usual.clients {
+        say(&format!(
+            "It takes {} clients at once instead of {}, since it may not open more files.\n", limits.clients,
+            usual.clients,
+        ));
+    }
+    let mut server = Server::new(Parts { site: &site, directory: &directory, host, listener, output: OUTPUT, limits })
+        .map_err(|error| format!("The server cannot start: {error}"))?;
+    server.run(signals.as_raw_fd()).map_err(|error| format!("The server failed: {error}"))
+}
+
+/// Keeps the addresses of the API fresh for as long as the program runs.
+#[unconfined]
+fn look_up(name: &str, port: u16, directory: &Directory) {
+    loop {
+        // A failure shows in the answers of the server, which then can't reach the API.
+        let _ = directory.refresh(name, port);
+        let pause = if directory.is_urgent() { SHORT_PAUSE } else { USUAL_PAUSE };
+        if thread::try_sleep(Duration::from_secs(pause)).is_err() { return; }
+    }
+}

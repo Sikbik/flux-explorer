@@ -1,0 +1,21 @@
+//! Server-sent events: one stream comes in from the API, and many go out.
+//!
+//! `Splitter` cuts the stream that comes in into whole events. `Hub` keeps the last
+//! of them once, for all clients together. A client is just a number, that of the
+//! event it needs next, so a slow one costs no memory and can't hold up another. If
+//! it falls so far behind that its next event is gone, it is told so.
+//!
+//! The proof is about that number: for as long as an event is kept, its number
+//! leads to it, whatever is published meanwhile. So a client gets each event once
+//! and in order, or learns that it missed one.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod hub;
+mod splitter;
+
+pub use hub::{Held, Hub};
+pub use splitter::{Event, Kind, MAX_EVENT, Splitter, TooLong};
+
+#[cfg(test)]
+mod tests;

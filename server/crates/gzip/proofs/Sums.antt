@@ -1,0 +1,82 @@
+-- The CRC is linear: what several bytes leave is the exclusive or of what each of them leaves alone.
+
+from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.gzip.specs.Crc32 use entry, left, shifted, step
+from native.Bits use
+    bit_xor-div-two-pow, bit_xor-zero, bit_xor_assoc, digit_laws, eq_of_test_bit-eq, test_bit-bit_xor,
+    test_bit-mod-two-pow, test_bit-zero, zero-bit_xor
+from native.Nat use mod-eq_of_lt
+from std.List use [], foldl, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+shifted-xor : (a b : ℕ) → shifted (bit_xor a b) ≡ bit_xor (shifted a) (shifted b)
+shifted-xor a b = eq_of_test_bit-eq _ _ λ i. simp (← test_bit-zero, digit_laws) grind_qf
+
+entry-xor : (a b : ℕ) → entry (bit_xor a b) ≡ bit_xor (entry a) (entry b)
+unfolding entry
+entry-xor a b = simp shifted-xor
+
+mod-xor : (a b : ℕ) → bit_xor a b % 256 ≡ bit_xor (a % 256) (b % 256)
+mod-xor a b = eq_of_test_bit-eq _ _ λ i. simp (test_bit-mod-two-pow 8, test_bit-bit_xor) grind_qf
+
+div-xor : (a b : ℕ) → bit_xor a b / 256 ≡ bit_xor (a / 256) (b / 256)
+div-xor = bit_xor-div-two-pow 8
+
+exchange : (a b x y : ℕ) → bit_xor (bit_xor a b) (bit_xor x y) ≡ bit_xor (bit_xor a x) (bit_xor b y)
+exchange a b x y = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+step-xor : (a b x y : ℕ) → step (bit_xor a b) (bit_xor x y) ≡ bit_xor (step a x) (step b y)
+unfolding step
+step-xor a b x y =
+    rw (exchange a b x y, mod-xor (bit_xor a x) (bit_xor b y), entry-xor, div-xor) (exchange _ _ _ _)
+
+step-parts : (a b : ℕ) → step (bit_xor a b) 0 ≡ bit_xor (step a 0) (step b 0)
+step-parts a b = step-xor a b 0 0
+
+step-left : (k n : ℕ) → step (left k n) 0 ≡ left (suc k) n
+unfolding left
+step-left k n = refl
+
+pub step-byte : (rest byte : ℕ)
+    → byte < 256
+    → step rest byte ≡ bit_xor (left 0 (bit_xor (rest % 256) byte)) (rest / 256)
+unfolding step left
+step-byte rest byte small =
+    ap (λ n. bit_xor (entry n) (rest / 256))
+      (mod-xor rest byte ∙ ap (bit_xor (rest % 256)) (mod-eq_of_lt small))
+
+-- One more byte, when `rest` of the first value is still to come
+turn : (done rest byte : ℕ)
+    → byte < 256
+    → step (bit_xor done rest) byte
+      ≡ bit_xor (bit_xor (step done 0) (left 0 (bit_xor (rest % 256) byte))) (rest / 256)
+turn done rest byte small =
+    ap (step (bit_xor done rest)) (sym (zero-bit_xor byte))
+    ∙ step-xor done rest 0 byte
+    ∙ ap (bit_xor (step done 0)) (step-byte rest byte small)
+    ∙ sym (bit_xor_assoc (step done 0) _ _)
+
+step-zero : step 0 0 ≡ 0
+unfolding step entry
+step-zero = refl
+
+-- Eight bytes at once
+pub eight : (c b0 b1 b2 b3 b4 b5 b6 b7 : ℕ)
+    → c < 2 ^ 32
+    → b0 < 256 → b1 < 256 → b2 < 256 → b3 < 256 → b4 < 256 → b5 < 256 → b6 < 256 → b7 < 256
+    → foldl step c [ b0, b1, b2, b3, b4, b5, b6, b7 ]
+      ≡ bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor
+          (left 7 (bit_xor (c % 256) b0))
+          (left 6 (bit_xor (c / 256 % 256) b1)))
+          (left 5 (bit_xor (c / 256 / 256 % 256) b2)))
+          (left 4 (bit_xor (c / 256 / 256 / 256 % 256) b3)))
+          (left 3 b4))
+          (left 2 b5))
+          (left 1 b6))
+          (left 0 b7)
+eight c b0 b1 b2 b3 b4 b5 b6 b7 small h0 h1 h2 h3 h4 h5 h6 h7 =
+    let none : c / 256 / 256 / 256 / 256 ≡ 0 = omega in
+    ap (λ s. foldl step s [ b0, b1, b2, b3, b4, b5, b6, b7 ]) (sym (zero-bit_xor c))
+    ∙ rw (turn _ _ b0 h0, turn _ _ b1 h1, turn _ _ b2 h2, turn _ _ b3 h3, none, turn _ _ b4 h4,
+          turn _ _ b5 h5, turn _ _ b6 h6, turn _ _ b7 h7)
+        (simp (step-parts, step-left, step-zero, zero-bit_xor, bit_xor-zero))

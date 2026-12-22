@@ -1,0 +1,220 @@
+#![dialect(Rust)]
+//! The events, from one stream of the API to many clients.
+
+use super::api::{Api, echo, nowhere};
+use super::*;
+
+const FOLLOW: &[u8] = b"GET /api/v1/events HTTP/1.1\r\nHost: a\r\nAccept: text/event-stream\r\n\r\n";
+
+/// Starts to follow, up to the end of the greeting.
+#[unconfined]
+fn follow(server: &Running) -> Connection
+    panics_only_if { ⊤ }
+{
+    let mut client = server.connect();
+    client.send(FOLLOW);
+    let head = client.head();
+    assert!(head.status == 200 && head.field("Content-Length").is_none());
+    assert_eq!(head.field("Content-Type"), Some("text/event-stream"));
+    assert_eq!(head.field("Cache-Control"), Some("no-store, no-transform"));
+    assert_eq!(head.field("X-Accel-Buffering"), Some("no"));
+    assert_eq!(client.until("\n\n"), "retry: 3000\n\n");
+    client
+}
+
+#[test]
+#[unconfined]
+fn every_client_gets_every_event_from_one_stream()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let mut clients = vec![follow(&server), follow(&server), follow(&server)];
+    eventually!(api.count_streams() == 1);
+    for height in 0..50 {
+        let event = format!("event: block\ndata: {{\"height\":{height}}}\n\n");
+        // In pieces, with a heartbeat of the API that nobody needs.
+        let (first, second) = event.split_at(20);
+        api.tell(b": still here\n\n");
+        api.tell(first.as_bytes());
+        api.tell(second.as_bytes());
+        for client in clients.iter_mut() { assert_eq!(client.until("\n\n"), event); }
+    }
+    assert!(api.count_streams() == 1 && api.asked().is_empty());
+    server.end();
+    for client in clients.iter_mut() { assert!(client.has_ended()); }
+}
+
+#[test]
+#[unconfined]
+fn a_new_client_first_gets_the_last_block()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let mut first = follow(&server);
+    eventually!(api.count_streams() == 1);
+    api.tell(b"event: block\ndata: 1\n\nevent: block\ndata: 2\n\nevent: note\ndata: x\n\n");
+    first.until("data: x\n\n");
+    let mut second = follow(&server);
+    assert_eq!(second.until("\n\n"), "event: block\ndata: 2\n\n");
+    api.tell(b"event: block\ndata: 3\n\n");
+    assert_eq!(second.until("\n\n"), "event: block\ndata: 3\n\n");
+
+    // After a reorganization the last block may not be part of the chain any more.
+    api.tell(b"event: reorg\ndata: 1\n\n");
+    assert_eq!(second.until("\n\n"), "event: reorg\ndata: 1\n\n");
+    let mut third = follow(&server);
+    api.tell(b"event: block\ndata: 4\n\n");
+    assert_eq!(third.until("\n\n"), "event: block\ndata: 4\n\n");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn there_is_a_heartbeat_without_the_api()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], Limits { beat_time: 30, ..limits() });
+    let mut client = follow(&server);
+    for _ in 0..5 { assert_eq!(client.until("\n\n"), ":\n\n"); }
+    let mut late = server.connect();
+    late.send(b"HEAD /api/v1/events HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert!(late.head().status == 200 && late.has_ended());
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn the_stream_is_asked_for_again()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let mut client = follow(&server);
+    for turn in 1..5 {
+        eventually!(api.count_streams() == turn);
+        // The API begins with its last block, which the client may know.
+        if turn > 1 { api.tell(format!("event: block\ndata: {}\n\n", turn - 1).as_bytes()); }
+        let event = format!("event: block\ndata: {turn}\n\n");
+        api.tell(event.as_bytes());
+        assert_eq!(client.until("\n\n"), event);
+        api.hang_up();
+    }
+    let log = server.end();
+    assert!(log.matches("The event stream of the API is open.").count() >= 4);
+    assert!(log.matches("The event stream of the API has ended.").count() >= 3);
+}
+
+/// Gives the events in chunks, with one of them in two, and then goes on without any.
+#[unconfined]
+fn in_chunks(_head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n";
+    stream.write_all(head).unwrap();
+    for piece in [b"16\r\nevent: block\ndata: one\r\n".as_slice(), b"2\r\n\n\n\r\n19\r\nevent: reorg\n", b"data: two\n\n\n\r\n"] {
+        stream.write_all(piece).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = stream.read(&mut [0; 1]);
+}
+
+#[test]
+#[unconfined]
+fn the_stream_of_the_api_may_come_in_chunks()
+    panics_only_if { ⊤ }
+{
+    let api = Api::without_events(in_chunks);
+    let server = start(vec![api.address], limits());
+    let mut client = follow(&server);
+    client.until("event: reorg\ndata: two\n\n");
+    assert_eq!(api.asked().len(), 1);
+    server.end();
+}
+
+#[unconfined]
+fn nothing_here(_head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+}
+
+#[test]
+#[unconfined]
+fn an_api_without_a_stream_is_asked_less_and_less_often()
+    panics_only_if { ⊤ }
+{
+    let api = Api::without_events(nothing_here);
+    let server = start(vec![api.address], Limits { retry_least: 40, retry_most: 10_000, ..limits() });
+    // The waits are 40, 80, 160, 320 and 640 milliseconds.
+    std::thread::sleep(Duration::from_millis(1_000));
+    let count = api.asked().len();
+    assert!(count >= 3 && count <= 5);
+    let log = server.end();
+    assert_eq!(log.matches("The API gives no event stream.").count(), 1);
+}
+
+#[test]
+#[unconfined]
+fn a_silent_stream_is_replaced()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], Limits { feed_silence: 100, ..limits() });
+    eventually!(api.count_streams() >= 3);
+    let log = server.end();
+    assert!(log.contains("The event stream of the API went silent."));
+}
+
+#[test]
+#[unconfined]
+fn a_client_that_reads_nothing_holds_up_nobody()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], Limits { send_time: 300, ..limits() });
+    let (mut stuck, mut quick) = (follow(&server), follow(&server));
+    eventually!(api.count_streams() == 1);
+    // More than Linux keeps for a client, and than the server does.
+    let filler = String::from_utf8(vec![b'x'; 500_000]).unwrap();
+    for height in 0..40 {
+        let event = format!("event: block\ndata: {height} {filler}\n\n");
+        api.tell(event.as_bytes());
+        assert!(quick.until("\n\n") == event);
+    }
+    // By now the stuck one has lost its connection, somewhere in an event.
+    std::thread::sleep(Duration::from_millis(600));
+    let mut size = 0;
+    while stuck.read() {
+        size += stuck.unread.len();
+        stuck.unread.clear();
+    }
+    assert!(size < 40 * 500_000);
+    api.tell(b"event: block\ndata: last\n\n");
+    assert_eq!(quick.until("\n\n"), "event: block\ndata: last\n\n");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn only_so_many_can_follow()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], Limits { streams: 2, ..limits() });
+    let (first, mut second) = (follow(&server), follow(&server));
+    let refused = server.get("/api/v1/events", "");
+    assert!(refused.status == 503 && refused.code() == "too_many_streams");
+    // Whoever leaves makes room at once, not only when it is sent something.
+    drop(first);
+    eventually!({
+        let mut client = server.connect();
+        client.send(FOLLOW);
+        client.head().status == 200
+    });
+    eventually!(api.count_streams() == 1);
+    api.tell(b"event: block\ndata: 1\n\n");
+    assert_eq!(second.until("\n\n"), "event: block\ndata: 1\n\n");
+    server.end();
+}

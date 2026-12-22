@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.webpath.crate.given use extension-given, resolve-given
+use Rattle.webpath.specs as specs
+from Rattle.webpath.types use Fresh
+from RattleGenerated.Prelude use Some, length, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub extension {𝓁} : extension-given {𝓁, _}
+extension = record {
+  loop-start = λ now. now.start ≤ length now.path.now;
+  loop-start-measure = λ now. now.start;
+}
+
+abbrev pub resolve {𝓁} : resolve-given {𝓁, _}
+resolve = record {
+  loop-next = λ now. specs.run (Some Fresh) now.path ≡ Some now.at;
+  loop-next-measure = λ now. length now.raw - now.next;
+}

@@ -1,0 +1,207 @@
+#![dialect(Rust)]
+
+use super::*;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+
+const LISTENER: u64 = 1;
+const CLIENT: u64 = u64::MAX;
+const SERVER: u64 = 0x0123_4567_89ab_cdef;
+
+fn any_port() -> SocketAddr { SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)) }
+
+/// Waits for an event with this token, for at most a few seconds.
+#[unconfined]
+fn expect(poller: &mut Poller, token: u64) -> Event
+    panics_only_if { ⊤ }
+{
+    for _ in 0..50 {
+        let count = poller.wait(100).unwrap();
+        for index in 0..count {
+            let event = poller.event(index).unwrap();
+            if event.token == token { return event; }
+        }
+    }
+    panic!()
+}
+
+#[unconfined]
+fn accept(listener: &Listener) -> Socket
+    panics_only_if { ⊤ }
+{
+    match listener.accept() {
+        Accepted::Client(socket) => socket,
+        Accepted::Later | Accepted::Full => panic!(),
+    }
+}
+
+#[unconfined]
+fn talk(address: SocketAddr)
+    panics_only_if { ⊤ }
+{
+    let listener = Listener::bind(address).unwrap();
+    let mut poller = Poller::new().unwrap();
+    poller.add_listener(&listener, LISTENER).unwrap();
+    assert!(matches!(listener.accept(), Accepted::Later));
+    assert_eq!(poller.wait(0).unwrap(), 0);
+
+    let client = Socket::connect(listener.address().unwrap()).unwrap();
+    poller.add(&client, CLIENT, Interest::Write).unwrap();
+    assert!(expect(&mut poller, LISTENER).readable);
+    assert!(expect(&mut poller, CLIENT).writable);
+    client.connected().unwrap();
+    let server = accept(&listener);
+    poller.add(&server, SERVER, Interest::Read).unwrap();
+
+    let mut buffer = [0; 16];
+    assert_eq!(server.read(&mut buffer), Moved::Later);
+    assert_eq!(client.write(b"head ", b"and body"), Moved::Bytes(13));
+    let event = expect(&mut poller, SERVER);
+    assert!(event.readable && !event.writable && !event.lost);
+    assert_eq!(server.read(&mut buffer), Moved::Bytes(13));
+    assert!(&buffer[..13] == b"head and body");
+
+    // One text may be empty, on either side.
+    assert_eq!(client.write(b"abc", b""), Moved::Bytes(3));
+    assert_eq!(client.write(b"", b"de"), Moved::Bytes(2));
+    client.finish();
+    let mut got = 0;
+    while got < 5 {
+        expect(&mut poller, SERVER);
+        match server.read(&mut buffer[got..]) {
+            Moved::Bytes(count) => got += count,
+            _ => panic!(),
+        }
+    }
+    assert!(&buffer[..5] == b"abcde");
+
+    // The other direction still works after one side has finished.
+    assert!(expect(&mut poller, SERVER).readable);
+    assert_eq!(server.read(&mut buffer), Moved::End);
+    assert_eq!(server.write(b"bye", b""), Moved::Bytes(3));
+    poller.change(&client, CLIENT, Interest::Read).unwrap();
+    assert!(expect(&mut poller, CLIENT).readable);
+    assert_eq!(client.read(&mut buffer), Moved::Bytes(3));
+}
+
+#[test]
+#[unconfined]
+fn a_connection_works_in_both_directions()
+    panics_only_if { ⊤ }
+{
+    talk(any_port());
+}
+
+#[test]
+#[unconfined]
+fn a_connection_works_over_ipv6()
+    panics_only_if { ⊤ }
+{
+    let address = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0));
+    // A container may have no IPv6 at all.
+    if Listener::bind(address).is_ok() { talk(address); }
+}
+
+#[test]
+#[unconfined]
+fn a_full_connection_takes_no_more_and_a_lost_one_is_broken()
+    panics_only_if { ⊤ }
+{
+    let listener = Listener::bind(any_port()).unwrap();
+    let mut poller = Poller::new().unwrap();
+    let client = Socket::connect(listener.address().unwrap()).unwrap();
+    poller.add(&client, CLIENT, Interest::Write).unwrap();
+    assert!(expect(&mut poller, CLIENT).writable);
+    let server = accept(&listener);
+    let block = [7; 65_536];
+    let mut is_full = false;
+    for _ in 0..4096 {
+        match client.write(&block, &block) {
+            Moved::Bytes(_) => {}
+            Moved::Later => { is_full = true; break; }
+            Moved::End | Moved::Broken => panic!(),
+        }
+    }
+    assert!(is_full);
+    // Closing with unread data resets the connection.
+    drop(server);
+    assert!(expect(&mut poller, CLIENT).lost);
+    assert!(client.connected().is_err());
+    assert_eq!(client.write(&block, &[]), Moved::Broken);
+}
+
+#[test]
+#[unconfined]
+fn a_refused_connection_says_so()
+    panics_only_if { ⊤ }
+{
+    let listener = Listener::bind(any_port()).unwrap();
+    let address = listener.address().unwrap();
+    drop(listener);
+    let mut poller = Poller::new().unwrap();
+    match Socket::connect(address) {
+        Err(error) => assert!(error.kind() == io::ErrorKind::ConnectionRefused),
+        Ok(socket) => {
+            poller.add(&socket, CLIENT, Interest::Write).unwrap();
+            assert!(expect(&mut poller, CLIENT).lost);
+            assert!(socket.connected().is_err());
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn two_listeners_cannot_share_a_port()
+    panics_only_if { ⊤ }
+{
+    let first = Listener::bind(any_port()).unwrap();
+    assert!(Listener::bind(first.address().unwrap()).is_err());
+    assert!(descriptor_limit().unwrap() >= 64);
+}
+
+#[test]
+fn an_interest_is_what_was_asked_for()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(Interest::of(true, false), Interest::Read);
+    assert_eq!(Interest::of(false, true), Interest::Write);
+    assert_eq!(Interest::of(true, true), Interest::Both);
+    assert_eq!(Interest::of(false, false), Interest::Nothing);
+}
+
+#[test]
+#[unconfined]
+fn a_client_that_vanishes_is_given_up_before_long()
+    panics_only_if { ⊤ }
+{
+    let listener = Listener::bind(any_port()).unwrap();
+    let _client = Socket::connect(listener.address().unwrap()).unwrap();
+    let server = accept(&listener);
+    let (mut value, mut size) = ([0; 128], [128, 0, 0, 0]);
+    let answer = linux::getsockopt_user_timeout(server.descriptor, SOL_TCP, TCP_USER_TIMEOUT, &mut value, &mut size);
+    assert_eq!(answer, 0);
+    assert!(value[..4] == GONE_AFTER.to_le_bytes());
+}
+
+#[test]
+#[unconfined]
+fn a_bell_wakes_whoever_waits()
+    panics_only_if { ⊤ }
+{
+    let bell = std::sync::Arc::new(Bell::new().unwrap());
+    let mut poller = Poller::new().unwrap();
+    poller.add_descriptor(bell.descriptor(), SERVER).unwrap();
+    assert_eq!(poller.wait(0).unwrap(), 0);
+    let other = bell.clone();
+    let thread = std::thread::spawn(move || panics_only_if { ⊤ } {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        other.ring();
+        other.ring();
+    });
+    let event = expect(&mut poller, SERVER);
+    assert!(event.readable && !event.lost);
+    thread.join().unwrap();
+    bell.silence();
+    assert_eq!(poller.wait(0).unwrap(), 0);
+    bell.ring();
+    assert!(expect(&mut poller, SERVER).readable);
+}

@@ -1,0 +1,174 @@
+//! The API's answers in their packed form.
+//!
+//! The press packs an answer once, however many clients ask for it. Then the shelf has it
+//! with the API's tag, and for later requests the API is only asked whether that version is
+//! still current. What a client gets is never older than its request.
+
+use crate::Server;
+use crate::client::{Errand, Manner, Packing, Payload, State, Terms};
+use crate::reply;
+use answer::Answer;
+use ascii::Value;
+use press::Item;
+use response::{Cache, Head, Length};
+use shelf::Packed;
+use std::rc::Rc;
+
+/// So many answers can be at the press, even if they are small.
+const MAX_JOBS: usize = 1_024;
+
+/// An answer that the press has.
+#[derive(Drop)]
+pub(crate) struct Job {
+    number: u64,
+    target: Vec<u8>,
+    /// The API's tag, or nothing.
+    tag: Vec<u8>,
+    kind: Vec<u8>,
+    /// The bytes of the plain form.
+    size: usize,
+    /// Whether others may get it too.
+    is_shared: bool,
+}
+
+impl Terms {
+    #[total]
+    pub fn of(answer: &Answer<'_>) -> Terms {
+        Terms {
+            cache: answer.cache.map(|it| it.text().to_vec()), vary: forms::vary(answer.vary.map(|it| it.text())),
+        }
+    }
+}
+
+/// Whether `Cache-Control` has one of these words.
+#[total]
+fn says(answer: &Answer<'_>, word: &[u8]) -> bool {
+    match answer.cache {
+        Some(cache) => forms::has_item(cache.text(), word),
+        None => false,
+    }
+}
+
+/// The tag by which others can get the same version of this answer, if they may.
+#[total]
+pub(crate) fn shared_tag(answer: &Answer<'_>) -> Option<Vec<u8>> {
+    let tag = answer.etag?.text();
+    if says(answer, b"no-store") || says(answer, b"private") || forms::packed_tag(tag).is_none() { return None; }
+    Some(tag.to_vec())
+}
+
+impl<'a> Server<'a> {
+    /// Whether an answer has a packed form, for the clients that take it.
+    #[total]
+    pub(crate) fn can_pack(&self, answer: &Answer<'_>, size: usize) -> bool {
+        let is_json = match answer.kind {
+            Some(kind) => forms::is_json(kind.text()),
+            None => false,
+        };
+        // Without a tag for the packed form, both forms would seem to be the same.
+        let has_tag = match answer.etag {
+            Some(tag) => forms::packed_tag(tag.text()).is_some(),
+            None => true,
+        };
+        let fits = size >= self.limits.pack_least && size <= self.limits.press;
+        answer.status == 200 && answer.coding.is_none() && is_json && has_tag && fits && !says(answer, b"no-transform")
+    }
+
+    /// The tag of the version that the shelf has for this target, or the press.
+    pub(crate) fn packed_version(&mut self, target: &[u8]) -> Option<Vec<u8>> {
+        let mut found = None;
+        for job in &self.jobs {
+            // The last one is the newest.
+            if job.is_shared && job.target.as_slice() == target { found = Some(job.tag.clone()); }
+        }
+        if found.is_some() { return found; }
+        Some(self.shelf.get(target)?.tag.clone())
+    }
+
+    /// Gets this version of an answer from the shelf or from the press, if one of them has it.
+    pub(crate) fn find_packed(&mut self, errand: Errand, tag: &[u8], terms: Terms) -> Result<State<'a>, Errand> {
+        if let Some(packed) = self.shelf.get(errand.wish.target.as_slice()) {
+            if packed.tag.as_slice() == tag { return Ok(self.packed_reply(&packed, &terms, errand.manner)); }
+        }
+        for job in &self.jobs {
+            if job.is_shared && job.target == errand.wish.target && job.tag.as_slice() == tag {
+                return Ok(State::Packing(Packing { job: job.number, manner: errand.manner, terms }));
+            }
+        }
+        Err(errand)
+    }
+
+    /// Lets the press pack an answer, unless this version is packed already. If the press has
+    /// too much to do, the body comes back, to be sent as it is.
+    pub(crate) fn pack(
+        &mut self, errand: Errand, answer: &Answer<'_>, body: Vec<u8>,
+    ) -> Result<State<'a>, (Errand, Vec<u8>)> {
+        let terms = Terms::of(answer);
+        let shared = shared_tag(answer);
+        let errand = match &shared {
+            Some(tag) => match self.find_packed(errand, tag.as_slice(), terms.clone()) {
+                Ok(state) => return Ok(state),
+                Err(errand) => errand,
+            },
+            None => errand,
+        };
+        let size = body.len();
+        if self.jobs.len() >= MAX_JOBS || self.count_jobs().saturating_add(size) > self.limits.press {
+            return Err((errand, body));
+        }
+        self.last_job = self.last_job.saturating_add(1);
+        let number = self.last_job;
+        self.jobs.push(Job {
+            number, target: errand.wish.target, tag: answer.etag.map(|it| it.text().to_vec()).unwrap_or_default(),
+            kind: answer.kind.map(|it| it.text().to_vec()).unwrap_or_default(), size, is_shared: shared.is_some(),
+        });
+        self.press.give(Item { number, text: body });
+        Ok(State::Packing(Packing { job: number, manner: errand.manner, terms }))
+    }
+
+    /// The response with a packed answer.
+    fn packed_reply(&self, packed: &Rc<Packed>, terms: &Terms, manner: Manner) -> State<'a> {
+        let cache = terms.cache.as_ref().and_then(|it| Value::new(it.as_slice()));
+        let tag = forms::packed_tag(packed.tag.as_slice());
+        let mut head = Head::new(200, Length::Exactly(packed.body.len()), Cache::Upstream(cache), self.time);
+        head.kind = Value::new(packed.kind.as_slice());
+        head.coding = Some(Value::fixed(b"gzip"));
+        head.etag = tag.as_ref().and_then(|it| Value::new(it.as_slice()));
+        head.vary = Value::new(terms.vary.as_slice());
+        reply::send(&mut head, Payload::Packed(packed.clone()), manner)
+    }
+
+    /// Takes from the press what is done.
+    #[unconfined]
+    pub(crate) fn take_packed(&mut self) {
+        for Item { number, text } in self.press.take() { self.finish_job(number, text); }
+    }
+
+    /// Puts a packed answer on the shelf, and sends it to everyone who waits for it.
+    #[unconfined]
+    fn finish_job(&mut self, number: u64, body: Vec<u8>) {
+        let Some(at) = self.jobs.iter().position(|job| job.number == number) else { return };
+        // The others keep their order.
+        let Job { target, tag, kind, is_shared, .. } = self.jobs.remove(at);
+        self.held = self.held.saturating_add(body.len());
+        let packed = Rc::new(Packed { tag, kind, body });
+        if is_shared { self.shelf.put(target, packed.clone()); }
+        for place in 0..self.clients.len() {
+            let waits = matches!(self.clients.get(place), Some(Some(client)) if client.needs(number));
+            if !waits { continue; }
+            let Some(mut client) = self.take_client(place) else { continue };
+            if let State::Packing(packing) = std::mem::replace(&mut client.state, State::Reading) {
+                let state = self.packed_reply(&packed, &packing.terms, packing.manner);
+                self.enter(&mut client, state);
+            }
+            self.go_on(place, client);
+        }
+    }
+
+    /// The bytes that the press has.
+    pub(crate) fn count_jobs(&self) -> usize {
+        let mut sum: usize = 0;
+        for job in &self.jobs { sum = sum.saturating_add(job.size); }
+        sum
+    }
+}

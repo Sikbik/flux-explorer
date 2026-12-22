@@ -1,0 +1,242 @@
+#![dialect(Rust)]
+//! Requests that the API answers.
+
+use super::api::{Api, echo, nowhere, silence, slowly};
+use super::*;
+
+/// The lines of a head without the first one.
+fn fields(head: &str) -> Vec<&str>
+    panics_only_if { ⊤ }
+{
+    head.trim_end().lines().skip(1).collect()
+}
+
+#[test]
+#[unconfined]
+fn passes_on_the_path_the_query_and_the_answer()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let target = "/api/v1/address/t1abc/txs?cursor=a%2Bb&limit=5";
+    let reply = server.get(target, "Cookie: a=b\r\nX-Forwarded-For: 10.0.0.9\r\nIf-None-Match: \"old\"\r\n");
+    assert!(reply.status == 200 && reply.text() == target);
+    assert_eq!(reply.field("Content-Type"), Some("application/json"));
+    assert_eq!(reply.field("Cache-Control"), Some("no-cache"));
+    assert_eq!(reply.field("ETag"), Some("\"tip\""));
+    // Only what a browser needs is passed on, in both directions.
+    assert_eq!(reply.field("X-Secret"), None);
+    let asked = api.asked();
+    assert!(asked.len() == 1 && asked[0].starts_with(&format!("GET {target} HTTP/1.1\r\n")));
+    assert_eq!(fields(&asked[0]), [
+        "Host: api:1", "User-Agent: flux-explorer", "Accept: application/json", "Accept-Encoding: identity",
+        "If-None-Match: \"old\"", "Connection: close",
+    ]);
+    assert_eq!(server.get("/api", "").text(), "/api");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_head_is_asked_as_a_get()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let mut client = server.connect();
+    client.send(b"HEAD /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\nGET /api/v1/blocks HTTP/1.1\r\nHost: a\r\n\r\n");
+    let head = client.head();
+    assert!(head.status == 200 && head.field("Content-Length") == Some("14"));
+    assert_eq!(client.reply().text(), "/api/v1/blocks");
+    assert!(api.asked()[0].starts_with("GET /api/v1/status "));
+    server.end();
+}
+
+/// Answers in the ways that an API can.
+#[unconfined]
+fn variously(head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let target = head.split(' ').nth(1).unwrap();
+    let text: &[u8] = match target {
+        "/api/same" => b"HTTP/1.1 304 Not Modified\r\nETag: \"tip\"\r\nCache-Control: no-cache\r\n\r\n",
+        "/api/chunks" => {
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\n\r\n\
+              4\r\nabcd\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n"
+        }
+        "/api/none" => {
+            b"HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 52\r\n\r\n\
+              {\"error\":{\"code\":\"not_found\",\"message\":\"No block.\"}}"
+        }
+        "/api/busy" => b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n",
+        "/api/short" => b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly",
+        "/api/nonsense" => b"SSH-2.0-OpenSSH\r\n\r\n",
+        "/api/split" => b"HTTP/1.1 200 OK\r\nETag: \"a\"\x0bb\r\nContent-Length: 0\r\n\r\n",
+        "/api/large" => b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n",
+        _ => b"",
+    };
+    stream.write_all(text).unwrap();
+}
+
+#[test]
+#[unconfined]
+fn other_answers()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(variously);
+    let server = start(vec![api.address], limits());
+    let same = server.get("/api/same", "If-None-Match: \"tip\"\r\n");
+    assert!(same.status == 304 && same.field("ETag") == Some("\"tip\"") && same.field("Content-Length").is_none());
+
+    let chunks = server.get("/api/chunks", "Accept-Encoding: gzip, br\r\n");
+    assert!(chunks.status == 200 && chunks.text() == "abcd0123456789abcdef");
+    assert_eq!(chunks.field("Content-Encoding"), Some("gzip"));
+    assert_eq!(chunks.field("Vary"), Some("Accept-Encoding"));
+    assert_eq!(chunks.field("Transfer-Encoding"), None);
+    assert!(api.asked()[1].contains("\r\nAccept-Encoding: br, gzip\r\n"));
+
+    let none = server.get("/api/none", "");
+    assert!(none.status == 404 && none.code() == "not_found" && none.text().contains("No block."));
+    let busy = server.get("/api/busy", "");
+    assert!(busy.status == 503 && busy.field("Retry-After") == Some("30") && busy.body.is_empty());
+
+    for path in ["/api/short", "/api/nonsense", "/api/split", "/api/large", "/api/closed"] {
+        let reply = server.get(path, "");
+        assert!(reply.status == 502 && reply.code() == "upstream_unavailable");
+        assert_eq!(reply.field("Cache-Control"), Some("no-store"));
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn an_api_that_is_down_or_silent()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let mut client = server.connect();
+    // The connection to the client survives.
+    for _ in 0..3 {
+        client.send(b"GET /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\n");
+        let reply = client.reply();
+        assert!(reply.status == 502 && reply.code() == "upstream_unavailable");
+    }
+    server.end();
+
+    // No name server has told where the API is.
+    let server = start(Vec::new(), limits());
+    assert_eq!(server.get("/api/v1/status", "").status, 502);
+    server.end();
+
+    let api = Api::start(silence);
+    let server = start(vec![api.address], Limits { silence_time: 100, ..limits() });
+    let reply = server.get("/api/v1/status", "");
+    assert!(reply.status == 504 && reply.code() == "upstream_unavailable");
+    server.end();
+    let server = start(vec![api.address], Limits { answer_time: 100, ready_time: 50, ..limits() });
+    assert_eq!(server.get("/api/v1/status", "").status, 504);
+    let ready = server.get("/readyz", "");
+    assert!(ready.status == 503 && ready.code() == "upstream_unavailable");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn the_next_address_is_tried()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![nowhere(), nowhere(), api.address], limits());
+    for _ in 0..3 { assert_eq!(server.get("/api/v1/status", "").text(), "/api/v1/status"); }
+    eventually!(api.count_streams() == 1);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn ready_means_that_the_api_answers()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(echo);
+    let server = start(vec![api.address], limits());
+    let ready = server.get("/readyz", "");
+    assert!(ready.status == 200 && ready.text() == "ready\n");
+    assert!(api.asked()[0].starts_with("GET /api/v1/status HTTP/1.1\r\n"));
+    server.end();
+
+    let api = Api::start(variously);
+    let server = start(vec![api.address], limits());
+    assert_eq!(server.get("/readyz", "").status, 503);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn more_requests_than_calls_wait_for_their_turn()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(slowly);
+    let server = start(vec![api.address], Limits { calls: 2, ..limits() });
+    let mut clients = Vec::new();
+    for number in 0..8 {
+        let mut client = server.connect();
+        client.send(format!("GET /api/{number} HTTP/1.1\r\nHost: a\r\n\r\n").as_bytes());
+        clients.push(client);
+        eventually!(api.asked().len() >= if number < 2 { number + 1 } else { 2 });
+    }
+    // Two of them leave, one that has its turn and one that still waits.
+    clients.remove(5);
+    clients.remove(0);
+    for (client, number) in clients.iter_mut().zip([1, 2, 3, 4, 6, 7]) {
+        assert_eq!(client.reply().text(), format!("/api/{number}"));
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn the_wait_for_a_turn_is_part_of_the_time()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(silence);
+    let server = start(vec![api.address], Limits { calls: 1, answer_time: 1_000, ..limits() });
+    let (mut first, mut second) = (server.connect(), server.connect());
+    first.send(b"GET /api/a HTTP/1.1\r\nHost: a\r\n\r\n");
+    eventually!(api.asked().len() == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    second.send(b"GET /api/b HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(first.reply().status, 504);
+    // Now it is the second one's turn, but most of its time is gone.
+    let turn = Instant::now();
+    assert_eq!(second.reply().status, 504);
+    assert!(turn.elapsed() < Duration::from_millis(600));
+    server.end();
+}
+
+#[unconfined]
+fn a_megabyte(_head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n");
+    let _ = stream.write_all(vec![b'x'; 1_000_000].as_slice());
+}
+
+#[test]
+#[unconfined]
+fn answers_in_memory_are_limited()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(a_megabyte);
+    let server = start(vec![api.address], Limits { answer: 999_999, ..limits() });
+    assert_eq!(server.get("/api/a", "").status, 502);
+    server.end();
+
+    let server = start(vec![api.address], Limits { answers: 500_000, ..limits() });
+    let reply = server.get("/api/a", "");
+    assert!(reply.status == 503 && reply.code() == "overloaded" && reply.field("Retry-After") == Some("5"));
+    server.end();
+
+    let server = start(vec![api.address], limits());
+    for _ in 0..5 { assert_eq!(server.get("/api/a", "").body.len(), 1_000_000); }
+    server.end();
+}

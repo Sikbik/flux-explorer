@@ -1,0 +1,109 @@
+//! Reads the files of a folder.
+
+use std::fmt::{self, Display, Formatter};
+use std::fs;
+use std::io;
+use std::path::{PathBuf, RefPath};
+
+/// The most files that a site may have.
+const MAX_FILES: usize = 20_000;
+/// The most bytes that they may have together.
+const MAX_BYTES: u64 = 1 << 30;
+const MAX_DEPTH: usize = 32;
+
+/// Why a folder can't be read as a site.
+#[derive(Drop)]
+pub enum LoadError {
+    /// Linux refused something, at this path below the folder.
+    Io(Vec<u8>, io::Error),
+    /// There are more files, bytes or levels than a site has. The folder may be the wrong one.
+    TooMuch,
+}
+
+impl Display for LoadError {
+    ghost shows = { λ _. Some λ _. ⊤ };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Io(name, error) if name.is_empty() => write!(f, "{error}"),
+            LoadError::Io(name, error) => {
+                let name = String::from_utf8_lossy(name.as_slice()).into_owned();
+                write!(f, "{name}: {error}")
+            }
+            LoadError::TooMuch => {
+                write!(f, "it has more than {MAX_FILES} files, 1 GiB or {MAX_DEPTH} levels of folders")
+            }
+        }
+    }
+}
+
+/// Every file below the folder, with its name and content. It leaves out names that
+/// start with a dot and anything that isn't a plain file or folder, such as a link,
+/// so nothing outside the folder is ever read.
+#[unconfined]
+pub fn load(root: RefPath<'_>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, LoadError> {
+    let mut entries = Vec::new();
+    let mut left = MAX_BYTES;
+    let mut folders = vec![Folder { place: root.to_path_buf(), name: Vec::new(), depth: 0 }];
+    while let Some(folder) = folders.pop() {
+        if folder.depth > MAX_DEPTH { return Err(LoadError::TooMuch); }
+        read_folder(&folder, &mut folders, &mut entries, &mut left)?;
+    }
+    Ok(entries)
+}
+
+/// A folder that is still to be read.
+#[derive(Drop)]
+struct Folder {
+    place: PathBuf,
+    /// Its path below the root.
+    name: Vec<u8>,
+    depth: usize,
+}
+
+#[unconfined]
+fn read_folder(
+    folder: &Folder, folders: &mut Vec<Folder>, entries: &mut Vec<(Vec<u8>, Vec<u8>)>, left: &mut u64,
+) -> Result<(), LoadError> {
+    let listing = match fs::read_dir(&folder.place) {
+        Ok(listing) => listing,
+        Err(error) => return Err(LoadError::Io(folder.name.clone(), error)),
+    };
+    for entry in listing {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => return Err(LoadError::Io(folder.name.clone(), error)),
+        };
+        let own = entry.file_name();
+        let own = own.as_bytes();
+        if own.starts_with(b".") { continue; }
+        let mut name = folder.name.clone();
+        if !name.is_empty() { name.push(b'/'); }
+        name.extend_from_slice(own);
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(error) => return Err(LoadError::Io(name, error)),
+        };
+        if kind.is_dir() {
+            if folders.len() >= MAX_FILES { return Err(LoadError::TooMuch); }
+            folders.push(Folder { place: entry.path(), name, depth: folder.depth.saturating_add(1) });
+        } else if kind.is_file() {
+            let bytes = match read_file(&entry, *left) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => return Err(LoadError::TooMuch),
+                Err(error) => return Err(LoadError::Io(name, error)),
+            };
+            if entries.len() >= MAX_FILES { return Err(LoadError::TooMuch); }
+            *left = left.saturating_sub(bytes.len() as u64);
+            entries.push((name, bytes));
+        }
+    }
+    Ok(())
+}
+
+/// The content, unless it is larger than what is left.
+#[unconfined]
+fn read_file(entry: &fs::DirEntry, left: u64) -> io::Result<Option<Vec<u8>>> {
+    if entry.metadata()?.len() > left { return Ok(None); }
+    Ok(Some(fs::read(entry.path())?))
+}

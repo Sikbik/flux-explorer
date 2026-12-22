@@ -1,0 +1,113 @@
+#![dialect(Rust)]
+//! The proof says that a member decodes to its text. These tests check the same with a
+//! decoder that runs, and the sum with values from elsewhere.
+
+use super::{HEAD, crc32, pack};
+use inflate::inflate;
+
+/// The sum bit by bit, as RFC 1952 defines it.
+fn slow_sum(bytes: &[u8]) -> u32
+    panics_only_if { ⊤ }
+{
+    let mut crc = u32::MAX;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 { crc = if crc & 1 == 1 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 }; }
+    }
+    !crc
+}
+
+/// Numbers without a pattern that a packer could use.
+struct Noise(u64);
+
+impl Noise {
+    fn next(&mut self) -> u64
+        panics_only_if { ⊤ }
+    {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn bytes(&mut self, count: usize) -> Vec<u8>
+        panics_only_if { ⊤ }
+    {
+        let mut out = Vec::new();
+        for _ in 0..count { out.push((self.next() >> 32) as u8); }
+        out
+    }
+}
+
+/// Packs a text, unpacks it again, and gives the size of the packed form.
+fn round_trip(text: &[u8]) -> usize
+    panics_only_if { ⊤ }
+{
+    let packed = pack(text);
+    let (head, rest) = packed.split_at(10);
+    assert_eq!(head, HEAD);
+    let (stream, end) = rest.split_at(rest.len() - 8);
+    let mut out = vec![0; text.len()];
+    assert!(matches!(inflate(stream, &mut out), Ok(it) if it == (text.len(), stream.len())));
+    assert!(out == text);
+    assert_eq!(end[..4], slow_sum(text).to_le_bytes());
+    assert_eq!(end[4..], (text.len() as u32).to_le_bytes());
+    assert!(packed.len() <= 18 + text.len() + 5 * (text.len() / 65_535 + 1));
+    packed.len()
+}
+
+#[test]
+fn the_sum_is_the_usual_one()
+    panics_only_if { ⊤ }
+{
+    // The check value of CRC-32/ISO-HDLC, and others from zlib.
+    assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    assert_eq!(crc32(b""), 0);
+    assert_eq!(crc32(b"a"), 0xE8B7_BE43);
+    assert_eq!(crc32(&[0; 32]), 0x190A_55AD);
+    assert_eq!(crc32(&[0xFF; 32]), 0xFF6C_AB0B);
+    let bytes = Noise(1).bytes(300);
+    for start in 0..9 {
+        for end in start..bytes.len() { assert_eq!(crc32(&bytes[start..end]), slow_sum(&bytes[start..end])); }
+    }
+}
+
+#[test]
+fn small_texts_come_back()
+    panics_only_if { ⊤ }
+{
+    let mut noise = Noise(2);
+    for size in (0..40).chain(250..265) {
+        round_trip(&vec![0; size]);
+        round_trip(&noise.bytes(size));
+    }
+    assert_eq!(round_trip(b""), 20);
+}
+
+#[test]
+fn runs_get_small_and_noise_gets_no_larger()
+    panics_only_if { ⊤ }
+{
+    let mut noise = Noise(3);
+    for size in [32_767, 32_768, 32_769, 65_535, 65_536, 200_000] {
+        assert!(round_trip(&vec![b'x'; size]) < 400);
+        assert!(round_trip(&noise.bytes(size)) < size + 50);
+    }
+    // The same text again, just within reach and just too far away.
+    let near = noise.bytes(32_768);
+    assert!(round_trip(&[near.as_slice(), near.as_slice()].concat()) < 34_000);
+    let far = noise.bytes(32_769);
+    assert!(round_trip(&[far.as_slice(), far.as_slice()].concat()) > 65_000);
+}
+
+#[test]
+fn json_gets_much_smaller()
+    panics_only_if { ⊤ }
+{
+    let (mut noise, mut text) = (Noise(4), String::from("["));
+    for height in 0..5_000 {
+        text.push_str(&format!("{{\"height\":{height},\"hash\":\"{:016x}\",\"tier\":\"cumulus\"}},", noise.next()));
+    }
+    let size = round_trip(text.as_bytes());
+    assert!(size * 3 < text.len());
+}

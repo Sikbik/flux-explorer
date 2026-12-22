@@ -1,0 +1,215 @@
+//! What the server is told when it starts.
+//!
+//! A setting is a flag or a variable of the environment, and a flag wins. A variable
+//! that is empty counts as one that isn't there, since a container's description often
+//! has such.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::fmt::{self, Display, Formatter};
+use std::net::{IpAddr, SocketAddr};
+
+pub const USAGE: &str = "\
+Flux Explorer's web server.
+
+Usage: flux_explorer --root FOLDER [--listen IP:PORT] [--api HOST:PORT]
+
+  --root FOLDER     The built website, which is read into memory once.
+  --listen IP:PORT  Where to serve it. The default is 0.0.0.0:8080.
+  --api HOST:PORT   The explorer API that /api is forwarded to. The default is 127.0.0.1:8124.
+  --help            Shows this text.
+  --version         Shows the version.
+
+The variables EXPLORER_ROOT, EXPLORER_LISTEN and EXPLORER_API do the same. A flag wins over them.
+";
+
+const LISTEN: &[u8] = b"0.0.0.0:8080";
+const API: &[u8] = b"127.0.0.1:8124";
+/// The most bytes in a host's name.
+const MAX_NAME: usize = 253;
+
+/// The values of the settings as they were given, by flags or by the environment.
+#[derive(Clone, Copy)]
+pub struct Given<'a> {
+    pub listen: Option<&'a [u8]>,
+    pub root: Option<&'a [u8]>,
+    pub api: Option<&'a [u8]>,
+}
+
+/// What the program is asked to do.
+#[derive(Drop)]
+pub enum Command {
+    Serve(Settings),
+    ShowUsage,
+    ShowVersion,
+}
+
+#[derive(Drop)]
+pub struct Settings {
+    pub listen: SocketAddr,
+    /// The path of the folder that has the website.
+    pub root: Vec<u8>,
+    pub api: Api,
+}
+
+/// Where the explorer API is.
+#[derive(Drop)]
+pub struct Api {
+    pub host: Host,
+    pub port: u16,
+    /// Both as they were given, for the field `Host`.
+    text: Vec<u8>,
+
+    ghost visible: { all_visible text ≡ true },
+}
+
+ghost { from Rattle.ascii.specs use all_visible };
+
+impl Api {
+    fn new(host: Host, port: u16, text: ascii::Word<'_>) -> Api { Api { host, port, text: text.text().to_vec() } }
+
+    #[total]
+    pub fn text(&self) -> ascii::Word<'_> { ascii::Word::fixed(self.text.as_slice()) }
+}
+
+#[derive(Drop)]
+pub enum Host {
+    Address(IpAddr),
+    /// A name that has to be looked up.
+    Name(String),
+}
+
+/// Why the settings can't be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mistake<'a> {
+    Unknown(&'a [u8]),
+    NoValue(&'a [u8]),
+    Twice(&'a [u8]),
+    NoRoot,
+    Listen(&'a [u8]),
+    Api(&'a [u8]),
+    /// The API is asked for over TLS, which this server doesn't speak.
+    Secure(&'a [u8]),
+}
+
+impl Display for Mistake<'_> {
+    ghost shows = { λ _. Some λ _. ⊤ };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Mistake::Unknown(text) => write!(f, "{} isn't an option.", shown(text)),
+            Mistake::NoValue(flag) => write!(f, "{} needs a value.", shown(flag)),
+            Mistake::Twice(flag) => write!(f, "{} is there twice.", shown(flag)),
+            Mistake::NoRoot => write!(f, "The website's folder is missing: use --root or EXPLORER_ROOT."),
+            Mistake::Listen(text) => {
+                write!(f, "{} isn't an address to listen on, such as 0.0.0.0:8080.", shown(text))
+            }
+            Mistake::Api(text) => write!(f, "{} isn't the place of an API, such as 127.0.0.1:8124.", shown(text)),
+            Mistake::Secure(text) => {
+                write!(f, "{} asks for TLS. The API is reached by plain HTTP, over a private network.", shown(text))
+            }
+        }
+    }
+}
+
+/// A text of the user in quotes. It may have any bytes, and a terminal obeys some of them.
+fn shown(text: &[u8]) -> String {
+    if text.is_empty() { return String::from("An empty text"); }
+    let mut out = String::from("\"");
+    for &byte in text { out.push(if ascii::is_visible(byte) || byte == b' ' { char::from(byte) } else { '?' }); }
+    out.push('"');
+    out
+}
+
+/// Reads the arguments that follow the program's name.
+pub fn read<'a>(arguments: &[&'a [u8]], variables: Given<'a>) -> Result<Command, Mistake<'a>> {
+    let mut flags = Given { listen: None, root: None, api: None };
+    let mut next = 0;
+    while next < arguments.len() {
+        let argument = arguments[next];
+        next += 1;
+        if argument == b"--help" || argument == b"-h" { return Ok(Command::ShowUsage); }
+        if argument == b"--version" || argument == b"-V" { return Ok(Command::ShowVersion); }
+        let (flag, value) = ascii::split_once(argument, b'=');
+        let value = match value {
+            Some(value) => value,
+            None => {
+                if !is_flag(flag) { return Err(Mistake::Unknown(argument)); }
+                let Some(&value) = arguments.get(next) else { return Err(Mistake::NoValue(flag)) };
+                next += 1;
+                value
+            }
+        };
+        let was_given = match flag {
+            b"--listen" => flags.listen.replace(value).is_some(),
+            b"--root" => flags.root.replace(value).is_some(),
+            b"--api" => flags.api.replace(value).is_some(),
+            _ => return Err(Mistake::Unknown(argument)),
+        };
+        if was_given { return Err(Mistake::Twice(flag)); }
+    }
+    let Some(root) = pick(flags.root, variables.root) else { return Err(Mistake::NoRoot) };
+    if root.is_empty() { return Err(Mistake::NoRoot); }
+    let listen = pick(flags.listen, variables.listen).unwrap_or(LISTEN);
+    let api = pick(flags.api, variables.api).unwrap_or(API);
+    Ok(Command::Serve(Settings {
+        listen: socket(listen).ok_or(Mistake::Listen(listen))?,
+        root: root.to_vec(),
+        api: read_api(api)?,
+    }))
+}
+
+#[total]
+fn is_flag(text: &[u8]) -> bool { text == b"--listen" || text == b"--root" || text == b"--api" }
+
+/// The flag's value, or else the variable's unless that is empty.
+#[total]
+fn pick<'a>(flag: Option<&'a [u8]>, variable: Option<&'a [u8]>) -> Option<&'a [u8]> {
+    match (flag, variable) {
+        (Some(value), _) => Some(value),
+        (None, Some(value)) if !value.is_empty() => Some(value),
+        _ => None,
+    }
+}
+
+fn socket(text: &[u8]) -> Option<SocketAddr> {
+    std::str::from_utf8(text).ok()?.parse::<SocketAddr>().ok()
+}
+
+/// Reads `HOST:PORT`, with or without `http://` before it and a slash after it.
+fn read_api(given: &[u8]) -> Result<Api, Mistake<'_>> {
+    if given.starts_with(b"https://") { return Err(Mistake::Secure(given)); }
+    let text = given.strip_prefix(b"http://").unwrap_or(given);
+    let text = text.strip_suffix(b"/").unwrap_or(text);
+    let wrong = Mistake::Api(given);
+    let Some(word) = ascii::Word::new(text) else { return Err(wrong) };
+    if let Some(address) = socket(text) {
+        if address.port() == 0 { return Err(wrong); }
+        return Ok(Api::new(Host::Address(address.ip()), address.port(), word));
+    }
+    let (name, port) = ascii::split_once(text, b':');
+    let Some(port) = port else { return Err(wrong) };
+    match ascii::number(port, 65_535) {
+        Some(port) if port > 0 && is_name(name) => {
+            let host = Host::Name(String::from_utf8_lossy(name).into_owned());
+            Ok(Api::new(host, port as u16, word))
+        }
+        _ => Err(wrong),
+    }
+}
+
+/// Whether the text can be a host's name.
+#[total]
+fn is_name(text: &[u8]) -> bool {
+    if text.len() > MAX_NAME { return false; }
+    let Some(&first) = text.first() else { return false };
+    if !ascii::is_letter(first) && !ascii::is_digit(first) { return false; }
+    for &byte in text {
+        let is_plain = ascii::is_letter(byte) || ascii::is_digit(byte);
+        if !is_plain && !matches!(byte, b'.' | b'-' | b'_') { return false; }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests;

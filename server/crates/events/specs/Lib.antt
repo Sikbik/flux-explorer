@@ -1,0 +1,56 @@
+-- What a hub keeps, and what publishing does to it.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, drop, false, length, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌,
+    ◌∷◌
+from native.List use get_elem?
+from std.Path use ap, ◌∙◌
+
+-- The event with a number. The first that is kept has the number `first`.
+abbrev pub event_at : (first : ℕ) (kept : List (List ℕ)) (number : ℕ) → Option (List ℕ)
+event_at first kept number = cond (ltb number first) None (get_elem? kept (number - first))
+
+-- Publishing adds the new event at the end and then drops some of the oldest, but never the
+-- new one. Every event that is left keeps its number, since the first number grows by just as
+-- many as were dropped.
+abbrev pub Follows : (first : ℕ) (kept : List (List ℕ)) (text : List ℕ) (first' : ℕ)
+    (kept' : List (List ℕ)) → Type 0
+Follows first kept text first' kept' =
+    (dropped : ℕ) × (dropped ≤ length kept) × (first' ≡ first + dropped)
+      × (kept' ≡ drop dropped (kept ++ [ text ]))
+
+-- ---- What that means for a client
+
+at_drop : (count : ℕ) (all : List (List ℕ)) (place : ℕ) →
+    get_elem? (drop count all) place ≡ get_elem? all (count + place)
+at_drop zero all place = ap (get_elem? all) omega
+at_drop (suc count) [] place = refl
+at_drop (suc count) (one ∷ all) place =
+    let next : suc (count + place) ≡ suc count + place = omega in
+    at_drop count all place ∙ ap (get_elem? (one ∷ all)) next
+
+at_end : (kept : List (List ℕ)) (text : List ℕ) → get_elem? (kept ++ [ text ]) (length kept) ≡ Some text
+at_end [] text = refl
+at_end (one ∷ kept) text = at_end kept text
+
+-- An event that is still kept is found under the number that it had.
+pub keeps_its_number : (first : ℕ) (kept : List (List ℕ)) (text : List ℕ) (first' : ℕ)
+    (kept' : List (List ℕ)) (number : ℕ) → Follows first kept text first' kept' → first' ≤ number →
+    event_at first' kept' number ≡ event_at first (kept ++ [ text ]) number
+keeps_its_number first kept text first' kept' number (dropped, _, first-is, kept-is) here =
+    let after : ltb number first' ≡ false = grind only here in
+    let before : ltb number first ≡ false = grind only (here, first-is) in
+    let place : dropped + (number - first') ≡ number - first = omega (here, first-is) in
+    rw (after, before, kept-is, at_drop dropped (kept ++ [ text ]) (number - first'), place) refl
+
+-- The new event has the number after the last one's, and is kept.
+pub comes_next : (first : ℕ) (kept : List (List ℕ)) (text : List ℕ) (first' : ℕ)
+    (kept' : List (List ℕ)) → Follows first kept text first' kept' →
+    event_at first' kept' (first + length kept) ≡ Some text
+comes_next first kept text first' kept' follows =
+    let here : first' ≤ first + length kept = omega (follows.1, follows.2) in
+    let before : ltb (first + length kept) first ≡ false = grind in
+    let place : first + length kept - first ≡ length kept = omega in
+    keeps_its_number first kept text first' kept' (first + length kept) follows here
+      ∙ rw (before, place) (at_end kept text)

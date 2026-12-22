@@ -1,0 +1,560 @@
+//! The calls to the API on behalf of the clients.
+//!
+//! Clients who want the packed form of the same version share it. Each of them asks the API,
+//! so nobody gets a version that was old already. But once the head of an answer shows that
+//! another call is bringing just that version, the client waits for that one instead, and
+//! its own call ends. So a large answer is in memory once, not once for each client. If the
+//! other call fails, the client asks again, and this time it gets the answer by itself.
+
+use crate::client::{Client, Errand, Manner, NEVER, Payload, Purpose, State, Terms, Wish};
+use crate::pack::shared_tag;
+use crate::reply::{self, Problem};
+use crate::Server;
+use answer::{Answer, Framing};
+use ascii::{Value, Word};
+use call::{Call, Order, Trouble, Went};
+use forms::Meaning;
+use request::{Coding, Request};
+use response::{Cache, Head, Length};
+use sockets::Interest;
+
+/// A call and the client that waits for it.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub(crate) struct Fetch {
+    call: Call,
+    name: u64,
+    asker: u64,
+    told: Interest,
+    target: Vec<u8>,
+    version: Version,
+    /// The data of the answer so far.
+    body: Vec<u8>,
+    /// How many addresses of the API were tried before this one.
+    attempt: usize,
+    /// When the API has to have moved.
+    until: u64,
+}
+
+/// What is known about the answer that a call brings.
+#[derive(Drop)]
+enum Version {
+    /// Nobody has looked at its head yet.
+    Unknown,
+    /// It is for its asker alone.
+    Single,
+    /// It has this tag, and will be packed for everyone who wants the same.
+    Shared(Vec<u8>),
+}
+
+impl Purpose {
+    /// What to tell the client if its call went wrong in this way.
+    #[total]
+    pub(crate) fn problem(self, problem: Problem) -> Problem {
+        match self {
+            Purpose::Relay => problem,
+            Purpose::Probe => Problem::NotReady,
+        }
+    }
+}
+
+#[total]
+fn problem_of(trouble: Trouble) -> Problem {
+    match trouble {
+        Trouble::Unreachable => Problem::Unreachable,
+        Trouble::Lost | Trouble::Bad(_) => Problem::BadAnswer,
+    }
+}
+
+impl<'a> Server<'a> {
+    #[total]
+    pub(crate) fn time_for(&self, purpose: Purpose) -> u64 {
+        match purpose {
+            Purpose::Relay => self.limits.answer_time,
+            Purpose::Probe => self.limits.ready_time,
+        }
+    }
+
+    /// Asks the API for what the client wants, with the client's own path and query.
+    #[unconfined]
+    pub(crate) fn relay(&mut self, client: &Client<'a>, request: &Request<'_>, manner: Manner) -> State<'a> {
+        let wish = Wish {
+            target: request.target.text().to_vec(), condition: request.if_none_match.map(|it| it.text().to_vec()),
+            takes_brotli: request.codings.choose(true, false) == Coding::Brotli,
+            takes_gzip: request.codings.choose(false, true) == Coding::Gzip,
+        };
+        self.ask(client.name, Errand::new(Purpose::Relay, manner, wish))
+    }
+
+    /// Asks the API for something small, only to learn whether it works.
+    #[unconfined]
+    pub(crate) fn probe(&mut self, client: &Client<'a>, manner: Manner) -> State<'a> {
+        let wish = Wish {
+            target: b"/api/v1/status".to_vec(), condition: None, takes_brotli: false, takes_gzip: false,
+        };
+        self.ask(client.name, Errand::new(Purpose::Probe, manner, wish))
+    }
+
+    /// Begins the call, or lets the client wait for its turn.
+    #[unconfined]
+    fn ask(&mut self, asker: u64, errand: Errand) -> State<'a> {
+        let mut errand = Errand { call: None, behind: None, ..errand };
+        if self.call_names.is_full() {
+            self.has_queue = true;
+            return State::Waiting(errand);
+        }
+        // Only now, since the server may have got the answer while the client waited.
+        let Some(text) = self.compose(&mut errand) else {
+            return Problem::BadRequest.reply(errand.manner, self.time);
+        };
+        match self.begin_call(asker, errand.wish.target.clone(), text, 0) {
+            Ok(name) => {
+                errand.call = Some(name);
+                State::Waiting(errand)
+            }
+            Err(trouble) => errand.purpose.problem(problem_of(trouble)).reply(errand.manner, self.time),
+        }
+    }
+
+    /// The request to the API. If the server has a version of the answer for this client, or
+    /// is getting one, it asks whether that is current.
+    fn compose(&mut self, errand: &mut Errand) -> Option<Vec<u8>> {
+        let hint = self.known_version(errand);
+        let wish = &errand.wish;
+        let tags = forms::question(wish.condition.as_deref(), wish.takes_gzip, hint.as_deref());
+        let order = Order {
+            target: Word::new(wish.target.as_slice())?, host: self.host, accept: Value::fixed(b"application/json"),
+            takes_brotli: wish.takes_brotli, takes_gzip: wish.takes_gzip,
+            if_none_match: tags.as_ref().and_then(|it| Value::new(it.as_slice())),
+        };
+        let text = order.text();
+        errand.hint = hint;
+        Some(text)
+    }
+
+    /// The tag of the newest version that this client could get from the server.
+    fn known_version(&mut self, errand: &Errand) -> Option<Vec<u8>> {
+        let target = errand.wish.target.as_slice();
+        if !errand.wish.takes_gzip { return None; }
+        if !errand.is_alone {
+            if let Some((_, tag)) = self.shared_call(target, None) { return Some(tag); }
+        }
+        self.packed_version(target)
+    }
+
+    /// The newest call that brings an answer for everyone who wants this target, and the
+    /// answer's tag. If a tag is given, it has to be that one.
+    fn shared_call(&self, target: &[u8], wanted: Option<&[u8]>) -> Option<(u64, Vec<u8>)> {
+        let mut found: Option<(u64, Vec<u8>)> = None;
+        for place in 0..self.calls.len() {
+            let Some(Some(fetch)) = self.calls.get(place) else { continue };
+            let Version::Shared(tag) = &fetch.version else { continue };
+            let is_wanted = match wanted {
+                Some(wanted) => tag.as_slice() == wanted,
+                None => true,
+            };
+            if !is_wanted || fetch.target.as_slice() != target { continue; }
+            if matches!(&found, Some((name, _)) if *name > fetch.name) { continue; }
+            found = Some((fetch.name, tag.clone()));
+        }
+        found
+    }
+
+    /// Connects to the first address of the API that doesn't refuse at once.
+    #[unconfined]
+    fn begin_call(&mut self, asker: u64, target: Vec<u8>, text: Vec<u8>, first: usize) -> Result<u64, Trouble> {
+        let mut attempt = first;
+        loop {
+            let Some(address) = self.directory.address(attempt) else { return Err(Trouble::Unreachable) };
+            if let Ok(call) = Call::start(address, text.clone()) {
+                let Some((name, place)) = self.call_names.claim() else { return Err(Trouble::Lost) };
+                let told = call.interest();
+                if self.poller.add(call.socket(), name, told).is_err() {
+                    self.free_call(name);
+                    return Err(Trouble::Lost);
+                }
+                let until = self.now.saturating_add(self.limits.connect_time);
+                self.put_call(place, Fetch {
+                    call, name, asker, told, target, version: Version::Unknown, body: Vec::new(), attempt, until,
+                });
+                return Ok(name);
+            }
+            attempt = attempt.saturating_add(1);
+        }
+    }
+
+    /// Lets the clients that wait for their turn have the calls that are free, the one
+    /// whose time runs out first before the others.
+    #[unconfined]
+    pub(crate) fn begin_queued(&mut self) {
+        while self.has_queue && !self.call_names.is_full() {
+            let (mut chosen, mut least) = (None, NEVER);
+            for place in 0..self.clients.len() {
+                if let Some(Some(client)) = self.clients.get(place) {
+                    if client.is_queued() && client.until < least {
+                        least = client.until;
+                        chosen = Some(place);
+                    }
+                }
+            }
+            let Some(place) = chosen else {
+                self.has_queue = false;
+                return;
+            };
+            let Some(mut client) = self.take_client(place) else { return };
+            match std::mem::replace(&mut client.state, State::Reading) {
+                State::Waiting(errand) => {
+                    let state = self.ask(client.name, errand);
+                    self.go_over(&mut client, state);
+                }
+                other => client.state = other,
+            }
+            self.go_on(place, client);
+        }
+    }
+
+    /// Puts a client that waited into its next state. If it still waits, its time goes on:
+    /// that began when it asked.
+    fn go_over(&self, client: &mut Client<'a>, state: State<'a>) {
+        let until = client.until;
+        self.enter(client, state);
+        if matches!(client.state, State::Waiting(_)) { client.until = until; }
+    }
+
+    /// Lets a call go on.
+    #[unconfined]
+    pub(crate) fn turn_call(&mut self, place: usize) {
+        let Some(mut fetch) = self.take_call(place) else { return };
+        let before = fetch.body.len();
+        let went = fetch.call.advance(&mut self.buffer, &mut fetch.body, self.limits.answer);
+        self.held = self.held.saturating_add(fetch.body.len().saturating_sub(before));
+        let problem = match went {
+            Went::Wrong(Trouble::Unreachable) => return self.try_next(fetch, Problem::Unreachable),
+            Went::Wrong(trouble) => Some(problem_of(trouble)),
+            _ if !self.has_room_for(&fetch) => Some(Problem::Overloaded),
+            Went::Done => None,
+            Went::On => {
+                if matches!(fetch.version, Version::Unknown) {
+                    fetch = match self.look_at_head(fetch) {
+                        Some(fetch) => fetch,
+                        None => return,
+                    };
+                }
+                fetch.until = self.now.saturating_add(self.limits.silence_time);
+                let wanted = fetch.call.interest();
+                if wanted == fetch.told || self.poller.change(fetch.call.socket(), fetch.name, wanted).is_ok() {
+                    fetch.told = wanted;
+                    self.put_call(place, fetch);
+                    return;
+                }
+                Some(Problem::BadAnswer)
+            }
+        };
+        self.finish_call(fetch, problem);
+    }
+
+    /// Looks at the head of an answer of which more is to come. If the server has this
+    /// version, or gets it by another call, the client takes that one. Then this call is
+    /// over, and nothing comes back.
+    #[unconfined]
+    fn look_at_head(&mut self, mut fetch: Fetch) -> Option<Fetch> {
+        let (tag, terms) = match fetch.call.answer() {
+            Some(answer) => {
+                // Without a length, nobody knows yet whether it is large enough to be packed.
+                let size = match answer.framing {
+                    Framing::Length(size) => size,
+                    _ => 0,
+                };
+                let is_shared = self.takes_gzip(fetch.asker, fetch.name) && self.can_pack(&answer, size);
+                (if is_shared { shared_tag(&answer) } else { None }, Terms::of(&answer))
+            }
+            None => return Some(fetch),
+        };
+        let Some(tag) = tag else {
+            fetch.version = Version::Single;
+            return Some(fetch);
+        };
+        let Some((place, mut client)) = self.take_asker(fetch.asker, fetch.name) else {
+            self.free_call(fetch.name);
+            return None;
+        };
+        let state = match std::mem::replace(&mut client.state, State::Reading) {
+            State::Waiting(errand) => self.join(errand, tag.as_slice(), terms),
+            other => Ok(other),
+        };
+        match state {
+            Ok(state) => {
+                self.free_call(fetch.name);
+                self.go_over(&mut client, state);
+                self.go_on(place, client);
+                None
+            }
+            Err(errand) => {
+                client.state = State::Waiting(errand);
+                self.put_client(place, client);
+                fetch.version = Version::Shared(tag);
+                Some(fetch)
+            }
+        }
+    }
+
+    /// Whether the client that waits for this call takes gzip.
+    fn takes_gzip(&self, asker: u64, call: u64) -> bool {
+        let Some(place) = self.names.place(asker) else { return false };
+        match self.clients.get(place) {
+            Some(Some(client)) => {
+                matches!(&client.state, State::Waiting(errand) if errand.call == Some(call) && errand.wish.takes_gzip)
+            }
+            _ => false,
+        }
+    }
+
+    /// Gets this version of an answer from the shelf, from the press or from another call, if
+    /// one of them has it.
+    fn join(&mut self, errand: Errand, tag: &[u8], terms: Terms) -> Result<State<'a>, Errand> {
+        let errand = match self.find_packed(errand, tag, terms) {
+            Ok(state) => return Ok(state),
+            Err(errand) => errand,
+        };
+        if errand.is_alone { return Err(errand); }
+        match self.shared_call(errand.wish.target.as_slice(), Some(tag)) {
+            Some((name, _)) => Ok(State::Waiting(Errand { call: None, behind: Some(name), ..errand })),
+            None => Err(errand),
+        }
+    }
+
+    /// Whether the answers in memory leave room for more of this one. `held` may count
+    /// what is gone already, so this counts again before it says no.
+    fn has_room_for(&mut self, fetch: &Fetch) -> bool {
+        if self.held <= self.limits.answers { return true; }
+        self.held = self.count_held().saturating_add(fetch.body.len());
+        self.held <= self.limits.answers
+    }
+
+    /// The bytes of the API's answers in memory, those that are packed or sent now included.
+    /// The shelf has a limit of its own.
+    pub(crate) fn count_held(&self) -> usize {
+        let mut sum: usize = 0;
+        for place in 0..self.clients.len() {
+            if let Some(Some(client)) = self.clients.get(place) { sum = sum.saturating_add(client.holds()); }
+        }
+        for place in 0..self.calls.len() {
+            if let Some(Some(fetch)) = self.calls.get(place) { sum = sum.saturating_add(fetch.body.len()); }
+        }
+        sum.saturating_add(self.count_jobs())
+    }
+
+    /// Goes on to the next address of the API after one that can't be reached. If there
+    /// is none, the client is told about this problem.
+    #[unconfined]
+    fn try_next(&mut self, fetch: Fetch, problem: Problem) {
+        let Fetch { call, name, asker, target, attempt, .. } = fetch;
+        self.free_call(name);
+        let text = call.into_request();
+        let began = self.begin_call(asker, target, text, attempt.saturating_add(1));
+        let Some((place, mut client)) = self.take_asker(asker, name) else {
+            if let Ok(name) = began { self.end_call(name); }
+            return;
+        };
+        match (&mut client.state, began) {
+            (State::Waiting(errand), Ok(name)) => errand.call = Some(name),
+            (_, Ok(name)) => self.end_call(name),
+            (_, Err(_)) => self.settle(&mut client, problem),
+        }
+        self.go_on(place, client);
+    }
+
+    /// Hands the answer to the client, or says what went wrong.
+    #[unconfined]
+    fn finish_call(&mut self, fetch: Fetch, problem: Option<Problem>) {
+        let Fetch { call, name, asker, version, body, .. } = fetch;
+        self.free_call(name);
+        if let Some((place, mut client)) = self.take_asker(asker, name) {
+            match problem {
+                Some(problem) => self.settle(&mut client, problem),
+                None => self.hand_over(&mut client, &call, body),
+            }
+            self.go_on(place, client);
+        }
+        if let Version::Shared(tag) = version {
+            self.let_go(name, tag.as_slice(), call.answer().map(|it| Terms::of(&it)));
+        }
+    }
+
+    /// Ends the wait of the clients behind a call that is over. The press has the answer now.
+    /// If it hasn't, since the call failed or there was too much to pack, each asks for itself.
+    #[unconfined]
+    fn let_go(&mut self, call: u64, tag: &[u8], terms: Option<Terms>) {
+        for place in 0..self.clients.len() {
+            let waits = matches!(self.clients.get(place), Some(Some(client)) if client.is_behind(call));
+            if !waits { continue; }
+            let Some(mut client) = self.take_client(place) else { continue };
+            match std::mem::replace(&mut client.state, State::Reading) {
+                State::Waiting(errand) => {
+                    let found = match &terms {
+                        Some(terms) => self.find_packed(errand, tag, terms.clone()),
+                        None => Err(errand),
+                    };
+                    let state = match found {
+                        Ok(state) => state,
+                        Err(errand) => State::Waiting(Errand { behind: None, is_alone: true, ..errand }),
+                    };
+                    self.go_over(&mut client, state);
+                }
+                other => client.state = other,
+            }
+            self.go_on(place, client);
+        }
+    }
+
+    /// The client that waits for this call, out of its place.
+    fn take_asker(&mut self, asker: u64, call: u64) -> Option<(usize, Client<'a>)> {
+        let place = self.names.place(asker)?;
+        let waits = match self.clients.get(place)? {
+            Some(client) => matches!(&client.state, State::Waiting(errand) if errand.call == Some(call)),
+            None => false,
+        };
+        if !waits { return None; }
+        Some((place, self.take_client(place)?))
+    }
+
+    /// Tells a waiting client what went wrong.
+    fn settle(&mut self, client: &mut Client<'a>, problem: Problem) {
+        let State::Waiting(errand) = &client.state else { return };
+        let state = errand.purpose.problem(problem).reply(errand.manner, self.time);
+        self.enter(client, state);
+    }
+
+    /// Answers a waiting client with what the API said.
+    #[unconfined]
+    fn hand_over(&mut self, client: &mut Client<'a>, call: &Call, body: Vec<u8>) {
+        match std::mem::replace(&mut client.state, State::Reading) {
+            State::Waiting(errand) => {
+                let state = match call.answer() {
+                    Some(answer) => self.response(client.name, errand, &answer, body),
+                    None => errand.purpose.problem(Problem::BadAnswer).reply(errand.manner, self.time),
+                };
+                self.go_over(client, state);
+            }
+            other => client.state = other,
+        }
+    }
+
+    /// The response from an answer of the API, or what the client has to wait for before it.
+    #[unconfined]
+    fn response(&mut self, asker: u64, errand: Errand, answer: &Answer<'_>, body: Vec<u8>) -> State<'a> {
+        if errand.purpose == Purpose::Probe {
+            if answer.status < 200 || answer.status > 299 { return Problem::NotReady.reply(errand.manner, self.time); }
+            return reply::text(b"ready\n", errand.manner, self.time);
+        }
+        if answer.status == 304 { return self.unchanged(asker, errand, answer); }
+        let (mut errand, mut body) = (errand, body);
+        if errand.wish.takes_gzip && self.can_pack(answer, body.len()) {
+            (errand, body) = match self.pack(errand, answer, body) {
+                Ok(state) => return state,
+                Err(both) => both,
+            };
+        }
+        let has_body = answer.framing != Framing::Empty;
+        let length = if has_body { Length::Exactly(body.len()) } else { Length::NoBody };
+        // A `200` may have two forms. Errors never do.
+        let vary = if answer.status == 200 { Some(Terms::of(answer).vary) } else { None };
+        let mut head = Head::new(answer.status, length, Cache::Upstream(answer.cache), self.time);
+        head.kind = answer.kind;
+        head.coding = answer.coding;
+        head.etag = answer.etag;
+        head.vary = match &vary {
+            Some(vary) => Value::new(vary.as_slice()),
+            None => answer.vary,
+        };
+        head.retry_after = answer.retry_after;
+        reply::send(&mut head, if has_body { Payload::Own(body) } else { Payload::Nothing }, errand.manner)
+    }
+
+    /// The response when the API says that a version is still current: one that the client
+    /// has, or else the one that the server asked about.
+    #[unconfined]
+    fn unchanged(&mut self, asker: u64, errand: Errand, answer: &Answer<'_>) -> State<'a> {
+        let (terms, manner) = (Terms::of(answer), errand.manner);
+        let tag = answer.etag.map(|it| it.text()).unwrap_or(b"");
+        let has_condition = errand.wish.condition.is_some();
+        let tag = match forms::meaning(errand.wish.condition.as_deref(), errand.wish.takes_gzip, tag) {
+            Meaning::HasIt(tag) => tag,
+            Meaning::HasNone => match errand.hint.clone() {
+                Some(hint) => {
+                    // Without a tag, it is about the only version that the API was asked about.
+                    let is_it = if tag.is_empty() { !has_condition } else { forms::matches(tag, hint.as_slice()) };
+                    if !is_it { return Problem::BadAnswer.reply(manner, self.time); }
+                    return match self.join(errand, hint.as_slice(), terms) {
+                        Ok(state) => state,
+                        // The server had it when it asked, and has lost it since.
+                        Err(errand) => self.ask(asker, errand),
+                    };
+                }
+                // The API may know better what the client's condition means.
+                None if has_condition => tag.to_vec(),
+                None => return Problem::BadAnswer.reply(manner, self.time),
+            },
+        };
+        let mut head = Head::new(304, Length::NoBody, Cache::Upstream(answer.cache), self.time);
+        if !tag.is_empty() { head.etag = Value::new(tag.as_slice()); }
+        head.vary = Value::new(terms.vary.as_slice());
+        reply::send(&mut head, Payload::Nothing, manner)
+    }
+
+    /// Ends the calls to which the API says nothing.
+    #[unconfined]
+    pub(crate) fn check_calls(&mut self) {
+        for place in 0..self.calls.len() {
+            let is_late = matches!(self.calls.get(place), Some(Some(fetch)) if fetch.until <= self.now);
+            if !is_late { continue; }
+            let Some(fetch) = self.take_call(place) else { continue };
+            // Another address may be better than one that doesn't even refuse.
+            if fetch.call.is_connected() {
+                self.finish_call(fetch, Some(Problem::Late));
+            } else {
+                self.try_next(fetch, Problem::Late);
+            }
+        }
+    }
+
+    fn take_call(&mut self, place: usize) -> Option<Fetch> { self.calls.get_mut(place)?.take() }
+
+    #[unconfined]
+    fn put_call(&mut self, place: usize, fetch: Fetch) {
+        if let Some(slot) = self.calls.get_mut(place) { *slot = Some(fetch); }
+    }
+
+    /// Makes the place of a call free for the next one.
+    fn free_call(&mut self, name: u64) {
+        self.call_names.release(name);
+        self.has_queue = true;
+    }
+
+    /// Ends a call whose client is gone. If others wait for what it brings, one of them takes
+    /// it over instead.
+    #[unconfined]
+    pub(crate) fn end_call(&mut self, name: u64) {
+        if let Some(place) = self.call_names.place(name) {
+            if self.pass_on(place, name) { return; }
+            self.take_call(place);
+        }
+        self.free_call(name);
+    }
+
+    /// Gives a call to the first client that waits behind it.
+    fn pass_on(&mut self, at: usize, name: u64) -> bool {
+        let Some(Some(fetch)) = self.calls.get_mut(at) else { return false };
+        for place in 0..self.clients.len() {
+            let Some(Some(client)) = self.clients.get_mut(place) else { continue };
+            if !client.is_behind(name) { continue; }
+            let State::Waiting(errand) = &mut client.state else { continue };
+            errand.call = Some(name);
+            errand.behind = None;
+            fetch.asker = client.name;
+            return true;
+        }
+        false
+    }
+}

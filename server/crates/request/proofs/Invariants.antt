@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.request.crate.given use codings-impl-Codings-add-given, has_word-given, scan-given
+from RattleGenerated.Prelude use length, ⊤, ◌-◌, ◌≤◌
+
+abbrev pub scan {𝓁} : scan-given {𝓁, _}
+scan = record {
+  loop-at = λ now. now.from ≤ now.at;
+  loop-at-measure = λ now. length now.input - now.at;
+}
+
+abbrev pub has_word {𝓁} : has_word-given {𝓁, _}
+has_word = record {
+  loop-item = λ now. ⊤;
+  loop-item-measure = λ now. length now.rest;
+}
+
+abbrev pub codings-impl-Codings-add {𝓁} : codings-impl-Codings-add-given {𝓁, _}
+codings-impl-Codings-add = record {
+  loop-others = λ now. ⊤;
+  loop-others-measure = λ now. length now.rest;
+}

@@ -1,0 +1,108 @@
+#![dialect(Rust)]
+
+use super::*;
+use std::io::Read;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+
+fn entry(target: &[u8]) -> Entry<'_>
+    panics_only_if { ⊤ }
+{
+    Entry {
+        time: 1_798_000_000, method: Word::new(b"GET").unwrap(), target: Word::new(target).unwrap(), status: 200,
+        bytes: 12, millis: 3,
+    }
+}
+
+#[unconfined]
+fn read(from: &mut UnixStream, count: usize) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    let mut text = vec![0; count];
+    from.read_exact(text.as_mut_slice()).unwrap();
+    text
+}
+
+#[test]
+#[unconfined]
+fn a_line_says_what_was_asked_and_how_it_went()
+    panics_only_if { ⊤ }
+{
+    let (output, mut reader) = UnixStream::pair().unwrap();
+    let mut journal = Journal::new(output.as_raw_fd());
+    journal.response(&entry(b"/api/v1/blocks?limit=5"));
+    journal.notice(1_798_000_001, b"The API\nis lost.");
+    assert!(!journal.is_written());
+    journal.write(0);
+    assert!(journal.is_written());
+    let wanted = b"2026-12-23T04:26:40Z GET /api/v1/blocks?limit=5 200 12 3ms\n2026-12-23T04:26:41Z The API?is lost.\n";
+    let text = read(&mut reader, wanted.len());
+    assert!(text == wanted.to_vec());
+}
+
+#[test]
+#[unconfined]
+fn a_long_target_is_cut()
+    panics_only_if { ⊤ }
+{
+    let (output, mut reader) = UnixStream::pair().unwrap();
+    let mut journal = Journal::new(output.as_raw_fd());
+    let mut target = vec![b'a'; 5_000];
+    target[0] = b'/';
+    journal.response(&entry(target.as_slice()));
+    journal.write(0);
+    let size = 21 + 4 + 1_024 + 3 + 12;
+    let text = read(&mut reader, size);
+    assert!(text.as_slice().ends_with(b"aaa... 200 12 3ms\n"));
+}
+
+#[test]
+#[unconfined]
+fn a_stuck_reader_holds_up_nothing_and_learns_what_it_missed()
+    panics_only_if { ⊤ }
+{
+    let (output, mut reader) = UnixStream::pair().unwrap();
+    let mut journal = Journal::new(output.as_raw_fd());
+    // Far more than Linux and the journal keep.
+    for _ in 0..200 {
+        for _ in 0..100 { journal.response(&entry(b"/a")); }
+        journal.write(0);
+    }
+    assert!(!journal.is_written() && journal.waiting.len() <= MAX_WAITING);
+    assert!(journal.lost > 0);
+    output.set_nonblocking(true).unwrap();
+    reader.set_nonblocking(true).unwrap();
+    let (mut seen, mut buffer) = (Vec::new(), vec![0; 65_536]);
+    for _ in 0..100 {
+        journal.response(&entry(b"/last"));
+        journal.write(0);
+        while let Ok(count) = reader.read(buffer.as_mut_slice()) { seen.extend_from_slice(&buffer.as_slice()[..count]); }
+    }
+    assert!(journal.is_written() && journal.lost == 0);
+    let text = String::from_utf8(seen).unwrap();
+    assert!(text.as_str().contains(" lines are missing here.\n"));
+    for line in text.as_str().lines() { assert!(line.ends_with("ms") || line.ends_with("missing here.")); }
+}
+
+#[test]
+#[unconfined]
+fn it_stops_when_nobody_can_read()
+    panics_only_if { ⊤ }
+{
+    // Every write to a file that was opened only for reading fails.
+    let output = std::fs::File::open("/dev/null").unwrap();
+    let mut journal = Journal::new(output.as_raw_fd());
+    journal.response(&entry(b"/"));
+    journal.write(0);
+    assert!(journal.is_written() && journal.output.is_none());
+    journal.response(&entry(b"/"));
+    assert!(journal.is_written());
+
+    // Writing to this one would end the test by a signal.
+    let (output, reader) = UnixStream::pair().unwrap();
+    drop(reader);
+    let mut journal = Journal::new(output.as_raw_fd());
+    journal.response(&entry(b"/"));
+    journal.write(0);
+    assert!(journal.is_written() && journal.output.is_none());
+}

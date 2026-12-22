@@ -1,0 +1,267 @@
+//! TCP sockets that never block, and waiting for many of them at once.
+//!
+//! One thread can serve every client with these: a call that would wait says
+//! `Later`, and `Poller` tells when to try again. No call here asks Linux for
+//! the address of a client, so the server can't leak what it never knew.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod bell;
+mod poller;
+
+pub use bell::Bell;
+pub use poller::{Event, Interest, Poller};
+
+use std::io::{self, IoSlice};
+use std::net::{SocketAddr, TcpListener};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+
+const NONBLOCK_CLOEXEC: u32 = 0x8_0800;
+const NONBLOCKING_STREAM: u32 = NONBLOCK_CLOEXEC + 1;
+const AF_INET: u32 = 2;
+const AF_INET6: u32 = 10;
+const SOL_SOCKET: u32 = 1;
+const SO_ERROR: u32 = 4;
+const SOL_TCP: u32 = 6;
+const TCP_NODELAY: u32 = 1;
+const TCP_USER_TIMEOUT: u32 = 18;
+/// How long a peer may confirm nothing, in milliseconds.
+const GONE_AFTER: u32 = 120_000;
+const SHUT_WR: u32 = 1;
+/// A closed peer gives an error, and no signal.
+const MSG_NOSIGNAL: u32 = 0x4000;
+/// Clients that Linux keeps until they are accepted. It may lower this itself.
+const BACKLOG: u32 = 1024;
+
+const EINTR: isize = -4;
+const EAGAIN: isize = -11;
+const EINPROGRESS: isize = -115;
+
+/// Linux's answer to a call that gives a descriptor.
+fn descriptor(answer: isize) -> io::Result<u32> {
+    if answer < 0 || answer > 0x7fff_ffff { return Err(failure(answer)); }
+    Ok(answer as u32)
+}
+
+/// The error in a negative answer.
+fn failure(answer: isize) -> io::Error {
+    if answer >= 0 || answer < -4095 { return io::Error::from(io::ErrorKind::Other); }
+    io::Error::from_raw_os_error(-answer as i32)
+}
+
+/// What came of a read or a write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// So many bytes, at least one.
+    Bytes(usize),
+    /// The peer won't send any more. Only a read finds that.
+    End,
+    /// Nothing has arrived yet, or Linux has no room until the peer reads.
+    Later,
+    /// The connection is lost.
+    Broken,
+}
+
+/// A connected socket, or one that is about to be. It is closed when dropped.
+pub struct Socket {
+    descriptor: u32,
+}
+
+impl Drop for Socket {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self) {
+        unsafe { linux::close(self.descriptor) };
+    }
+}
+
+impl Socket {
+    /// Starts to connect. Once the socket can be written, `connected` tells how it went.
+    #[unconfined]
+    pub fn connect(address: SocketAddr) -> io::Result<Socket> {
+        match address {
+            SocketAddr::V4(it) => {
+                let socket = Socket { descriptor: descriptor(linux::socket(AF_INET, NONBLOCKING_STREAM, 0))? };
+                let [port_high, port_low] = it.port().to_be_bytes();
+                let [a, b, c, d] = it.ip().octets();
+                let name = [2, 0, port_high, port_low, a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0];
+                started(linux::connect(socket.descriptor, Some(&name), 16))?;
+                Ok(socket)
+            }
+            SocketAddr::V6(it) => {
+                let socket = Socket { descriptor: descriptor(linux::socket(AF_INET6, NONBLOCKING_STREAM, 0))? };
+                let [port_high, port_low] = it.port().to_be_bytes();
+                let mut name = [0; 28];
+                name[0] = 10;
+                name[2] = port_high;
+                name[3] = port_low;
+                let ip = it.ip().octets();
+                for at in 0..16 { name[8 + at] = ip[at]; }
+                let scope = it.scope_id().to_le_bytes();
+                for at in 0..4 { name[24 + at] = scope[at]; }
+                started(linux::connect(socket.descriptor, Some(&name), 28))?;
+                Ok(socket)
+            }
+        }
+    }
+
+    /// Whether a started connection was made, once the socket can be written.
+    #[unconfined]
+    pub fn connected(&self) -> io::Result<()> {
+        let mut value = [0; 128];
+        let mut size = [128, 0, 0, 0];
+        let answer = linux::getsockopt_error(self.descriptor, SOL_SOCKET, SO_ERROR, &mut value, &mut size);
+        if answer < 0 { return Err(failure(answer)); }
+        let code = i32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+        if code == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(code)) }
+    }
+
+    /// Sends small answers at once instead of waiting for more to send with them. And if
+    /// the peer confirms nothing for so long, such as a phone that lost its network,
+    /// Linux gives the connection up. Without that it would try for a quarter of an hour.
+    #[unconfined]
+    fn set_up(&self) {
+        let _ = linux::setsockopt_nodelay(self.descriptor, SOL_TCP, TCP_NODELAY, Some(&[1, 0, 0, 0]), 4);
+        let time = GONE_AFTER.to_le_bytes();
+        let _ = linux::setsockopt_user_timeout(self.descriptor, SOL_TCP, TCP_USER_TIMEOUT, Some(&time), 4);
+    }
+
+    /// Reads what has arrived into the start of the buffer, which can't be empty.
+    #[unconfined]
+    pub fn read(&self, buffer: &mut [u8]) -> Moved
+        requires { 0 < length buffer.old }
+        ensures at_most { (count : ℕ) → result ≡ types.Bytes count → count ≤ length buffer.new }
+    {
+        loop {
+            let answer = linux::recvfrom_no_address(self.descriptor, buffer, 0, 0);
+            if answer == EINTR { continue; }
+            if answer == EAGAIN { return Moved::Later; }
+            if answer == 0 { return Moved::End; }
+            if answer < 0 { return Moved::Broken; }
+            let count = answer as usize;
+            return if count <= buffer.len() { Moved::Bytes(count) } else { Moved::Broken };
+        }
+    }
+
+    /// Sends the start of the first text followed by the second. Only one of them may be empty.
+    #[unconfined]
+    pub fn write(&self, first: &[u8], second: &[u8]) -> Moved
+        ensures at_most {
+            (count : ℕ) → result ≡ types.Bytes count → count ≤ length first.now + length second.now
+        }
+    {
+        let most = match first.len().checked_add(second.len()) {
+            Some(most) => most,
+            None => return Moved::Broken,
+        };
+        loop {
+            let answer = if second.is_empty() {
+                linux::sendto(self.descriptor, first, MSG_NOSIGNAL, None, 0)
+            } else {
+                match io::send_message(
+                    self.descriptor, &[IoSlice::new(first), IoSlice::new(second)], &[], MSG_NOSIGNAL,
+                ) {
+                    Ok(count) => {
+                        return if count > 0 && count <= most { Moved::Bytes(count) } else { Moved::Broken };
+                    }
+                    Err(io::Errno(number)) => -(number as isize),
+                }
+            };
+            if answer == EINTR { continue; }
+            if answer == EAGAIN { return Moved::Later; }
+            if answer <= 0 { return Moved::Broken; }
+            let count = answer as usize;
+            return if count <= most { Moved::Bytes(count) } else { Moved::Broken };
+        }
+    }
+
+    /// Tells the peer that nothing more will come. It can still send.
+    #[unconfined]
+    pub fn finish(&self) {
+        let _ = linux::shutdown(self.descriptor, SHUT_WR);
+    }
+}
+
+fn started(answer: isize) -> io::Result<()> {
+    if answer == 0 || answer == EINPROGRESS || answer == EINTR { Ok(()) } else { Err(failure(answer)) }
+}
+
+/// What came of asking for the next client.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub enum Accepted {
+    Client(Socket),
+    /// Nobody is waiting.
+    Later,
+    /// Linux has no descriptor or memory for another one now.
+    Full,
+}
+
+/// A socket that clients connect to.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub struct Listener {
+    inner: TcpListener,
+}
+
+impl Listener {
+    #[unconfined]
+    pub fn bind(address: SocketAddr) -> io::Result<Listener> {
+        let inner = TcpListener::bind(address)?;
+        inner.set_nonblocking(true)?;
+        let listener = Listener { inner };
+        // The library asks for a short queue. Asking again only makes it longer.
+        let answer = linux::listen(listener.descriptor(), BACKLOG);
+        if answer < 0 { return Err(failure(answer)); }
+        Ok(listener)
+    }
+
+    /// The address that it has, with the port that Linux chose if it was asked to.
+    #[unconfined]
+    pub fn address(&self) -> io::Result<SocketAddr> { self.inner.local_addr() }
+
+    fn descriptor(&self) -> u32 { self.inner.as_raw_fd().cast_unsigned() }
+
+    /// The next client. The call names no buffer for its address.
+    #[unconfined]
+    pub fn accept(&self) -> Accepted {
+        // Each failure here is of one client that left early, so there can be another.
+        for _ in 0..64 {
+            let answer = linux::accept4_no_address(self.descriptor(), 0, 0, NONBLOCK_CLOEXEC);
+            match descriptor(answer) {
+                Ok(descriptor) => {
+                    let socket = Socket { descriptor };
+                    socket.set_up();
+                    return Accepted::Client(socket);
+                }
+                Err(_) => {
+                    if answer == EAGAIN { return Accepted::Later; }
+                    if is_shortage(answer) { return Accepted::Full; }
+                }
+            }
+        }
+        Accepted::Later
+    }
+}
+
+/// `ENOMEM`, `ENFILE`, `EMFILE` and `ENOBUFS`.
+#[total]
+fn is_shortage(answer: isize) -> bool {
+    answer == -12 || answer == -23 || answer == -24 || answer == -105
+}
+
+/// How many descriptors this process may have open, if Linux tells.
+#[unconfined]
+pub fn descriptor_limit() -> Option<u64> {
+    let mut limits = [0; 16];
+    if linux::prlimit64(0, 7, 0, &mut limits) != 0 { return None; }
+    let [a, b, c, d, e, f, g, h, ..] = limits;
+    Some(u64::from_le_bytes([a, b, c, d, e, f, g, h]))
+}
+
+#[cfg(test)]
+mod tests;

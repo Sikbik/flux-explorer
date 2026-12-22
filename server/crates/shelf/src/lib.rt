@@ -1,0 +1,160 @@
+//! The packed answers that are kept, so that each is made only once.
+//!
+//! An answer is found by what was asked for. It has the API's tag, so the API can say
+//! whether it is still current. The proof is about two things: the shelf never holds more
+//! than it has room for, and it only gives an answer that was put there for the same target.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::marker::Model;
+use std::rc::Rc;
+
+/// The most answers, whatever their size, so that a search is always short.
+pub const MAX_ANSWERS: usize = 512;
+/// What an answer counts for besides its texts.
+pub const EXTRA: usize = 256;
+
+/// An answer of the API, packed with gzip.
+#[derive(Drop)]
+pub struct Packed {
+    /// The API's tag for the plain form, or nothing if it gave none.
+    pub tag: Vec<u8>,
+    /// Its `Content-Type`.
+    pub kind: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Place {
+    target: Vec<u8>,
+    answer: Rc<Packed>,
+}
+
+/// A contract sees the places and the room.
+#[derive(Drop)]
+pub struct Shelf {
+    /// The answer that was used last is at the end.
+    places: Vec<Place>,
+    /// What they all count for.
+    taken: usize,
+    room: usize,
+
+    ghost counted: { taken ≡ specs.weights places },
+    ghost bounded: { taken ≤ room },
+    ghost few: { length places ≤ 512 },
+}
+
+impl Model for Shelf {
+    ghost Value = { List types.Place × ℕ };
+    ghost Shelf = { λ places taken room. (places, room) };
+}
+
+/// What an answer counts for, unless no computer has so much.
+#[total]
+fn weight(place: &Place) -> Option<usize>
+    ensures right { (it : ℕ) → result ≡ Some it → it ≡ specs.weight place.now }
+    ensures none { result ≡ None → 2 ^ usize_bits ≤ specs.weight place.now }
+{
+    let answer = place.answer.as_ref();
+    EXTRA.checked_add(place.target.len())?.checked_add(answer.tag.len())?.checked_add(answer.kind.len())?
+        .checked_add(answer.body.len())
+}
+
+impl Shelf {
+    /// A shelf with room for so many bytes.
+    #[total]
+    pub fn new(room: usize) -> Shelf
+        ensures { result ≡ ([], room) }
+    {
+        Shelf { places: Vec::new(), taken: 0, room }
+    }
+
+    /// The bytes that the answers count for.
+    #[total]
+    pub fn taken(&self) -> usize
+        ensures counted { result ≡ specs.weights self.now.0 }
+        ensures bounded { specs.IsBounded self.now }
+    {
+        self.taken
+    }
+
+    /// The answer for this target. It counts as used now.
+    #[total]
+    pub fn get(&mut self, target: &[u8]) -> Option<Rc<Packed>>
+        ensures right { (it : _) → result ≡ Some it → specs.Has self.old.0 (specs.place target.now it) }
+        ensures others { (it : _) → specs.Has self.new.0 it → specs.Has self.old.0 it }
+        ensures room { self.new.1 ≡ self.old.1 }
+    {
+        let at = self.find(target)?;
+        let place = self.remove(at);
+        let answer = place.answer.clone();
+        self.push(place);
+        Some(answer)
+    }
+
+    /// Keeps an answer instead of the last one for the same target. Those that weren't used
+    /// for the longest time make room for it. One that is too large for the shelf isn't kept.
+    #[total]
+    pub fn put(&mut self, target: Vec<u8>, answer: Rc<Packed>)
+        ensures others {
+            (it : _) → specs.Has self.new.0 it → specs.Has self.old.0 it ⊎ (it ≡ specs.place target answer)
+        }
+        ensures room { self.new.1 ≡ self.old.1 }
+    {
+        if let Some(at) = self.find(target.as_slice()) { self.remove(at); }
+        let place = Place { target, answer };
+        let Some(size) = weight(&place) else { return };
+        if size > self.room { return; }
+        while !self.places.is_empty() && (self.places.len() >= MAX_ANSWERS || self.room - self.taken < size) {
+            self.remove(0);
+        }
+        self.push(place);
+    }
+
+    #[total]
+    fn find(&self, target: &[u8]) -> Option<usize>
+        ensures bounded { specs.IsBounded self.now }
+        ensures there {
+            (at : ℕ) → result ≡ Some at →
+                (it : types.Place) × (get_elem? self.now.0 at ≡ Some it) × (it.target ≡ target.now)
+        }
+    {
+        let mut at = 0;
+        while at < self.places.len() {
+            if self.places[at].target.as_slice() == target { return Some(at); }
+            at += 1;
+        }
+        None
+    }
+
+    #[total]
+    fn remove(&mut self, at: usize) -> Place
+        requires { at < length self.old.0 }
+        ensures taken { get_elem? self.old.0 at ≡ Some result }
+        ensures lighter { specs.weights self.new.0 + specs.weight result ≡ specs.weights self.old.0 }
+        ensures shorter { length self.new.0 + 1 ≡ length self.old.0 }
+        ensures others { (it : _) → specs.Has self.new.0 it → specs.Has self.old.0 it }
+        ensures room { self.new.1 ≡ self.old.1 }
+    {
+        let place = self.places.remove(at);
+        // Every place on the shelf was weighed when it came.
+        self.taken -= weight(&place).unwrap_or(0);
+        place
+    }
+
+    /// Puts an answer at the end, where it is safest.
+    #[total]
+    fn push(&mut self, place: Place)
+        requires fits { specs.weights self.old.0 + specs.weight place ≤ self.old.1 }
+        requires few { length self.old.0 < 512 }
+        ensures { self.new ≡ (self.old.0 ++ [ place ], self.old.1) }
+    {
+        self.taken += weight(&place).unwrap_or(0);
+        self.places.push(place);
+    }
+}
+
+ghost { from native.List use get_elem? };
+
+#[cfg(test)]
+mod tests;

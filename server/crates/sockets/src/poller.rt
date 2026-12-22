@@ -1,0 +1,162 @@
+//! Linux's `epoll`, which reports the sockets that are ready.
+
+use crate::{Listener, Socket, descriptor, failure};
+use std::io;
+use std::os::linux;
+
+const EPOLL_CLOEXEC: u32 = 0x8_0000;
+const EPOLL_CTL_ADD: u32 = 1;
+const EPOLL_CTL_MOD: u32 = 3;
+const EPOLLIN: u32 = 1;
+const EPOLLOUT: u32 = 4;
+const EPOLLERR: u32 = 8;
+const EPOLLHUP: u32 = 0x10;
+const EPOLLRDHUP: u32 = 0x2000;
+const EINTR: isize = -4;
+
+/// How many events one wait can give. The rest come with the next.
+const EVENTS: u32 = 256;
+const EVENT_BYTES: usize = 12;
+const ROOM: usize = 3072;
+
+/// What to be told of. A lost connection is always reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interest {
+    Nothing,
+    Read,
+    Write,
+    Both,
+}
+
+impl Interest {
+    #[total]
+    pub fn of(read: bool, write: bool) -> Interest {
+        match (read, write) {
+            (false, false) => Interest::Nothing,
+            (true, false) => Interest::Read,
+            (false, true) => Interest::Write,
+            (true, true) => Interest::Both,
+        }
+    }
+
+    #[total]
+    fn bits(self) -> u32 {
+        match self {
+            Interest::Nothing => 0,
+            Interest::Read => EPOLLIN,
+            Interest::Write => EPOLLOUT,
+            Interest::Both => EPOLLIN | EPOLLOUT,
+        }
+    }
+}
+
+/// A socket's name, chosen by whoever added it, and what it is ready for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub token: u64,
+    /// There is something to read, or the peer won't send any more.
+    pub readable: bool,
+    pub writable: bool,
+    /// The connection is lost in both directions.
+    pub lost: bool,
+}
+
+/// Waits for many sockets at once. Closing a socket also removes it from here.
+pub struct Poller {
+    descriptor: u32,
+    events: [u8; ROOM],
+}
+
+impl Drop for Poller {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self) {
+        unsafe { linux::close(self.descriptor) };
+    }
+}
+
+#[total]
+fn entry(interest: Interest, token: u64) -> [u8; 12]
+    ensures { length result ≡ 12 }
+{
+    let [a, b, c, d] = interest.bits().to_le_bytes();
+    let [e, f, g, h, i, j, k, l] = token.to_le_bytes();
+    [a, b, c, d, e, f, g, h, i, j, k, l]
+}
+
+impl Poller {
+    #[unconfined]
+    pub fn new() -> io::Result<Poller> {
+        let descriptor = descriptor(linux::epoll_create1(EPOLL_CLOEXEC))?;
+        Ok(Poller { descriptor, events: [0; ROOM] })
+    }
+
+    #[unconfined]
+    fn register(&self, descriptor: u32, token: u64, interest: Interest) -> io::Result<()> {
+        let answer = linux::epoll_ctl_add(self.descriptor, EPOLL_CTL_ADD, descriptor, Some(&entry(interest, token)));
+        if answer < 0 { Err(failure(answer)) } else { Ok(()) }
+    }
+
+    #[unconfined]
+    fn update(&self, descriptor: u32, token: u64, interest: Interest) -> io::Result<()> {
+        let answer = linux::epoll_ctl_mod(self.descriptor, EPOLL_CTL_MOD, descriptor, Some(&entry(interest, token)));
+        if answer < 0 { Err(failure(answer)) } else { Ok(()) }
+    }
+
+    #[unconfined]
+    pub fn add(&self, socket: &Socket, token: u64, interest: Interest) -> io::Result<()> {
+        self.register(socket.descriptor, token, interest)
+    }
+
+    #[unconfined]
+    pub fn change(&self, socket: &Socket, token: u64, interest: Interest) -> io::Result<()> {
+        self.update(socket.descriptor, token, interest)
+    }
+
+    #[unconfined]
+    pub fn add_listener(&self, listener: &Listener, token: u64) -> io::Result<()> {
+        self.register(listener.descriptor(), token, Interest::Read)
+    }
+
+    #[unconfined]
+    pub fn change_listener(&self, listener: &Listener, token: u64, interest: Interest) -> io::Result<()> {
+        self.update(listener.descriptor(), token, interest)
+    }
+
+    /// Adds anything else that can be read, such as the descriptor of `Signals`.
+    /// Whoever owns it has to keep it open for as long as this is used.
+    #[unconfined]
+    pub fn add_descriptor(&self, descriptor: i32, token: u64) -> io::Result<()> {
+        self.register(descriptor.cast_unsigned(), token, Interest::Read)
+    }
+
+    /// Waits until something is ready or the time is over, and gives the number of events.
+    #[unconfined]
+    pub fn wait(&mut self, millis: u32) -> io::Result<usize> {
+        // More would mean to wait forever.
+        let millis = if millis > 0x7fff_ffff { 0x7fff_ffff } else { millis };
+        let answer = linux::epoll_wait(self.descriptor, &mut self.events, EVENTS, millis);
+        if answer == EINTR { return Ok(0); }
+        if answer < 0 { return Err(failure(answer)); }
+        let count = answer as usize;
+        Ok(if count > EVENTS as usize { EVENTS as usize } else { count })
+    }
+
+    /// One of the events that the last wait counted.
+    #[total]
+    pub fn event(&self, index: usize) -> Option<Event> {
+        if index >= EVENTS as usize { return None; }
+        let start = index * EVENT_BYTES;
+        let mut entry = [0; EVENT_BYTES];
+        for at in 0..EVENT_BYTES { entry[at] = self.events[start + at]; }
+        let [a, b, c, d, e, f, g, h, i, j, k, l] = entry;
+        let bits = u32::from_le_bytes([a, b, c, d]);
+        Some(Event {
+            token: u64::from_le_bytes([e, f, g, h, i, j, k, l]),
+            readable: bits & (EPOLLIN | EPOLLRDHUP) != 0,
+            writable: bits & EPOLLOUT != 0,
+            lost: bits & (EPOLLERR | EPOLLHUP) != 0,
+        })
+    }
+}

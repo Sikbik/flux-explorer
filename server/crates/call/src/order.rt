@@ -1,0 +1,42 @@
+//! Writes the request to the API.
+
+use ascii::{Value, Word};
+
+/// What to ask the API for. Each part is one that can't end its line, so a request
+/// can't become two, whatever the browser sent.
+#[derive(Clone, Copy)]
+pub struct Order<'a> {
+    /// The path with the query, as the browser sent them.
+    pub target: Word<'a>,
+    /// Where the API is, for the field `Host`.
+    pub host: Word<'a>,
+    pub accept: Value<'a>,
+    pub takes_brotli: bool,
+    pub takes_gzip: bool,
+    pub if_none_match: Option<Value<'a>>,
+}
+
+impl Order<'_> {
+    /// The request as it is sent.
+    #[total]
+    pub fn text(&self) -> Vec<u8> {
+        let mut out = b"GET ".to_vec();
+        out.extend_from_slice(self.target.text());
+        out.extend_from_slice(b" HTTP/1.1\r\nHost: ");
+        out.extend_from_slice(self.host.text());
+        out.extend_from_slice(b"\r\nUser-Agent: flux-explorer\r\nAccept: ");
+        out.extend_from_slice(self.accept.text());
+        out.extend_from_slice(match (self.takes_brotli, self.takes_gzip) {
+            (true, true) => b"\r\nAccept-Encoding: br, gzip",
+            (true, false) => b"\r\nAccept-Encoding: br",
+            (false, true) => b"\r\nAccept-Encoding: gzip",
+            (false, false) => b"\r\nAccept-Encoding: identity",
+        });
+        if let Some(tags) = self.if_none_match {
+            out.extend_from_slice(b"\r\nIf-None-Match: ");
+            out.extend_from_slice(tags.text());
+        }
+        out.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
+        out
+    }
+}

@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.gzip.crate.given use crc32-crc32-given, crc32-tables-given
+from Rattle.gzip.specs.Crc32 use step
+from RattleGenerated.Prelude use length, ⊤, ◌-◌, ◌<◌, ◌≡◌
+from std.List use foldl
+
+abbrev pub crc32-tables {𝓁} : crc32-tables-given {𝓁, _}
+crc32-tables = record {
+  loop-n = λ _. ⊤;
+  loop-bits = λ _. ⊤;
+  loop-k = λ _. ⊤;
+  loop-n-2 = λ now. now.k < 7;
+  loop-n-measure = λ now. 256 - now.n;
+  loop-bits-measure = λ now. now.bits;
+  loop-k-measure = λ now. 7 - now.k;
+  loop-n-2-measure = λ now. 256 - now.n;
+}
+
+-- What the bytes that are left will make of the sum so far is what all of them make of the first one.
+abbrev pub crc32-crc32 {𝓁} : crc32-crc32-given {𝓁, _}
+crc32-crc32 = record {
+  loop-rest = λ now. foldl step now.crc now.rest.now ≡ foldl step 0xffffffff now.bytes.now;
+  loop-rest-measure = λ now. length now.rest;
+  loop-byte = λ now. foldl step now.crc now.byte-iterator ≡ foldl step 0xffffffff now.bytes.now;
+}

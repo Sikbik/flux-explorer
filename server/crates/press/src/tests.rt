@@ -1,0 +1,58 @@
+#![dialect(Rust)]
+
+use super::*;
+use sockets::Poller;
+
+/// Waits until this many texts are packed.
+#[unconfined]
+fn collect(press: &Press, count: usize) -> Vec<Item>
+    panics_only_if { ⊤ }
+{
+    let mut poller = Poller::new().unwrap();
+    poller.add_descriptor(press.descriptor(), 7).unwrap();
+    let mut packed = Vec::new();
+    while packed.len() < count {
+        assert!(poller.wait(10_000).unwrap() == 1 && poller.event(0).unwrap().token == 7);
+        packed.append(&mut press.take());
+    }
+    assert_eq!(poller.wait(0).unwrap(), 0);
+    packed
+}
+
+#[test]
+#[unconfined]
+fn packs_in_order_and_rings()
+    panics_only_if { ⊤ }
+{
+    let press = Press::start().unwrap();
+    assert!(press.take().is_empty());
+    let texts = [b"".to_vec(), vec![b'a'; 1_000_000], b"{\"height\":1}".to_vec(), vec![0; LARGE]];
+    for (text, number) in texts.iter().zip(1..) { press.give(Item { number, text: text.clone() }); }
+    let packed = collect(&press, 4);
+    for ((text, number), item) in texts.iter().zip(1..).zip(&packed) {
+        assert!(item.number == number && item.text == gzip::pack(text.as_slice()));
+    }
+    // It goes on after a pause.
+    press.give(Item { number: 9, text: b"more".to_vec() });
+    let packed = collect(&press, 1);
+    assert!(packed[0].number == 9 && packed[0].text == gzip::pack(b"more"));
+}
+
+#[test]
+#[unconfined]
+fn ends_when_nobody_needs_it()
+    panics_only_if { ⊤ }
+{
+    let press = Press::start().unwrap();
+    let shared = press.shared.clone();
+    for number in 0..100 { press.give(Item { number, text: vec![b'x'; 1_000_000] }); }
+    drop(press);
+    // The thread had one more hold on it than this test.
+    let mut tries = 0;
+    while Arc::strong_count(&shared) > 1 {
+        tries += 1;
+        assert!(tries < 2_000);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(shared.work.lock().packed.len() < 100);
+}

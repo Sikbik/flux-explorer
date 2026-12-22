@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.events.crate.given use hub-impl-Hub-push-given, splitter-impl-Splitter-feed-given
+use Rattle.events.specs as specs
+from RattleGenerated.Prelude use length, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+
+abbrev pub hub-impl-Hub-push {𝓁} : hub-impl-Hub-push-given {𝓁, _}
+hub-impl-Hub-push = record {
+  loop-self = λ now.
+    now.args.self.old.0 + length now.args.self.old.1 < 2 ^ 64 - 1 →
+      specs.Follows now.args.self.old.0 now.args.self.old.1 now.args.text now.fields_of-self.first
+        now.fields_of-self.kept;
+  loop-self-measure = λ now. length now.self.1;
+}
+
+abbrev pub splitter-impl-Splitter-feed {𝓁} : splitter-impl-Splitter-feed-given {𝓁, _}
+splitter-impl-Splitter-feed = record {
+  loop-byte = λ now. length now.self.old.line + length now.self.old.text ≤ 1048576;
+}

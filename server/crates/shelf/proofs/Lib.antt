@@ -1,0 +1,108 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+pub mod Weights
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+use Rattle.shelf.crate.needs {𝓁} as needs
+from Rattle.shelf.crate.proofs.Weights use
+    has-at, has-push, known_weight, lighter, still_has, weights-push
+from Rattle.shelf.specs use Has, place, weight, weights
+from native.List use lengths
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, subst, sym, ◌≡◌
+
+pub impl-Shelf-get-remove-place-requires : needs.impl-Shelf-get-remove-place-requires-goal
+impl-Shelf-get-remove-place-requires known =
+    at_bound _ _ (known.find-at.ensures.there _ known.in_ok-at.is).1
+
+pub impl-Shelf-get-push-requires-clause-fits : needs.impl-Shelf-get-push-requires-clause-fits-goal
+impl-Shelf-get-push-requires-clause-fits known = omega
+
+pub impl-Shelf-get-push-requires-clause-few : needs.impl-Shelf-get-push-requires-clause-few-goal
+impl-Shelf-get-push-requires-clause-few known = omega
+
+pub impl-Shelf-get-returns-clause-right : needs.impl-Shelf-get-returns-clause-right-goal
+impl-Shelf-get-returns-clause-right known it is =
+    let there = known.find-at.ensures.there _ known.in_ok-at.is in
+    let taken = known.remove-place.ensures.taken in
+    let same : known.remove-place.result.target ≡ known.args.target.now =
+      grind_qf (taken, there.1, there.2) in
+    let copy : known.remove-place.result.answer ≡ it = grind_qf (known.clone-answer.ensures.value, is) in
+    subst (λ x. Has known.args.self.old.0 x) (ap₂ place same copy) (has-at _ _ taken)
+
+pub impl-Shelf-get-returns-clause-others : needs.impl-Shelf-get-returns-clause-others-goal
+impl-Shelf-get-returns-clause-others known it has =
+    let after = subst (λ s. Has s.0 it) known.push.ensures.value has in
+    elim (has-push _ _ _ after) [
+      | inl old ↦ known.remove-place.ensures.others it old
+      | inr is ↦ subst (λ x. Has known.args.self.old.0 x) (sym is) (has-at _ _ known.remove-place.ensures.taken)
+    ]
+
+pub impl-Shelf-put-remove-requires : needs.impl-Shelf-put-remove-requires-goal
+impl-Shelf-put-remove-requires known = at_bound _ _ (known.find.ensures.there _ known.in-Some.is).1
+
+pub impl-Shelf-put-returns-clause-others : needs.impl-Shelf-put-returns-clause-others-goal
+impl-Shelf-put-returns-clause-others known it has =
+    let after = subst (λ s. Has s.0 it) known.push.ensures.value has in
+    elim (has-push _ _ _ after) [
+      | inl old ↦ inl (known.loop-self.invariant.0 it old)
+      | inr is ↦ inr is
+    ]
+
+pub impl-Shelf-remove-overflow_sub-taken : needs.impl-Shelf-remove-overflow_sub-taken-goal
+impl-Shelf-remove-overflow_sub-taken known =
+    let less = lighter known.fields_of-self.places _ known.args.at _ known.remove-place.ensures.value
+      known.remove-place.ensures.rest in
+    let size = known_weight _ _ _ known.weight.ensures.right known.weight.ensures.none (omega less) in
+    let taken : known.unwrap_or.result ≡ weight known.remove-place.result =
+      grind_qf (size, known.unwrap_or.ensures.chooses) in
+    omega (taken, less)
+
+pub impl-Shelf-remove-invariant_of-self : needs.impl-Shelf-remove-invariant_of-self-goal
+impl-Shelf-remove-invariant_of-self known =
+    let less = lighter known.fields_of-self.places _ known.args.at _ known.remove-place.ensures.value
+      known.remove-place.ensures.rest in
+    let size = known_weight _ _ _ known.weight.ensures.right known.weight.ensures.none (omega less) in
+    let taken : known.unwrap_or.result ≡ weight known.remove-place.result =
+      grind_qf (size, known.unwrap_or.ensures.chooses) in
+    record {
+      counted = omega (taken, less);
+      bounded = omega;
+      few = omega;
+    }
+
+pub impl-Shelf-remove-returns-clause-lighter : needs.impl-Shelf-remove-returns-clause-lighter-goal
+impl-Shelf-remove-returns-clause-lighter known =
+    let less = lighter known.fields_of-self.places _ known.args.at _ known.remove-place.ensures.value
+      known.remove-place.ensures.rest in
+    grind_qf only (less, known.fields_of-self.is, known.end-self)
+
+pub impl-Shelf-remove-returns-clause-others : needs.impl-Shelf-remove-returns-clause-others-goal
+impl-Shelf-remove-returns-clause-others known it has =
+    let new : known.args.self.new.0 ≡ known.borrow-remove.new = ap (λ s. s.0) known.end-self in
+    let old : known.fields_of-self.places ≡ known.args.self.old.0 =
+      sym (ap (λ s. s.0) known.fields_of-self.is) in
+    subst (λ l. Has l it) old
+      (still_has known.fields_of-self.places _ known.args.at it known.remove-place.ensures.rest
+        (subst (λ l. Has l it) new has))
+
+pub impl-Shelf-push-invariant_of-self : needs.impl-Shelf-push-invariant_of-self-goal
+impl-Shelf-push-invariant_of-self known =
+    let room : known.args.self.old.1 ≡ known.fields_of-self.room = ap (λ s. s.1) known.fields_of-self.is in
+    let old : known.args.self.old.0 ≡ known.fields_of-self.places = ap (λ s. s.0) known.fields_of-self.is in
+    let fits : weights known.fields_of-self.places + weight known.args.place ≤ known.fields_of-self.room =
+      grind_qf only (known.requires.fits, room, old) in
+    let size = known_weight _ _ _ known.weight.ensures.right known.weight.ensures.none omega in
+    let added : known.unwrap_or.result ≡ weight known.args.place =
+      grind_qf (size, known.unwrap_or.ensures.chooses) in
+    let more = weights-push known.fields_of-self.places known.args.place in
+    let new : known.borrow-push.new ≡ known.fields_of-self.places ++ [ known.args.place ] = grind_qf in
+    record {
+      counted = grind_qf only (added, more, new, known.invariant_of-self.counted);
+      bounded = omega (added, fits);
+      few = grind (new, lengths);
+    }

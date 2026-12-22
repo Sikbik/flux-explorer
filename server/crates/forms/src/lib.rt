@@ -1,0 +1,50 @@
+//! The two forms of an answer: plain, as the API sent it, and packed with gzip. Here
+//! are HTTP's rules for them (RFC 9110).
+//!
+//! The API knows only the plain form and its tag. The tag of the packed form is the same
+//! with `-gzip` at its end, as Apache does it. So a browser can ask about the form that it
+//! has, and the API still decides whether that is current.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod tags;
+
+pub use tags::{Meaning, matches, meaning, packed_tag, question};
+
+/// Whether an answer of this type is JSON.
+#[total]
+pub fn is_json(kind: &[u8]) -> bool {
+    let name = ascii::trim(ascii::split_once(kind, b';').0);
+    if name.eq_ignore_ascii_case(b"application/json") { return true; }
+    // Such as `application/problem+json`.
+    match name.split_last_chunk::<5>() {
+        Some((_, end)) => end.eq_ignore_ascii_case(b"+json"),
+        None => false,
+    }
+}
+
+/// Whether a list such as that of `Cache-Control` or `Vary` has this item, with a value or without.
+#[total]
+pub fn has_item(list: &[u8], wanted: &[u8]) -> bool {
+    let mut rest = list;
+    loop {
+        let (item, others) = ascii::split_once(rest, b',');
+        let (name, _) = ascii::split_once(item, b'=');
+        if ascii::trim(name).eq_ignore_ascii_case(wanted) { return true; }
+        let Some(others) = others else { return false };
+        rest = others;
+    }
+}
+
+/// The `Vary` of an answer that has two forms, from the one that the API gave.
+#[total]
+pub fn vary(given: Option<&[u8]>) -> Vec<u8> {
+    let mut out = given.unwrap_or(b"").to_vec();
+    if has_item(out.as_slice(), b"*") || has_item(out.as_slice(), b"accept-encoding") { return out; }
+    if !ascii::trim(out.as_slice()).is_empty() { out.extend_from_slice(b", "); }
+    out.extend_from_slice(b"Accept-Encoding");
+    out
+}
+
+#[cfg(test)]
+mod tests;

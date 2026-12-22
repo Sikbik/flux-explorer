@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use List, [], length, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.shelf.types use Packed, Place
+
+-- What an answer counts for: its texts, and something for all that is around them.
+abbrev pub weight : Place → ℕ
+weight it =
+    256 + length it.target + length it.answer.tag + length it.answer.kind + length it.answer.body
+
+abbrev pub weights : List Place → ℕ
+weights [] = 0
+weights (it ∷ rest) = weight it + weights rest
+
+-- The answers fit into the room, and there aren't too many to search.
+abbrev pub IsBounded : List Place × ℕ → Type 0
+IsBounded shelf = (weights shelf.0 ≤ shelf.1) × (length shelf.0 ≤ 512)
+
+-- One of the places is this one.
+abbrev pub Has : List Place → Place → Type 0
+Has [] it = ⊥
+Has (first ∷ rest) it = (first ≡ it) ⊎ Has rest it
+
+-- An answer that is kept for a target.
+abbrev pub place : List ℕ → Packed → Place
+place target answer = record { target = target; answer = answer }

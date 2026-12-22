@@ -1,0 +1,170 @@
+//! The log: a line for each response, and a few about the server itself.
+//!
+//! A line about a response says when, what, how it went, how many bytes were sent and
+//! how long it took. It can't say who asked, since the server never learns that.
+//!
+//! Whoever reads the log may be slow or stuck, and that must not hold up a response.
+//! So lines wait in memory and are written only when that needs no waiting. If too
+//! many wait, more are left out, and a line says how many.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use ascii::Word;
+use std::os::linux;
+
+/// The most bytes that wait to be written.
+const MAX_WAITING: usize = 262_144;
+/// Linux takes so many bytes at once from a pipe that has room for any.
+const PIECE: usize = 4_096;
+/// The most pieces that one call writes.
+const PIECES: usize = 32;
+/// A longer target is cut in the log.
+const MAX_TARGET: usize = 1_024;
+const POLLOUT: u8 = 4;
+const POLLERR: u8 = 8;
+const POLLHUP: u8 = 0x10;
+const POLLNVAL: u8 = 0x20;
+const EINTR: isize = -4;
+const EAGAIN: isize = -11;
+
+/// What a line says about a response.
+#[derive(Clone, Copy)]
+pub struct Entry<'a> {
+    /// Seconds since 1970.
+    pub time: u64,
+    pub method: Word<'a>,
+    pub target: Word<'a>,
+    pub status: u16,
+    /// The bytes of the body that were sent.
+    pub bytes: u64,
+    /// From the end of the request to the end of the response.
+    pub millis: u64,
+}
+
+#[derive(Drop)]
+pub struct Journal {
+    /// Where it goes, unless that is gone.
+    output: Option<u32>,
+    waiting: Vec<u8>,
+    /// Lines that were left out.
+    lost: u64,
+}
+
+impl Journal {
+    /// A journal that is written to this descriptor, which its owner keeps open.
+    #[total]
+    pub fn new(descriptor: i32) -> Journal {
+        Journal { output: Some(descriptor.cast_unsigned()), waiting: Vec::new(), lost: 0 }
+    }
+
+    /// Adds a line about a response.
+    #[total]
+    pub fn response(&mut self, entry: &Entry<'_>) {
+        let mut line = Vec::new();
+        dates::push_log(&mut line, entry.time);
+        line.push(b' ');
+        line.extend_from_slice(entry.method.text());
+        line.push(b' ');
+        let target = entry.target.text();
+        match target.get(..MAX_TARGET) {
+            Some(start) => {
+                line.extend_from_slice(start);
+                line.extend_from_slice(b"...");
+            }
+            None => line.extend_from_slice(target),
+        }
+        line.push(b' ');
+        ascii::push_number(&mut line, u64::from(entry.status));
+        line.push(b' ');
+        ascii::push_number(&mut line, entry.bytes);
+        line.push(b' ');
+        ascii::push_number(&mut line, entry.millis);
+        line.extend_from_slice(b"ms\n");
+        self.push(line.as_slice());
+    }
+
+    /// Adds a line about the server itself.
+    #[total]
+    pub fn notice(&mut self, time: u64, text: &[u8]) {
+        let mut line = Vec::new();
+        dates::push_log(&mut line, time);
+        line.push(b' ');
+        for &byte in text { line.push(if ascii::is_field_byte(byte) { byte } else { b'?' }); }
+        line.push(b'\n');
+        self.push(line.as_slice());
+    }
+
+    #[total]
+    fn push(&mut self, line: &[u8]) {
+        if self.output.is_none() { return; }
+        if self.lost > 0 {
+            let mut gap = Vec::new();
+            ascii::push_number(&mut gap, self.lost);
+            gap.extend_from_slice(b" lines are missing here.\n");
+            if !self.has_space(gap.len().saturating_add(line.len())) {
+                self.lost = self.lost.saturating_add(1);
+                return;
+            }
+            self.waiting.extend_from_slice(gap.as_slice());
+            self.lost = 0;
+        }
+        if self.has_space(line.len()) {
+            self.waiting.extend_from_slice(line);
+        } else {
+            self.lost = 1;
+        }
+    }
+
+    #[total]
+    fn has_space(&self, size: usize) -> bool { size <= MAX_WAITING.saturating_sub(self.waiting.len()) }
+
+    /// Writes what can be written without waiting for a reader, or after waiting so
+    /// long for one.
+    #[unconfined]
+    pub fn write(&mut self, millis: u32) {
+        let Some(output) = self.output else { return };
+        let mut done = 0;
+        for _ in 0..PIECES {
+            let Some(left) = self.waiting.get(done..) else { break };
+            if left.is_empty() { break; }
+            let piece = left.get(..PIECE).unwrap_or(left);
+            let answer = match look(output, millis) {
+                Output::Ready => linux::write(output, piece),
+                Output::Busy => break,
+                Output::Gone => 0,
+            };
+            if answer == EINTR || answer == EAGAIN { break; }
+            if answer <= 0 {
+                self.output = None;
+                self.waiting = Vec::new();
+                return;
+            }
+            done = done.saturating_add(answer as usize);
+        }
+        if done >= self.waiting.len() { self.waiting.clear(); } else { self.waiting.drain(..done); }
+    }
+
+    #[total]
+    pub fn is_written(&self) -> bool { self.waiting.is_empty() }
+}
+
+enum Output {
+    /// A write of one piece won't have to wait.
+    Ready,
+    Busy,
+    /// Nobody can read it any more. A write would end the program by a signal.
+    Gone,
+}
+
+#[unconfined]
+fn look(descriptor: u32, millis: u32) -> Output {
+    let [a, b, c, d] = descriptor.to_le_bytes();
+    let mut entry = [a, b, c, d, POLLOUT, 0, 0, 0];
+    if linux::poll(&mut entry, 1, millis) != 1 { return Output::Busy; }
+    let found = entry[6];
+    if found & (POLLERR | POLLHUP | POLLNVAL) != 0 { return Output::Gone; }
+    if found & POLLOUT != 0 { Output::Ready } else { Output::Busy }
+}
+
+#[cfg(test)]
+mod tests;

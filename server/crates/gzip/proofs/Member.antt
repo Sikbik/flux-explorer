@@ -1,0 +1,27 @@
+-- What `pack` writes decodes to its text.
+
+from Prim.Native.Nat use ℕ
+from Rattle.common.specs.Claims use Deflates
+from Rattle.format.specs.Bytes use little_endian
+from Rattle.format.specs.Parser use and_then, expect, if◌then◌else◌, next, times
+from Rattle.gzip.specs use gunzip
+from Rattle.gzip.specs.Crc32 use crc32
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+expect_own : (own rest : List ℕ) → expect own (own ++ rest) ≡ some (tt, rest)
+unfolding expect next and_then if◌then◌else◌
+expect_own [] rest = refl
+expect_own (x ∷ own) rest = grind_qf (expect_own own rest)
+
+-- the fields after the stream
+abbrev pub tail : List ℕ → List ℕ
+tail text = little_endian 4 (crc32 text) ++ little_endian 4 (length text)
+
+pub unpacks : (text stream : List ℕ)
+    → Deflates text stream
+    → gunzip ([ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255 ] ++ (stream ++ tail text)) ≡ some text
+unfolding gunzip expect next and_then if◌then◌else◌ times
+unpacks text stream deflated = rw (deflated (tail text)) grind_qf

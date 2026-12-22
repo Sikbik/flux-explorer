@@ -1,0 +1,216 @@
+#![dialect(Rust)]
+//! A stand-in for the API.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// It answers in threads, for as long as the tests run.
+pub(super) struct Api {
+    pub address: SocketAddr,
+    /// The heads of the requests that the function got.
+    asked: Arc<Mutex<Vec<String>>>,
+    /// The event streams that were asked for.
+    streams: Arc<Mutex<Vec<TcpStream>>>,
+    version: Arc<Mutex<u32>>,
+    /// How many requests are done with.
+    done: Arc<Mutex<usize>>,
+}
+
+/// The version of everything that the API knew when it was asked.
+pub(super) struct Version {
+    pub number: u32,
+    current: Arc<Mutex<u32>>,
+}
+
+impl Version {
+    /// Waits until the test sets another one.
+    #[unconfined]
+    pub fn wait_for_next(&self)
+        panics_only_if { ⊤ }
+    {
+        eventually!(*self.current.lock().unwrap() != self.number);
+    }
+}
+
+/// What it says to a request.
+#[derive(Clone, Copy)]
+enum Script {
+    Same(fn(&str, &mut TcpStream)),
+    /// This one also gets the version that `set_version` sets.
+    Versioned(fn(&str, &Version, &mut TcpStream)),
+}
+
+/// An address where nobody listens.
+#[unconfined]
+pub(super) fn nowhere() -> SocketAddr
+    panics_only_if { ⊤ }
+{
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+}
+
+/// Reads up to the empty line.
+#[unconfined]
+fn read_head(stream: &mut TcpStream) -> String
+    panics_only_if { ⊤ }
+{
+    let (mut head, mut byte) = (Vec::new(), [0]);
+    while !head.ends_with(b"\r\n\r\n") {
+        if !matches!(stream.read(&mut byte), Ok(1)) { return String::new(); }
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).unwrap()
+}
+
+/// Answers the one request of a connection.
+#[unconfined]
+fn serve(
+    mut stream: TcpStream, asked: &Mutex<Vec<String>>, streams: &Mutex<Vec<TcpStream>>, current: Arc<Mutex<u32>>,
+    done: &Mutex<usize>, has_events: bool, script: Script,
+)
+    panics_only_if { ⊤ }
+{
+    let head = read_head(&mut stream);
+    if has_events && head.starts_with("GET /api/v1/events HTTP/1.1\r\n") {
+        assert!(head.contains("\r\nAccept: text/event-stream\r\n"));
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+        streams.lock().unwrap().push(stream);
+    } else if !head.is_empty() {
+        let number = *current.lock().unwrap();
+        asked.lock().unwrap().push(head.clone());
+        match script {
+            Script::Same(answer) => answer(&head, &mut stream),
+            Script::Versioned(answer) => answer(&head, &Version { number, current }, &mut stream),
+        }
+        *done.lock().unwrap() += 1;
+    }
+}
+
+impl Api {
+    /// Starts one that gives an event stream, and answers all else with this function.
+    #[unconfined]
+    pub fn start(answer: fn(&str, &mut TcpStream)) -> Api
+        panics_only_if { ⊤ }
+    {
+        Api::start_with(true, Script::Same(answer))
+    }
+
+    /// Starts one whose function answers even what asks for the events.
+    #[unconfined]
+    pub fn without_events(answer: fn(&str, &mut TcpStream)) -> Api
+        panics_only_if { ⊤ }
+    {
+        Api::start_with(false, Script::Same(answer))
+    }
+
+    /// Starts one whose answers have a version, which is 1 at first.
+    #[unconfined]
+    pub fn versioned(answer: fn(&str, &Version, &mut TcpStream)) -> Api
+        panics_only_if { ⊤ }
+    {
+        Api::start_with(true, Script::Versioned(answer))
+    }
+
+    #[unconfined]
+    pub fn set_version(&self, version: u32)
+        panics_only_if { ⊤ }
+    {
+        *self.version.lock().unwrap() = version;
+    }
+
+    #[unconfined]
+    fn start_with(has_events: bool, script: Script) -> Api
+        panics_only_if { ⊤ }
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (asked, streams) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (version, done) = (Arc::new(Mutex::new(1)), Arc::new(Mutex::new(0)));
+        let api = Api {
+            address, asked: asked.clone(), streams: streams.clone(), version: version.clone(), done: done.clone(),
+        };
+        std::thread::spawn(move || panics_only_if { ⊤ } {
+            loop {
+                let Ok((stream, _)) = listener.accept() else { return };
+                let (asked, streams) = (asked.clone(), streams.clone());
+                let (version, done) = (version.clone(), done.clone());
+                std::thread::spawn(move || panics_only_if { ⊤ } {
+                    serve(stream, &asked, &streams, version, &done, has_events, script);
+                });
+            }
+        });
+        api
+    }
+
+    /// The heads of the requests so far.
+    #[unconfined]
+    pub fn asked(&self) -> Vec<String>
+        panics_only_if { ⊤ }
+    {
+        self.asked.lock().unwrap().clone()
+    }
+
+    /// How many requests it has answered, or given up.
+    #[unconfined]
+    pub fn count_done(&self) -> usize
+        panics_only_if { ⊤ }
+    {
+        *self.done.lock().unwrap()
+    }
+
+    /// How many event streams were asked for.
+    #[unconfined]
+    pub fn count_streams(&self) -> usize
+        panics_only_if { ⊤ }
+    {
+        self.streams.lock().unwrap().len()
+    }
+
+    /// Sends this text on the last event stream.
+    #[unconfined]
+    pub fn tell(&self, text: &[u8])
+        panics_only_if { ⊤ }
+    {
+        self.streams.lock().unwrap().last_mut().unwrap().write_all(text).unwrap();
+    }
+
+    /// Ends all event streams.
+    #[unconfined]
+    pub fn hang_up(&self)
+        panics_only_if { ⊤ }
+    {
+        // Those that have ended before can't end again.
+        for stream in self.streams.lock().unwrap().iter() { let _ = stream.shutdown(std::net::Shutdown::Both); }
+    }
+}
+
+/// Answers with the target of the request.
+#[unconfined]
+pub(super) fn echo(head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let target = head.split(' ').nth(1).unwrap();
+    let text = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\nETag: \"tip\"\r\n\
+         X-Secret: 1\r\nContent-Length: {}\r\n\r\n{target}", target.len(),
+    );
+    stream.write_all(text.as_bytes()).unwrap();
+}
+
+/// Takes the request and says nothing.
+#[unconfined]
+pub(super) fn silence(_head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let _ = stream.read(&mut [0; 1]);
+}
+
+/// Answers after a moment.
+#[unconfined]
+pub(super) fn slowly(head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    std::thread::sleep(Duration::from_millis(100));
+    echo(head, stream);
+}

@@ -1,0 +1,254 @@
+#![dialect(Rust)]
+//! The server on real sockets, with a stand-in for the API.
+
+/// Waits until something is so, for at most ten seconds.
+macro_rules! eventually {
+    ($is_so:expr) => {{
+        let mut tries = 0;
+        while !$is_so {
+            tries += 1;
+            assert!(tries < 2_000);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }};
+}
+
+mod api;
+mod files;
+mod packed;
+mod relays;
+mod streams;
+mod strangers;
+
+use crate::*;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// The size of the script in the site, which doesn't fit into one write.
+const SCRIPT: usize = 3_000_000;
+
+fn site() -> Site
+    panics_only_if { ⊤ }
+{
+    let file = |name: &[u8], bytes: &[u8]| (name.to_vec(), bytes.to_vec());
+    let mut script = Vec::new();
+    while script.len() < SCRIPT { script.push(b'a' + (script.len() % 23) as u8); }
+    Site::new(vec![
+        file(b"index.html", b"<!doctype html>page"), file(b"index.html.gz", b"page in gzip"),
+        file(b"assets/app-1.js", script.as_slice()), file(b"assets/app-1.js.br", b"script in brotli"),
+        file(b"assets/app-1.js.gz", b"script in gzip"), file(b"favicon.svg", b"<svg/>"),
+    ]).unwrap()
+}
+
+/// Limits with a quick tick, so that tests don't wait long.
+fn limits() -> Limits
+    panics_only_if { ⊤ }
+{
+    Limits { tick: 10, retry_least: 50, retry_most: 100, ..Limits::usual() }
+}
+
+/// A server that runs in a thread of its own.
+struct Running {
+    address: SocketAddr,
+    stop: UnixStream,
+    log: UnixStream,
+    thread: JoinHandle<()>,
+}
+
+/// Starts a server whose API is at these addresses.
+#[unconfined]
+fn start(api: Vec<SocketAddr>, limits: Limits) -> Running
+    panics_only_if { ⊤ }
+{
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = listener.address().unwrap();
+    let (stop, stopped) = UnixStream::pair().unwrap();
+    let (log, output) = UnixStream::pair().unwrap();
+    let thread = std::thread::spawn(move || panics_only_if { ⊤ } {
+        let (site, directory) = (site(), Directory::new(api));
+        let parts = Parts {
+            site: &site, directory: &directory, host: Word::new(b"api:1").unwrap(), listener,
+            output: output.as_raw_fd(), limits,
+        };
+        let mut server = Server::new(parts).unwrap();
+        server.run(stopped.as_raw_fd()).unwrap();
+    });
+    Running { address, stop, log, thread }
+}
+
+impl Running {
+    #[unconfined]
+    fn connect(&self) -> Connection
+        panics_only_if { ⊤ }
+    {
+        let stream = TcpStream::connect(self.address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        Connection { stream, unread: Vec::new() }
+    }
+
+    /// The reply to a `GET` on a connection of its own.
+    #[unconfined]
+    fn get(&self, target: &str, fields: &str) -> Reply
+        panics_only_if { ⊤ }
+    {
+        let mut connection = self.connect();
+        connection.send(format!("GET {target} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n{fields}\r\n").as_bytes());
+        let reply = connection.reply();
+        assert!(connection.has_ended());
+        reply
+    }
+
+    /// Waits until this text is in the log, and drops the log up to then.
+    #[unconfined]
+    fn until_logged(&mut self, text: &str)
+        panics_only_if { ⊤ }
+    {
+        let (mut log, mut buffer) = (Vec::new(), [0; 4_096]);
+        while !log.windows(text.len()).any(|part| part == text.as_bytes()) {
+            let count = self.log.read(&mut buffer).unwrap();
+            assert!(count > 0);
+            log.extend_from_slice(&buffer[..count]);
+        }
+    }
+
+    /// Tells the server to end, waits until it has, and gives its log.
+    #[unconfined]
+    fn end(mut self) -> String
+        panics_only_if { ⊤ }
+    {
+        self.stop.write_all(b"x").unwrap();
+        self.thread.join().unwrap();
+        let mut log = String::new();
+        self.log.read_to_string(&mut log).unwrap();
+        log
+    }
+}
+
+/// A client's side of a connection.
+struct Connection {
+    stream: TcpStream,
+    /// What has arrived after the last reply.
+    unread: Vec<u8>,
+}
+
+#[derive(Debug)]
+struct Reply {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    /// The value of a field, which is there once at most.
+    fn field(&self, name: &str) -> Option<&str>
+        panics_only_if { ⊤ }
+    {
+        let mut found = None;
+        for line in self.head.lines() {
+            if let Some((this, value)) = line.split_once(": ") {
+                if this.eq_ignore_ascii_case(name) {
+                    assert!(found.is_none());
+                    found = Some(value);
+                }
+            }
+        }
+        found
+    }
+
+    fn text(&self) -> &str
+        panics_only_if { ⊤ }
+    {
+        std::str::from_utf8(&self.body).unwrap()
+    }
+
+    /// The error's name, with a check that the body has the form of the API's errors.
+    fn code(&self) -> &str
+        panics_only_if { ⊤ }
+    {
+        assert_eq!(self.field("Content-Type"), Some("application/json"));
+        let rest = self.text().strip_prefix("{\"error\":{\"code\":\"").unwrap();
+        let (code, message) = rest.split_once("\",\"message\":\"").unwrap();
+        assert!(message.ends_with("\"}}") && message.len() > 3);
+        code
+    }
+}
+
+impl Connection {
+    #[unconfined]
+    fn send(&mut self, text: &[u8])
+        panics_only_if { ⊤ }
+    {
+        self.stream.write_all(text).unwrap();
+    }
+
+    /// Reads more. It is false once the server has closed the connection.
+    #[unconfined]
+    fn read(&mut self) -> bool
+        panics_only_if { ⊤ }
+    {
+        let mut buffer = [0; 65_536];
+        match self.stream.read(&mut buffer) {
+            Ok(0) => false,
+            Ok(count) => {
+                self.unread.extend_from_slice(&buffer[..count]);
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => false,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Reads until this text has arrived, and takes all up to its end.
+    #[unconfined]
+    fn until(&mut self, wanted: &str) -> String
+        panics_only_if { ⊤ }
+    {
+        loop {
+            let wanted = wanted.as_bytes();
+            if let Some(place) = self.unread.windows(wanted.len()).position(|part| part == wanted) {
+                let rest = self.unread.split_off(place + wanted.len());
+                let text = std::mem::replace(&mut self.unread, rest);
+                return String::from_utf8(text).unwrap();
+            }
+            assert!(self.read());
+        }
+    }
+
+    #[unconfined]
+    fn head(&mut self) -> Reply
+        panics_only_if { ⊤ }
+    {
+        let head = self.until("\r\n\r\n");
+        let status = head.strip_prefix("HTTP/1.1 ").unwrap().get(..3).unwrap().parse().unwrap();
+        for name in ["Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy", "Date"] {
+            assert!(head.contains(&format!("\r\n{name}: ")));
+        }
+        Reply { status, head, body: Vec::new() }
+    }
+
+    /// Reads one whole response to a `GET`.
+    #[unconfined]
+    fn reply(&mut self) -> Reply
+        panics_only_if { ⊤ }
+    {
+        let mut reply = self.head();
+        if reply.status == 304 || reply.status == 204 { return reply; }
+        let size: usize = reply.field("Content-Length").unwrap().parse().unwrap();
+        while self.unread.len() < size { assert!(self.read()); }
+        let rest = self.unread.split_off(size);
+        reply.body = std::mem::replace(&mut self.unread, rest);
+        reply
+    }
+
+    /// Whether the server closes the connection now without another byte.
+    #[unconfined]
+    fn has_ended(&mut self) -> bool
+        panics_only_if { ⊤ }
+    {
+        self.unread.is_empty() && !self.read()
+    }
+}

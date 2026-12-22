@@ -1,0 +1,195 @@
+//! The website's files, all in memory.
+//!
+//! They are read once, before the server opens its port. A request only looks up a
+//! name in this list, so it can't make the server open anything, whatever its path
+//! says. The contract of `find` states that: a file that it gives has exactly the
+//! name that was asked for.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod kinds;
+mod load;
+mod tags;
+
+pub use kinds::kind_of;
+pub use load::{LoadError, load};
+
+use ascii::Value;
+use request::Coding;
+use std::cmp::Ordering;
+
+/// One form of a file, as it is sent.
+#[derive(Drop)]
+pub struct Form {
+    pub bytes: Vec<u8>,
+    tag: tags::Tag,
+}
+
+impl Form {
+    #[total]
+    fn new(bytes: Vec<u8>) -> Form {
+        let tag = tags::Tag::of(bytes.as_slice());
+        Form { bytes, tag }
+    }
+
+    /// The `ETag`, which differs between the forms of a file, as they have other bytes.
+    #[total]
+    pub fn etag(&self) -> Value<'_> { self.tag.value() }
+}
+
+/// A file with its compressed forms, if the build made any.
+#[derive(Drop)]
+pub struct File {
+    name: Vec<u8>,
+    plain: Form,
+    gzip: Option<Form>,
+    brotli: Option<Form>,
+}
+
+impl File {
+    /// The path below the root, without a leading slash.
+    #[total]
+    pub fn name(&self) -> &[u8] { self.name.as_slice() }
+
+    /// The type of what the file has, by its name. A compressed form has the same.
+    #[total]
+    pub fn kind(&self) -> Value<'static> { kind_of(self.name.as_slice()) }
+
+    /// Whether the name has a hash of the content, which the build puts into every
+    /// name below `assets/`.
+    #[total]
+    pub fn is_hashed(&self) -> bool { self.name.as_slice().starts_with(b"assets/") }
+
+    /// Whether what is sent depends on what the client can read.
+    #[total]
+    pub fn varies(&self) -> bool { self.gzip.is_some() || self.brotli.is_some() }
+
+    /// The form to send to a client that accepts these.
+    #[total]
+    pub fn form(&self, codings: &request::Codings) -> (&Form, Coding) {
+        match codings.choose(self.brotli.is_some(), self.gzip.is_some()) {
+            Coding::Brotli => if let Some(form) = &self.brotli { return (form, Coding::Brotli); },
+            Coding::Gzip => if let Some(form) = &self.gzip { return (form, Coding::Gzip); },
+            Coding::Identity => {}
+        }
+        (&self.plain, Coding::Identity)
+    }
+}
+
+/// What a path leads to.
+#[derive(Clone, Copy)]
+pub enum Found<'a> {
+    File(&'a File),
+    /// A page of the app, which its script finds out from the address.
+    App(&'a File),
+    Missing,
+}
+
+/// The files, sorted by name.
+#[derive(Drop)]
+pub struct Site {
+    files: Vec<File>,
+    index: usize,
+
+    ghost has_index: { index < length files },
+}
+
+/// There is no `index.html`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoIndex;
+
+impl Site {
+    /// Takes names with their content, in any order. A name that ends in `.gz` or `.br`
+    /// is a form of the file without that ending, if there is one.
+    pub fn new(entries: Vec<(Vec<u8>, Vec<u8>)>) -> Result<Site, NoIndex> {
+        let mut files = Vec::new();
+        let mut forms = Vec::new();
+        for (name, bytes) in entries {
+            if is_compressed(name.as_slice()) { forms.push((name, bytes)); } else { files.push(file(name, bytes)); }
+        }
+        sort(&mut files);
+        let mut alone = Vec::new();
+        for (name, bytes) in forms {
+            let size = name.len();
+            let place = if size < 3 { None } else { place_of(files.as_slice(), &name.as_slice()[..size - 3]) };
+            let of = match place {
+                Some(place) => files.get_mut(place),
+                None => None,
+            };
+            match of {
+                Some(of) => {
+                    let form = Some(Form::new(bytes));
+                    if name.as_slice().ends_with(b".br") { of.brotli = form; } else { of.gzip = form; }
+                }
+                None => alone.push(file(name, bytes)),
+            }
+        }
+        files.append(&mut alone);
+        sort(&mut files);
+        match place_of(files.as_slice(), b"index.html") {
+            Some(index) => Ok(Site { files, index }),
+            None => Err(NoIndex),
+        }
+    }
+
+    #[total]
+    pub fn len(&self) -> usize { self.files.len() }
+
+    /// The page that starts the app.
+    #[total]
+    pub fn index(&self) -> &File { &self.files[self.index] }
+
+    /// The file with exactly this name.
+    #[total]
+    pub fn find(&self, name: &[u8]) -> Option<&File>
+        ensures { (file : _) → result ≡ Some file → file.now.name ≡ name.now }
+    {
+        let place = place_of(self.files.as_slice(), name)?;
+        Some(&self.files[place])
+    }
+
+    /// What to send for a path that `webpath::resolve` gave. One that leads to no file
+    /// is a page of the app, unless it looks like the name of a file.
+    #[total]
+    pub fn look_up(&self, path: &[u8]) -> Found<'_> {
+        if path.is_empty() { return Found::File(self.index()); }
+        if let Some(file) = self.find(path) { return Found::File(file); }
+        if webpath::extension(path).is_some() { Found::Missing } else { Found::App(self.index()) }
+    }
+}
+
+#[total]
+fn is_compressed(name: &[u8]) -> bool { name.ends_with(b".gz") || name.ends_with(b".br") }
+
+#[total]
+fn file(name: Vec<u8>, bytes: Vec<u8>) -> File {
+    File { name, plain: Form::new(bytes), gzip: None, brotli: None }
+}
+
+fn sort(files: &mut Vec<File>) {
+    files.as_mut_slice().sort_unstable_by(|a, b| a.name.as_slice().cmp(b.name.as_slice()));
+}
+
+/// Searches a sorted list. Were it not sorted, a file might be missed, but never mistaken.
+#[total]
+fn place_of(files: &[File], name: &[u8]) -> Option<usize>
+    ensures inside { (place : ℕ) → result ≡ Some place → place < length files.now }
+    ensures named {
+        (place : ℕ) (file : _) → result ≡ Some place → get_elem? files.now place ≡ Some file →
+          file.name ≡ name.now
+    }
+{
+    let (mut low, mut high) = (0, files.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let found = files[middle].name.as_slice();
+        if found == name { return Some(middle); }
+        if found.cmp(name) == Ordering::Less { low = middle + 1; } else { high = middle; }
+    }
+    None
+}
+
+ghost { from native.List use get_elem? };
+
+#[cfg(test)]
+mod tests;

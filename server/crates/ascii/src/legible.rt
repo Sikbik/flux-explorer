@@ -1,0 +1,65 @@
+//! Text that a message can quote without being changed by it.
+
+use crate::{all_visible, is_field_value};
+
+/// A field's value. It has no line's end, so whoever writes it into a head can't
+/// add a field or end the head with it.
+#[derive(Clone, Copy)]
+pub struct Value<'a> {
+    text: &'a [u8],
+
+    ghost legible: { specs.is_field_value text.now ≡ true },
+}
+
+impl<'a> Value<'a> {
+    /// Checks a text that came from elsewhere.
+    #[total]
+    pub fn new(text: &'a [u8]) -> Option<Value<'a>> {
+        if is_field_value(text) { Some(Value { text }) } else { None }
+    }
+
+    /// A text of the program itself, which the proof checks.
+    #[total]
+    pub fn fixed(text: &'a [u8]) -> Value<'a>
+        requires { specs.is_field_value text.now ≡ true }
+    {
+        Value { text }
+    }
+
+    #[total]
+    pub fn text(self) -> &'a [u8]
+        ensures { specs.is_field_value result.now ≡ true }
+    {
+        self.text
+    }
+}
+
+/// Text without a space or a line's end, such as the target of a request. So it is
+/// one word of whatever line has it.
+#[derive(Clone, Copy)]
+pub struct Word<'a> {
+    text: &'a [u8],
+
+    ghost visible: { specs.all_visible text.now ≡ true },
+}
+
+impl<'a> Word<'a> {
+    #[total]
+    pub fn new(text: &'a [u8]) -> Option<Word<'a>> {
+        if all_visible(text) { Some(Word { text }) } else { None }
+    }
+
+    #[total]
+    pub fn fixed(text: &'a [u8]) -> Word<'a>
+        requires { specs.all_visible text.now ≡ true }
+    {
+        Word { text }
+    }
+
+    #[total]
+    pub fn text(self) -> &'a [u8]
+        ensures { specs.all_visible result.now ≡ true }
+    {
+        self.text
+    }
+}

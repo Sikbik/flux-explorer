@@ -1,0 +1,116 @@
+//! Times as text, for HTTP's `Date` and for the log.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+const DAY: u64 = 86_400;
+/// The last second of the year 9999. Later times are shown as this one.
+const LAST: u64 = 253_402_300_799;
+
+/// A time in UTC. Months and days count from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Civil {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    /// Days since Sunday.
+    pub weekday: u8,
+}
+
+/// The civil time of a count of seconds since 1970.
+#[total]
+pub fn civil(seconds: u64) -> Civil
+    ensures month { 1 ≤ result.month × result.month ≤ 12 }
+    ensures day { 1 ≤ result.day × result.day ≤ 31 }
+    ensures time { result.hour < 24 × result.minute < 60 × result.second < 60 }
+    ensures weekday { result.weekday < 7 }
+    ensures year { result.year ≤ 9999 }
+{
+    let seconds = if seconds > LAST { LAST } else { seconds };
+    let days = seconds / DAY;
+    let rest = seconds % DAY;
+    // Each era has 400 years. A year here starts in March, so that a leap day is its last.
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let of_era = shifted % 146_097;
+    let years = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era.saturating_sub(365 * years + years / 4 - years / 100);
+    let of_year = if of_year > 365 { 365 } else { of_year };
+    let from_march = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * from_march + 2) / 5 + 1;
+    let month = if from_march < 10 { from_march + 3 } else { from_march - 9 };
+    let year = years + era * 400 + if month <= 2 { 1 } else { 0 };
+    Civil {
+        year: if year > 9999 { 9999 } else { year as u16 },
+        month: month as u8,
+        day: day as u8,
+        hour: (rest / 3_600) as u8,
+        minute: (rest / 60 % 60) as u8,
+        second: (rest % 60) as u8,
+        weekday: ((days + 4) % 7) as u8,
+    }
+}
+
+#[total]
+fn push_padded(out: &mut Vec<u8>, value: u8)
+    requires { value < 100 }
+{
+    out.push(b'0' + value / 10);
+    out.push(b'0' + value % 10);
+}
+
+#[total]
+fn push_year(out: &mut Vec<u8>, year: u16)
+    requires { year ≤ 9999 }
+{
+    push_padded(out, (year / 100) as u8);
+    push_padded(out, (year % 100) as u8);
+}
+
+#[total]
+fn push_clock(out: &mut Vec<u8>, time: Civil)
+    requires { time.hour < 24 × time.minute < 60 × time.second < 60 }
+{
+    push_padded(out, time.hour);
+    out.push(b':');
+    push_padded(out, time.minute);
+    out.push(b':');
+    push_padded(out, time.second);
+}
+
+/// Appends the form that HTTP wants, as in `Tue, 22 Dec 2026 01:57:08 GMT`.
+#[total]
+pub fn push_http(out: &mut Vec<u8>, seconds: u64) {
+    let days = [b"Sun, ", b"Mon, ", b"Tue, ", b"Wed, ", b"Thu, ", b"Fri, ", b"Sat, "];
+    let months = [
+        b" Jan ", b" Feb ", b" Mar ", b" Apr ", b" May ", b" Jun ", b" Jul ", b" Aug ", b" Sep ", b" Oct ",
+        b" Nov ", b" Dec ",
+    ];
+    let time = civil(seconds);
+    out.extend_from_slice(days[time.weekday as usize]);
+    push_padded(out, time.day);
+    out.extend_from_slice(months[time.month as usize - 1]);
+    push_year(out, time.year);
+    out.push(b' ');
+    push_clock(out, time);
+    out.extend_from_slice(b" GMT");
+}
+
+/// Appends the form of the log, as in `2026-12-22T01:57:08Z`.
+#[total]
+pub fn push_log(out: &mut Vec<u8>, seconds: u64) {
+    let time = civil(seconds);
+    push_year(out, time.year);
+    out.push(b'-');
+    push_padded(out, time.month);
+    out.push(b'-');
+    push_padded(out, time.day);
+    out.push(b'T');
+    push_clock(out, time);
+    out.push(b'Z');
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,158 @@
+#![dialect(Rust)]
+
+use super::*;
+
+const HEAD: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\ncache-control: immutable\r\n\
+    ETAG: \"1a\"\r\nX-Other: left out\r\nContent-Length: 12\r\n\r\n";
+
+fn framing(head: &[u8]) -> Result<Framing, Fault> {
+    match parse(head) {
+        Ok(answer) => Ok(answer.framing),
+        Err(fault) => Err(fault),
+    }
+}
+
+#[test]
+fn reads_a_head()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(find_end(HEAD, 0), Some(HEAD.len()));
+    let answer = parse(HEAD).ok().unwrap();
+    assert_eq!(answer.status, 200);
+    assert!(answer.kind.unwrap().text() == b"application/json");
+    assert!(answer.cache.unwrap().text() == b"immutable");
+    assert!(answer.etag.unwrap().text() == b"\"1a\"");
+    assert!(answer.vary.is_none() && answer.coding.is_none() && answer.retry_after.is_none());
+    assert_eq!(answer.framing, Framing::Length(12));
+}
+
+#[test]
+fn finds_the_end_of_a_head_wherever_it_was_cut()
+    panics_only_if { ⊤ }
+{
+    for size in 0..HEAD.len() {
+        assert_eq!(find_end(&HEAD[..size], 0), None);
+        // The next search starts a little before what was new.
+        assert_eq!(find_end(HEAD, size.saturating_sub(3)), Some(HEAD.len()));
+    }
+    // Some programs end their lines with a lone line feed.
+    assert_eq!(find_end(b"HTTP/1.1 200 OK\n\nbody", 0), Some(17));
+    assert_eq!(framing(b"HTTP/1.1 200 OK\nContent-Length: 4\n\n"), Ok(Framing::Length(4)));
+}
+
+#[test]
+fn knows_how_a_body_ends()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(framing(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n"), Ok(Framing::Chunked));
+    assert_eq!(framing(b"HTTP/1.0 200\r\n\r\n"), Ok(Framing::UntilClose));
+    assert_eq!(framing(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 7\r\n\r\n"), Ok(Framing::Empty));
+    assert_eq!(framing(b"HTTP/1.1 204 No Content\r\n\r\n"), Ok(Framing::Empty));
+    assert_eq!(framing(b"HTTP/1.1 100 Continue\r\n\r\n"), Ok(Framing::Empty));
+}
+
+#[test]
+fn refuses_what_is_not_an_answer()
+    panics_only_if { ⊤ }
+{
+    let bad = [
+        b"".as_slice(), b"\r\n", b"HTTP/2 200\r\n\r\n", b"HTTP/1.1 20 OK\r\n\r\n", b"HTTP/1.1 600 OK\r\n\r\n",
+        b"HTTP/1.1 099 OK\r\n\r\n", b"HTTP/1.1  200 OK\r\n\r\n", b"SSH-2.0-OpenSSH\r\n\r\n", b"HTTP/1.1 200 OK\r\n",
+        b"HTTP/1.1 200 OK\r\nno colon\r\n\r\n", b"HTTP/1.1 200 OK\r\nETag: \"a\rb\"\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+    ];
+    for head in bad { assert_eq!(framing(head), Err(Fault::Malformed)); }
+    let mut long = b"HTTP/1.1 200 OK\r\n".to_vec();
+    for _ in 0..101 { long.extend_from_slice(b"A: b\r\n"); }
+    long.extend_from_slice(b"\r\n");
+    assert_eq!(framing(long.as_slice()), Err(Fault::TooLarge));
+}
+
+/// Feeds the text in pieces of one size and gives the data, once the body is done.
+fn joined(framing: Framing, text: &[u8], size: usize) -> Result<Vec<u8>, Fault>
+    panics_only_if { ⊤ }
+{
+    let mut body = Body::new(framing);
+    let mut out = Vec::new();
+    for piece in text.chunks(size) {
+        assert!(out.len() <= 1_000);
+        body.feed(piece, &mut out, 1_000)?;
+    }
+    body.end()?;
+    Ok(out)
+}
+
+fn gives(framing: Framing, text: &[u8], wanted: &[u8]) -> bool
+    panics_only_if { ⊤ }
+{
+    for size in [1, 2, 3, 5, 1_000] {
+        match joined(framing, text, size) {
+            Ok(data) => if data.as_slice() != wanted { return false; },
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn fails(framing: Framing, text: &[u8], wanted: Fault) -> bool
+    panics_only_if { ⊤ }
+{
+    for size in [1, 2, 3, 5, 1_000] {
+        if joined(framing, text, size) != Err(wanted) { return false; }
+    }
+    true
+}
+
+#[test]
+fn joins_the_pieces_of_a_body()
+    panics_only_if { ⊤ }
+{
+    assert!(gives(Framing::Length(5), b"hello", b"hello"));
+    assert!(gives(Framing::Length(5), b"hello and more", b"hello"));
+    assert!(gives(Framing::Length(0), b"", b""));
+    assert!(gives(Framing::Empty, b"", b""));
+    assert!(gives(Framing::UntilClose, b"until the end", b"until the end"));
+    assert!(gives(Framing::Chunked, b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n", b"hello world"));
+    assert!(gives(Framing::Chunked, b"00a;name=\"v\"\r\n0123456789\r\n0\r\nSome: trailer\r\n\r\nnext", b"0123456789"));
+    assert!(gives(Framing::Chunked, b"3\nabc\n0\n\n", b"abc"));
+    assert!(gives(Framing::Chunked, b"0\r\n\r\n", b""));
+}
+
+#[test]
+fn a_body_that_is_cut_short_is_a_fault()
+    panics_only_if { ⊤ }
+{
+    assert!(fails(Framing::Length(5), b"hell", Fault::CutShort));
+    let whole = b"5\r\nhello\r\n0\r\n\r\n";
+    for size in 0..whole.len() {
+        assert!(fails(Framing::Chunked, &whole[..size], Fault::CutShort));
+    }
+}
+
+#[test]
+fn a_body_that_breaks_the_rules_is_a_fault()
+    panics_only_if { ⊤ }
+{
+    for text in [b"g\r\n".as_slice(), b"\r\n", b";a\r\n", b"-1\r\n", b"3\r\nabcd\r\n0\r\n\r\n", b"3 \r\nabcX"] {
+        assert!(fails(Framing::Chunked, text, Fault::Malformed));
+    }
+    assert!(fails(Framing::Chunked, b"fffffffffffffffff\r\n", Fault::TooLarge));
+}
+
+#[test]
+fn a_body_has_a_limit()
+    panics_only_if { ⊤ }
+{
+    let text = [b'a'; 11];
+    for framing in [Framing::Length(11), Framing::UntilClose] {
+        let mut out = Vec::new();
+        assert_eq!(Body::new(framing).feed(&text, &mut out, 10), Err(Fault::TooLarge));
+        let mut out = Vec::new();
+        assert!(Body::new(framing).feed(&text, &mut out, 11).is_ok());
+        assert_eq!(out.len(), 11);
+    }
+    let mut out = b"12345678".to_vec();
+    assert_eq!(Body::new(Framing::Chunked).feed(b"3\r\nabc\r\n", &mut out, 10), Err(Fault::TooLarge));
+}

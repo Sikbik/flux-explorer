@@ -1,0 +1,93 @@
+#![dialect(Rust)]
+
+use super::*;
+
+/// An answer whose body has so many bytes, all of them this one.
+fn answer(byte: u8, size: usize) -> Rc<Packed>
+    panics_only_if { ⊤ }
+{
+    Rc::new(Packed { tag: b"\"t\"".to_vec(), kind: b"application/json".to_vec(), body: vec![byte; size] })
+}
+
+/// What an answer for a target of one byte counts for besides its body.
+const AROUND: usize = 1 + 3 + 16 + EXTRA;
+
+/// The byte of the answer for this target.
+fn first(shelf: &mut Shelf, target: &[u8]) -> Option<u8>
+    panics_only_if { ⊤ }
+{
+    shelf.get(target).map(|it| panics_only_if { ⊤ } { it.body[0] })
+}
+
+#[test]
+fn gives_back_what_was_put()
+    panics_only_if { ⊤ }
+{
+    let mut shelf = Shelf::new(10_000);
+    assert!(shelf.get(b"a").is_none() && shelf.taken() == 0);
+    shelf.put(b"a".to_vec(), answer(1, 100));
+    shelf.put(b"b".to_vec(), answer(2, 200));
+    assert_eq!(shelf.taken(), 2 * AROUND + 300);
+    assert_eq!((first(&mut shelf, b"a"), first(&mut shelf, b"b"), first(&mut shelf, b"")), (Some(1), Some(2), None));
+    // A new version takes the place of the old one.
+    shelf.put(b"a".to_vec(), answer(3, 50));
+    assert_eq!((first(&mut shelf, b"a"), first(&mut shelf, b"b")), (Some(3), Some(2)));
+    assert_eq!(shelf.taken(), 2 * AROUND + 250);
+}
+
+#[test]
+fn what_was_not_used_makes_room()
+    panics_only_if { ⊤ }
+{
+    // There is room for three.
+    let mut shelf = Shelf::new(3 * (AROUND + 100));
+    for (target, byte) in [(b"a", 1), (b"b", 2), (b"c", 3)] { shelf.put(target.to_vec(), answer(byte, 100)); }
+    assert_eq!(first(&mut shelf, b"a"), Some(1));
+    shelf.put(b"d".to_vec(), answer(4, 100));
+    assert_eq!(first(&mut shelf, b"b"), None);
+    assert!(shelf.taken() == 3 * (AROUND + 100));
+    // A larger one needs the room of two.
+    shelf.put(b"e".to_vec(), answer(5, 101));
+    assert_eq!((first(&mut shelf, b"c"), first(&mut shelf, b"a")), (None, None));
+    assert_eq!((first(&mut shelf, b"d"), first(&mut shelf, b"e")), (Some(4), Some(5)));
+}
+
+#[test]
+fn one_that_is_too_large_is_not_kept()
+    panics_only_if { ⊤ }
+{
+    let mut shelf = Shelf::new(AROUND + 100);
+    shelf.put(b"a".to_vec(), answer(1, 100));
+    shelf.put(b"b".to_vec(), answer(2, 101));
+    assert_eq!((first(&mut shelf, b"a"), first(&mut shelf, b"b")), (Some(1), None));
+    // Then the last version, which is out of date, isn't kept either.
+    shelf.put(b"a".to_vec(), answer(3, 101));
+    assert!(shelf.get(b"a").is_none() && shelf.taken() == 0);
+    let mut none = Shelf::new(0);
+    none.put(b"a".to_vec(), answer(1, 1));
+    assert!(none.get(b"a").is_none() && none.taken() == 0);
+}
+
+#[test]
+fn there_are_never_too_many()
+    panics_only_if { ⊤ }
+{
+    let mut shelf = Shelf::new(1 << 30);
+    for number in 0..2_000_u32 { shelf.put(number.to_string().into_bytes(), answer(number as u8, 1)); }
+    let mut found = 0;
+    for number in 0..2_000_u32 { found += shelf.get(number.to_string().as_bytes()).is_some() as usize; }
+    assert!(found == MAX_ANSWERS && shelf.get(b"1999").is_some() && shelf.get(b"0").is_none());
+}
+
+/// An answer that is being sent stays whole when the shelf lets it go.
+#[test]
+fn an_answer_outlives_its_place()
+    panics_only_if { ⊤ }
+{
+    let mut shelf = Shelf::new(AROUND + 100);
+    shelf.put(b"a".to_vec(), answer(1, 100));
+    let kept = shelf.get(b"a").unwrap();
+    assert_eq!(Rc::strong_count(&kept), 2);
+    shelf.put(b"b".to_vec(), answer(2, 100));
+    assert!(shelf.get(b"a").is_none() && Rc::strong_count(&kept) == 1 && kept.body == vec![1; 100]);
+}

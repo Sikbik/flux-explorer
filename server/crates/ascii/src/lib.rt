@@ -1,0 +1,179 @@
+//! The classes of bytes in HTTP, and numbers as text.
+//!
+//! The rules for tokens and field values follow RFC 9110. Some of the shapes
+//! here come from the `http` crate of fluxd-rattle (MIT, same owner).
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod legible;
+
+pub use legible::{Value, Word};
+
+/// `0` to `9`.
+#[total]
+pub fn is_digit(byte: u8) -> bool
+    ensures { result ≡ specs.is_digit byte }
+{
+    byte >= b'0' && byte <= b'9'
+}
+
+/// A letter from `A` to `Z`, in either case.
+#[total]
+pub fn is_letter(byte: u8) -> bool
+    ensures { result ≡ specs.is_letter byte }
+{
+    (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z')
+}
+
+/// A printed character other than the space: `!` to `~`.
+#[total]
+pub fn is_visible(byte: u8) -> bool
+    ensures { result ≡ specs.is_visible byte }
+{
+    byte >= 0x21 && byte <= 0x7e
+}
+
+/// What may be in a field's value: printed characters, spaces, tabs, and the
+/// bytes past ASCII, which HTTP passes on without a meaning.
+#[total]
+pub fn is_field_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_field_byte byte }
+{
+    is_visible(byte) || byte == b' ' || byte == b'\t' || byte >= 0x80
+}
+
+/// What may be in a method or a field's name (`tchar`).
+#[total]
+pub fn is_token_byte(byte: u8) -> bool {
+    if is_digit(byte) || is_letter(byte) { return true; }
+    match byte {
+        b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' => true,
+        b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~' => true,
+        _ => false,
+    }
+}
+
+/// The value of a hexadecimal digit in either case.
+#[total]
+pub fn hex_value(byte: u8) -> Option<u8>
+    ensures { (value : ℕ) → result ≡ Some value → value < 16 }
+{
+    if byte >= b'0' && byte <= b'9' { return Some(byte - b'0'); }
+    if byte >= b'a' && byte <= b'f' { return Some(byte - b'a' + 10); }
+    if byte >= b'A' && byte <= b'F' { return Some(byte - b'A' + 10); }
+    None
+}
+
+/// Whether the text has at least one byte and only bytes of a token.
+#[total]
+pub fn is_token(text: &[u8]) -> bool {
+    for &byte in text {
+        if !is_token_byte(byte) { return false; }
+    }
+    !text.is_empty()
+}
+
+/// Whether there are only printed characters, so no space and no line's end.
+#[total]
+pub fn all_visible(text: &[u8]) -> bool
+    ensures { result ≡ specs.all_visible text.now }
+{
+    for &byte in text {
+        if !is_visible(byte) { return false; }
+    }
+    true
+}
+
+/// Whether the text can be a field's value.
+#[total]
+pub fn is_field_value(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_field_value text.now }
+{
+    for &byte in text {
+        if !is_field_byte(byte) { return false; }
+    }
+    true
+}
+
+/// The place of the first such byte.
+#[total]
+pub fn find(text: &[u8], wanted: u8) -> Option<usize>
+    ensures { (at : ℕ) → result ≡ Some at → at < length text.now }
+{
+    let mut at = 0;
+    while at < text.len() {
+        if text[at] == wanted { return Some(at); }
+        at += 1;
+    }
+    None
+}
+
+/// Splits at the first such byte, which is in neither part. Without one, all
+/// of the text is in the first part.
+#[total]
+pub fn split_once(text: &[u8], at: u8) -> (&[u8], Option<&[u8]>)
+    ensures shorter { (rest : _) → result.1 ≡ Some rest → length rest.now < length text.now }
+{
+    match find(text, at) {
+        Some(place) => (&text[..place], Some(&text[place + 1..])),
+        None => (text, None),
+    }
+}
+
+/// Without the spaces and tabs at both ends.
+#[total]
+pub fn trim(text: &[u8]) -> &[u8] {
+    let mut start = 0;
+    let mut end = text.len();
+    while start < end && (text[start] == b' ' || text[start] == b'\t') { start += 1; }
+    while start < end && (text[end - 1] == b' ' || text[end - 1] == b'\t') { end -= 1; }
+    &text[start..end]
+}
+
+/// Reads a number that has only digits. The bound also limits the leading zeros.
+#[total]
+pub fn number(text: &[u8], most: u64) -> Option<u64>
+    ensures { (value : ℕ) → result ≡ Some value → value ≤ most }
+{
+    if text.is_empty() || text.len() > 20 { return None; }
+    let mut value: u64 = 0;
+    for &byte in text {
+        if !is_digit(byte) { return None; }
+        value = value.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+    }
+    if value <= most { Some(value) } else { None }
+}
+
+/// Appends a number in decimal.
+#[total]
+pub fn push_number(out: &mut Vec<u8>, value: u64) {
+    let mut digits = [b'0'; 20];
+    let mut left = value;
+    let mut start = 20;
+    while start > 0 {
+        start -= 1;
+        digits[start] = b'0' + (left % 10) as u8;
+        left /= 10;
+        if left == 0 { break; }
+    }
+    out.extend_from_slice(&digits[start..]);
+}
+
+/// Appends the 16 digits of a word in hexadecimal.
+#[total]
+pub fn push_hex(out: &mut Vec<u8>, value: u64) {
+    for byte in value.to_be_bytes() {
+        out.push(hex_digit(byte / 16));
+        out.push(hex_digit(byte % 16));
+    }
+}
+
+#[total]
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+{
+    if value < 10 { b'0' + value } else { b'a' + (value - 10) }
+}
+
+#[cfg(test)]
+mod tests;

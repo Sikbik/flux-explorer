@@ -1,0 +1,148 @@
+//! A body that arrives in pieces.
+
+use crate::{Fault, Framing};
+
+/// The most bytes in the lines after the last chunk, and in the line before one.
+const MAX_LINE: usize = 4_096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    More,
+    Done,
+}
+
+/// Where the reader is.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Inside the data, with so many bytes to come. `is_chunk` says that a line's end follows.
+    Data { left: usize, is_chunk: bool },
+    /// In data that only the connection's end ends.
+    Rest,
+    /// In the line that has a chunk's size. `digits` counts those so far.
+    Size { size: usize, digits: usize },
+    /// After the size, in whatever else its line has.
+    Extension { size: usize, length: usize },
+    /// Where a chunk's data has ended and its line hasn't.
+    ChunkEnd,
+    /// In the lines after the last chunk. `in_line` counts the bytes of this one, and `length` all.
+    Trailer { in_line: usize, length: usize },
+    Done,
+}
+
+/// Takes the data out of what arrives, and knows when it is all there.
+#[derive(Clone, Copy)]
+pub struct Body {
+    place: Place,
+}
+
+impl Body {
+    #[total]
+    pub fn new(framing: Framing) -> Body {
+        Body {
+            place: match framing {
+                Framing::Empty | Framing::Length(0) => Place::Done,
+                Framing::Length(left) => Place::Data { left, is_chunk: false },
+                Framing::Chunked => Place::Size { size: 0, digits: 0 },
+                Framing::UntilClose => Place::Rest,
+            },
+        }
+    }
+
+    #[total]
+    pub fn is_done(&self) -> bool { matches!(self.place, Place::Done) }
+
+    /// Appends the data in what has arrived. The result can't be longer than `most`.
+    /// What comes after the end is left out.
+    #[total]
+    pub fn feed(&mut self, input: &[u8], out: &mut Vec<u8>, most: usize) -> Result<Progress, Fault>
+        requires { length out.old ≤ most }
+        ensures bounded { length out.new ≤ most }
+    {
+        let mut at = 0;
+        while at < input.len() {
+            match self.place {
+                Place::Done => return Ok(Progress::Done),
+                Place::Rest => {
+                    if input.len() - at > most - out.len() { return Err(Fault::TooLarge); }
+                    out.extend_from_slice(&input[at..]);
+                    return Ok(Progress::More);
+                }
+                Place::Data { left, is_chunk } => {
+                    let here = input.len() - at;
+                    let count = if left < here { left } else { here };
+                    if count > most - out.len() { return Err(Fault::TooLarge); }
+                    out.extend_from_slice(&input[at..at + count]);
+                    at += count;
+                    self.place = if count < left {
+                        Place::Data { left: left - count, is_chunk }
+                    } else if is_chunk {
+                        Place::ChunkEnd
+                    } else {
+                        Place::Done
+                    };
+                    // Without data to take, a chunk's place is never left over.
+                    if count == 0 { return Err(Fault::Malformed); }
+                }
+                place => {
+                    self.place = step(place, input[at])?;
+                    at += 1;
+                }
+            }
+        }
+        Ok(if self.is_done() { Progress::Done } else { Progress::More })
+    }
+
+    /// The connection has ended. That is an error unless the body has too.
+    #[total]
+    pub fn end(&self) -> Result<(), Fault> {
+        match self.place {
+            Place::Done | Place::Rest => Ok(()),
+            _ => Err(Fault::CutShort),
+        }
+    }
+}
+
+/// Reads one byte between the chunks.
+#[total]
+fn step(place: Place, byte: u8) -> Result<Place, Fault> {
+    match place {
+        Place::Size { size, digits } => {
+            if let Some(digit) = ascii::hex_value(byte) {
+                if digits >= 15 { return Err(Fault::TooLarge); }
+                let size = size.checked_mul(16).ok_or(Fault::TooLarge)?;
+                let size = size.checked_add(digit as usize).ok_or(Fault::TooLarge)?;
+                return Ok(Place::Size { size, digits: digits + 1 });
+            }
+            if digits == 0 { return Err(Fault::Malformed); }
+            match byte {
+                b'\n' => Ok(after_size(size)),
+                b'\r' | b';' | b' ' | b'\t' => Ok(Place::Extension { size, length: 0 }),
+                _ => Err(Fault::Malformed),
+            }
+        }
+        Place::Extension { size, length } => {
+            if byte == b'\n' { return Ok(after_size(size)); }
+            if length >= MAX_LINE { return Err(Fault::TooLarge); }
+            Ok(Place::Extension { size, length: length + 1 })
+        }
+        Place::ChunkEnd => match byte {
+            b'\r' => Ok(Place::ChunkEnd),
+            b'\n' => Ok(Place::Size { size: 0, digits: 0 }),
+            _ => Err(Fault::Malformed),
+        },
+        Place::Trailer { in_line, length } => {
+            if length >= MAX_LINE { return Err(Fault::TooLarge); }
+            match byte {
+                b'\n' => Ok(if in_line == 0 { Place::Done } else { Place::Trailer { in_line: 0, length: length + 1 } }),
+                b'\r' => Ok(Place::Trailer { in_line, length: length + 1 }),
+                _ => Ok(Place::Trailer { in_line: 1, length: length + 1 }),
+            }
+        }
+        Place::Data { .. } | Place::Rest | Place::Done => Err(Fault::Malformed),
+    }
+}
+
+#[total]
+fn after_size(size: usize) -> Place {
+    if size == 0 { Place::Trailer { in_line: 0, length: 0 } } else { Place::Data { left: size, is_chunk: true } }
+}

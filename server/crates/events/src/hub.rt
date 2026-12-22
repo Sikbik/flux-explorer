@@ -1,0 +1,119 @@
+//! The last events, kept once for all clients.
+
+use crate::{Event, Kind, MAX_EVENT};
+use std::collections::VecDeque;
+use std::marker::Model;
+
+/// The most events that are kept, heartbeats included.
+const MAX_KEPT: usize = 64;
+/// The most bytes that they have together. One event always fits.
+const MAX_BYTES: usize = 4 * MAX_EVENT;
+
+/// What there is for a client that needs the event with some number.
+#[derive(Clone, Copy)]
+pub enum Held<'a> {
+    Ready(&'a [u8]),
+    /// It hasn't happened.
+    NotYet,
+    /// It isn't kept any more, so the client has missed it.
+    Gone,
+}
+
+/// A contract sees the number of the first event that is kept, and the events.
+#[derive(Drop)]
+pub struct Hub {
+    kept: VecDeque<Vec<u8>>,
+    first: u64,
+    bytes: usize,
+    latest: Option<Vec<u8>>,
+}
+
+impl Model for Hub {
+    ghost Value = { ℕ × List (List ℕ) };
+    ghost Hub = { λ kept first bytes latest. (first, kept) };
+}
+
+impl Hub {
+    #[total]
+    pub fn new() -> Hub
+        ensures { result ≡ (0, []) }
+    {
+        Hub { kept: VecDeque::new(), first: 0, bytes: 0, latest: None }
+    }
+
+    /// The number that the next event will get.
+    #[total]
+    pub fn next(&self) -> u64
+        ensures { self.now.0 + length self.now.1 < 2 ^ 64 → result ≡ self.now.0 + length self.now.1 }
+    {
+        self.first.saturating_add(self.kept.len() as u64)
+    }
+
+    /// The event with this number.
+    #[total]
+    pub fn get(&self, number: u64) -> Held<'_>
+        ensures ready {
+            (text : _) → result ≡ types.Ready text → specs.event_at self.now.0 self.now.1 number ≡ Some text.now
+        }
+        ensures not_yet { result ≡ types.NotYet → self.now.0 + length self.now.1 ≤ number }
+        ensures gone { result ≡ types.Gone → number < self.now.0 }
+    {
+        if number < self.first { return Held::Gone; }
+        match self.kept.get((number - self.first) as usize) {
+            Some(text) => Held::Ready(text.as_slice()),
+            None => Held::NotYet,
+        }
+    }
+
+    /// The last block, which a new client gets first. After a reorganization there is
+    /// none until the next block, since the last may be one that was taken back.
+    #[total]
+    pub fn latest(&self) -> Option<&[u8]> {
+        match &self.latest {
+            Some(text) => Some(text.as_slice()),
+            None => None,
+        }
+    }
+
+    #[total]
+    pub fn publish(&mut self, event: Event)
+        ensures {
+            self.old.0 + length self.old.1 < 2 ^ 64 - 1 →
+              specs.Follows self.old.0 self.old.1 event.text self.new.0 self.new.1
+        }
+    {
+        match event.kind {
+            Kind::Block => self.latest = Some(event.text.clone()),
+            Kind::Reorg => self.latest = None,
+            Kind::Other => {}
+        }
+        self.push(event.text);
+    }
+
+    /// Adds a comment, which keeps the connections of the clients open. They ignore it.
+    #[total]
+    pub fn beat(&mut self)
+        ensures {
+            self.old.0 + length self.old.1 < 2 ^ 64 - 1 →
+              (text : _) × specs.Follows self.old.0 self.old.1 text self.new.0 self.new.1
+        }
+    {
+        self.push(b":\n\n".to_vec());
+    }
+
+    #[total]
+    fn push(&mut self, text: Vec<u8>)
+        ensures {
+            self.old.0 + length self.old.1 < 2 ^ 64 - 1 →
+              specs.Follows self.old.0 self.old.1 text self.new.0 self.new.1
+        }
+    {
+        self.bytes = self.bytes.saturating_add(text.len());
+        self.kept.push_back(text);
+        while self.kept.len() > MAX_KEPT || (self.bytes > MAX_BYTES && self.kept.len() > 1) {
+            let Some(oldest) = self.kept.pop_front() else { return };
+            self.first = self.first.saturating_add(1);
+            self.bytes = self.bytes.saturating_sub(oldest.len());
+        }
+    }
+}

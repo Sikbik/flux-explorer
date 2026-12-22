@@ -1,0 +1,129 @@
+//! The tags of the forms, and what a client may ask with them.
+
+/// What the tag of the packed form has at its end.
+const MARK: &[u8] = b"-gzip";
+/// A browser asks about one tag. The API needn't read a list that is longer than this.
+const MAX_LIST: usize = 4_096;
+
+/// One tag of a list.
+#[derive(Clone, Copy)]
+struct Tag<'a> {
+    /// It only promises that the content means the same, not that it is the same.
+    is_weak: bool,
+    /// What is between the quotes.
+    name: &'a [u8],
+}
+
+impl Tag<'_> {
+    #[total]
+    fn push(self, out: &mut Vec<u8>, mark: &[u8]) {
+        if self.is_weak { out.extend_from_slice(b"W/"); }
+        out.push(b'"');
+        out.extend_from_slice(self.name);
+        out.extend_from_slice(mark);
+        out.push(b'"');
+    }
+}
+
+/// The first tag of a list and what follows it, or nothing if there is none or if this isn't
+/// a list of tags.
+#[total]
+fn first(list: &[u8]) -> Option<(Tag<'_>, &[u8])>
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now < length list.now }
+{
+    let mut start = list;
+    while let [b' ' | b'\t' | b',', rest @ ..] = start { start = rest; }
+    let (is_weak, start) = match start {
+        [b'W', b'/', rest @ ..] => (true, rest),
+        _ => (false, start),
+    };
+    let [b'"', start @ ..] = start else { return None };
+    let (name, rest) = ascii::split_once(start, b'"');
+    Some((Tag { is_weak, name }, rest?))
+}
+
+/// Reads a text that is just one tag.
+#[total]
+fn only(text: &[u8]) -> Option<Tag<'_>> {
+    let (tag, rest) = first(text)?;
+    if rest.is_empty() && !matches!(text, [b' ' | b'\t' | b',', ..]) { Some(tag) } else { None }
+}
+
+#[total]
+fn is_any(list: &[u8]) -> bool { ascii::trim(list) == b"*" }
+
+/// Whether `If-None-Match` lists this tag, so that the client has that form already. Weak and
+/// strong tags are the same for this question.
+#[total]
+pub fn matches(condition: &[u8], tag: &[u8]) -> bool {
+    if is_any(condition) { return true; }
+    let Some(tag) = only(tag) else { return false };
+    let mut rest = condition;
+    while let Some((listed, others)) = first(rest) {
+        if listed.name == tag.name { return true; }
+        rest = others;
+    }
+    false
+}
+
+/// The tag of the packed form, from that of the plain one. There is none if the API's isn't
+/// written as a tag, so nobody could ask about the packed form later.
+#[total]
+pub fn packed_tag(plain: &[u8]) -> Option<Vec<u8>> {
+    let tag = only(plain)?;
+    let mut out = Vec::new();
+    tag.push(&mut out, MARK);
+    Some(out)
+}
+
+/// What to ask the API with `If-None-Match`.
+///
+/// `condition` is what the client asked. If it takes gzip, a tag of a packed form also stands
+/// for that of the plain one, which the API knows. `kept` is the tag of a packed form that the
+/// server could send if the API says that it is still current. A question can leave out what
+/// the client asked, since the API then just sends the whole answer.
+#[total]
+pub fn question(condition: Option<&[u8]>, takes_gzip: bool, kept: Option<&[u8]>) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = condition.unwrap_or(b"");
+    if is_any(rest) { return Some(b"*".to_vec()); }
+    while let Some((tag, others)) = first(rest) {
+        push_to_list(&mut out, tag);
+        if let Some(name) = tag.name.strip_suffix(MARK) {
+            if takes_gzip { push_to_list(&mut out, Tag { is_weak: tag.is_weak, name }); }
+        }
+        rest = others;
+    }
+    if out.len() > MAX_LIST { out = Vec::new(); }
+    if let Some(tag) = kept.and_then(only) {
+        if !matches(out.as_slice(), kept.unwrap_or(b"")) { push_to_list(&mut out, tag); }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+#[total]
+fn push_to_list(out: &mut Vec<u8>, tag: Tag<'_>) {
+    if !out.is_empty() { out.extend_from_slice(b", "); }
+    tag.push(out, b"");
+}
+
+/// What a `304` of the API means for a client.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Meaning {
+    /// The client has a current form, which has this tag.
+    HasIt(Vec<u8>),
+    /// The client has none. The answer is to the server's own question.
+    HasNone,
+}
+
+/// Finds out for whom the API said that its version `tag` is current.
+#[total]
+pub fn meaning(condition: Option<&[u8]>, takes_gzip: bool, tag: &[u8]) -> Meaning {
+    let Some(condition) = condition else { return Meaning::HasNone };
+    if takes_gzip {
+        if let Some(packed) = packed_tag(tag) {
+            if !is_any(condition) && matches(condition, packed.as_slice()) { return Meaning::HasIt(packed); }
+        }
+    }
+    if matches(condition, tag) { Meaning::HasIt(tag.to_vec()) } else { Meaning::HasNone }
+}

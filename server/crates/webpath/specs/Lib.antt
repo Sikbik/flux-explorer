@@ -1,0 +1,201 @@
+-- What `resolve` accepts, and why a walk over it stays below the root.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.webpath.types use Dot, Dots, Fresh, Name, Segment
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌,
+    ◌∷◌, ◌≡◌, ◌≢◌
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- What the code does
+
+-- A backslash, a control character and a delete are never in a path.
+abbrev pub is_plain : ℕ → Bool
+is_plain byte = not (ltb byte 32 || eqb byte 127 || eqb byte 92)
+
+-- Only a name can end at a slash. An empty segment, `.` and `..` can't.
+abbrev pub after_slash : Segment → Option Segment
+after_slash Name = Some Fresh
+after_slash Fresh = None
+after_slash Dot = None
+after_slash Dots = None
+
+abbrev pub after_dot : Segment → Segment
+after_dot Fresh = Dot
+after_dot Dot = Dots
+after_dot Dots = Name
+after_dot Name = Name
+
+abbrev pub step : Segment → ℕ → Option Segment
+step at byte =
+    cond (is_plain byte)
+      (cond (eqb byte 47) (after_slash at) (cond (eqb byte 46) (Some (after_dot at)) (Some Name)))
+      None
+
+abbrev pub run : Option Segment → List ℕ → Option Segment
+run None _ = None
+run (Some at) [] = Some at
+run (Some at) (byte ∷ rest) = run (step at byte) rest
+
+-- A path may end in a slash, but not in `.` or `..`.
+abbrev pub may_end : Option Segment → Bool
+may_end None = false
+may_end (Some Fresh) = true
+may_end (Some Dot) = false
+may_end (Some Dots) = false
+may_end (Some Name) = true
+
+abbrev pub confined : List ℕ → Bool
+confined path = may_end (run (Some Fresh) path)
+
+abbrev pub all_plain : List ℕ → Bool
+all_plain [] = true
+all_plain (byte ∷ rest) = is_plain byte && all_plain rest
+
+-- ---- What it means
+
+-- The segments of a path, where `current` has the start of the first.
+abbrev pub pieces : List ℕ → List ℕ → List (List ℕ)
+pieces current [] = [ current ]
+pieces current (byte ∷ rest) =
+    cond (eqb byte 47) (current ∷ pieces [] rest) (pieces (current ++ [ byte ]) rest)
+
+-- Where a segment leads from a folder that is `depth` folders below the root. An empty
+-- segment and `.` stay there, `..` goes up, and any other name goes down. Going up from the
+-- root itself leaves it.
+abbrev pub follow : ℕ → List ℕ → Option ℕ
+follow depth [] = Some depth
+follow depth (a ∷ []) = cond (eqb a 46) (Some depth) (Some (suc depth))
+follow zero (a ∷ b ∷ []) = cond (eqb a 46 && eqb b 46) None (Some 1)
+follow (suc above) (a ∷ b ∷ []) =
+    cond (eqb a 46 && eqb b 46) (Some above) (Some (suc (suc above)))
+follow depth (_ ∷ _ ∷ _ ∷ _) = Some (suc depth)
+
+-- A walk over some segments. It has no end once it has left the root, even if it would return.
+abbrev pub walk : Option ℕ → List (List ℕ) → Option ℕ
+walk None _ = None
+walk (Some depth) [] = Some depth
+walk (Some depth) (piece ∷ rest) = walk (follow depth piece) rest
+
+abbrev pub is_inside : Option ℕ → Bool
+is_inside None = false
+is_inside (Some _) = true
+
+abbrev pub stays_below : List ℕ → Bool
+stays_below path = is_inside (walk (Some 0) (pieces [] path))
+
+-- ---- The theorem
+
+abbrev is_name : List ℕ → Bool
+is_name [] = false
+is_name (a ∷ []) = not (eqb a 46)
+is_name (a ∷ b ∷ []) = not (eqb a 46 && eqb b 46)
+is_name (_ ∷ _ ∷ _ ∷ _) = true
+
+-- What the code's state says of the segment so far.
+abbrev Shows : List ℕ → Segment → Type 0
+Shows current Fresh = current ≡ []
+Shows current Dot = current ≡ [ 46 ]
+Shows current Dots = current ≡ [ 46, 46 ]
+Shows current Name = is_name current ≡ true
+
+follow_name : (depth : ℕ) (piece : List ℕ) → is_name piece ≡ true → follow depth piece ≡ Some (suc depth)
+follow_name _ [] named = grind_qf
+follow_name _ (a ∷ []) named = grind_qf
+follow_name zero (a ∷ b ∷ []) named = grind_qf
+follow_name (suc above) (a ∷ b ∷ []) named = grind_qf
+follow_name _ (_ ∷ _ ∷ _ ∷ _) named = refl
+
+longer_name : (piece : List ℕ) (byte : ℕ) → is_name piece ≡ true → is_name (piece ++ [ byte ]) ≡ true
+longer_name [] byte named = grind_qf
+longer_name (a ∷ []) byte named = grind_qf
+longer_name (a ∷ b ∷ []) byte named = refl
+longer_name (a ∷ b ∷ c ∷ rest) byte named = refl
+
+-- What holds of the rest of a path, wherever the walk stands.
+abbrev Walks : List ℕ → Type 0
+Walks rest = (current : List ℕ) (at : Segment) (depth : ℕ) → Shows current at →
+    may_end (run (Some at) rest) ≡ true → is_inside (walk (Some depth) (pieces current rest)) ≡ true
+
+-- A byte that isn't a slash makes the segment longer.
+longer : (byte : ℕ) (rest current : List ℕ) (next : Segment) (depth : ℕ) → Walks rest →
+    eqb byte 47 ≡ false → Shows (current ++ [ byte ]) next → may_end (run (Some next) rest) ≡ true →
+    is_inside (walk (Some depth) (pieces current (byte ∷ rest))) ≡ true
+longer byte rest current next depth more no_slash shows ends =
+    rw no_slash (more (current ++ [ byte ]) next depth shows ends)
+
+at_slash : (byte : ℕ) (rest current : List ℕ) (at : Segment) (depth : ℕ) → Walks rest →
+    eqb byte 47 ≡ true → Shows current at → may_end (run (after_slash at) rest) ≡ true →
+    is_inside (walk (Some depth) (pieces current (byte ∷ rest))) ≡ true
+at_slash byte rest current Name depth more slash shows ends =
+    rw (slash, follow_name depth current shows) (more [] Fresh (suc depth) refl ends)
+at_slash byte rest current Fresh depth more slash shows ends = grind_qf
+at_slash byte rest current Dot depth more slash shows ends = grind_qf
+at_slash byte rest current Dots depth more slash shows ends = grind_qf
+
+shows_dot : (byte : ℕ) (current : List ℕ) (at : Segment) → byte ≡ 46 → Shows current at →
+    Shows (current ++ [ byte ]) (after_dot at)
+shows_dot byte current Fresh dot shows = rw (shows, dot) refl
+shows_dot byte current Dot dot shows = rw (shows, dot) refl
+shows_dot byte current Dots dot shows = rw shows refl
+shows_dot byte current Name dot shows = longer_name current byte shows
+
+shows_other : (byte : ℕ) (current : List ℕ) (at : Segment) → eqb byte 46 ≡ false → Shows current at →
+    is_name (current ++ [ byte ]) ≡ true
+shows_other byte current Fresh other shows = rw (shows, other) refl
+shows_other byte current Dot other shows = rw (shows, other) refl
+shows_other byte current Dots other shows = rw shows refl
+shows_other byte current Name other shows = longer_name current byte shows
+
+one_more : (byte : ℕ) (rest current : List ℕ) (at : Segment) (depth : ℕ) → Walks rest →
+    (plain slash dot : Bool) → is_plain byte ≡ plain → eqb byte 47 ≡ slash → eqb byte 46 ≡ dot →
+    Shows current at → may_end (run (step at byte) rest) ≡ true →
+    is_inside (walk (Some depth) (pieces current (byte ∷ rest))) ≡ true
+one_more byte rest current at depth more false _ _ plain _ _ shows ends =
+    absurd (grind_qf only (rw plain at ends))
+one_more byte rest current at depth more true true _ plain slash _ shows ends =
+    at_slash byte rest current at depth more slash shows (rw (plain, slash) at ends)
+one_more byte rest current at depth more true false true plain slash dot shows ends =
+    longer byte rest current (after_dot at) depth more slash
+      (shows_dot byte current at (grind only dot) shows)
+      (rw (plain, slash, dot) at ends)
+one_more byte rest current at depth more true false false plain slash dot shows ends =
+    longer byte rest current Name depth more slash (shows_other byte current at dot shows)
+      (rw (plain, slash, dot) at ends)
+
+walks : (rest : List ℕ) → Walks rest
+walks [] current Fresh depth shows ends = rw shows refl
+walks [] current Dot depth shows ends = grind_qf
+walks [] current Dots depth shows ends = grind_qf
+walks [] current Name depth shows ends = rw (follow_name depth current shows) refl
+walks (byte ∷ rest) current at depth shows ends =
+    one_more byte rest current at depth (walks rest) (is_plain byte) (eqb byte 47) (eqb byte 46)
+      refl refl refl shows ends
+
+-- A path that the code accepts never leads out of the root.
+pub never_leaves : (path : List ℕ) → confined path ≡ true → stays_below path ≡ true
+never_leaves path ok = walks path [] Fresh 0 refl ok
+
+-- Nor does it have a control character or a backslash.
+plain_run : (path : List ℕ) (at : Option Segment) → may_end (run at path) ≡ true →
+    all_plain path ≡ true
+plain_run [] at ends = refl
+plain_run (byte ∷ rest) None ends = grind_qf
+plain_run (byte ∷ rest) (Some at) ends = split (is_plain byte) refl (plain_run rest (step at byte) ends)
+  where
+    split : (plain : Bool) → is_plain byte ≡ plain → all_plain rest ≡ true →
+        is_plain byte && all_plain rest ≡ true
+    split true plain others = rw (plain, others) refl
+    split false plain others = absurd (grind_qf only (rw plain at ends))
+
+pub is_all_plain : (path : List ℕ) → confined path ≡ true → all_plain path ≡ true
+is_all_plain path ok = plain_run path (Some Fresh) ok
+
+-- One more byte at the end of a path.
+pub run_push : (path : List ℕ) (from : Option Segment) (byte : ℕ) (at next : Segment) →
+    run from path ≡ Some at → step at byte ≡ Some next → run from (path ++ [ byte ]) ≡ Some next
+run_push [] None byte at next here there = grind_qf
+run_push [] (Some start) byte at next here there = grind_qf (here, there)
+run_push (first ∷ rest) None byte at next here there = grind_qf
+run_push (first ∷ rest) (Some start) byte at next here there =
+    run_push rest (step start first) byte at next here there

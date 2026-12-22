@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ascii.crate.given use
+    all_visible-given, find-given, is_field_value-given, push_number-given, trim-given
+use Rattle.ascii.specs as specs
+from RattleGenerated.Prelude use length, ⊤, ◌-◌, ◌≡◌, ◌≤◌
+
+-- What is left decides the answer, since all before it passed.
+abbrev pub all_visible {𝓁} : all_visible-given {𝓁, _}
+all_visible = record {
+  loop-byte = λ now. specs.all_visible now.text.now ≡ specs.all_visible now.byte-iterator;
+}
+
+abbrev pub is_field_value {𝓁} : is_field_value-given {𝓁, _}
+is_field_value = record {
+  loop-byte = λ now. specs.is_field_value now.text.now ≡ specs.is_field_value now.byte-iterator;
+}
+
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub trim {𝓁} : trim-given {𝓁, _}
+trim = record {
+  loop-start = λ now. now.start ≤ now.end;
+  loop-start-measure = λ now. now.end - now.start;
+  loop-start-2 = λ now. (now.start ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-start-2-measure = λ now. now.end - now.start;
+}
+
+abbrev pub push_number {𝓁} : push_number-given {𝓁, _}
+push_number = record {
+  loop-start = λ now. now.start ≤ 20;
+  loop-start-measure = λ now. now.start;
+}

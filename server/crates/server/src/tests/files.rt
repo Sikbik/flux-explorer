@@ -1,0 +1,183 @@
+#![dialect(Rust)]
+//! The website's files.
+
+use super::api::nowhere;
+use super::*;
+
+#[test]
+#[unconfined]
+fn the_page_and_its_files()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let page = server.get("/", "");
+    assert!(page.status == 200 && page.text() == "<!doctype html>page");
+    assert_eq!(page.field("Content-Type"), Some("text/html; charset=utf-8"));
+    assert_eq!(page.field("Cache-Control"), Some("no-cache"));
+    assert_eq!(page.field("Vary"), Some("Accept-Encoding"));
+    assert_eq!(page.field("Connection"), Some("close"));
+    assert!(page.field("ETag").is_some() && page.field("Content-Encoding").is_none());
+
+    let script = server.get("/assets/app-1.js", "");
+    assert!(script.status == 200 && script.body.len() == SCRIPT);
+    assert!(script.body == site().find(b"assets/app-1.js").unwrap().form(&none()).0.bytes);
+    assert_eq!(script.field("Content-Type"), Some("text/javascript; charset=utf-8"));
+    assert_eq!(script.field("Cache-Control"), Some("public, max-age=31536000, immutable"));
+
+    let icon = server.get("/favicon.svg?v=2", "");
+    assert!(icon.status == 200 && icon.text() == "<svg/>");
+    assert_eq!(icon.field("Content-Type"), Some("image/svg+xml"));
+    assert_eq!(icon.field("Cache-Control"), Some("public, max-age=3600"));
+    assert_eq!(icon.field("Vary"), None);
+    server.end();
+}
+
+/// What a client accepts that says nothing.
+fn none() -> request::Codings
+    panics_only_if { ⊤ }
+{
+    request::Codings::none()
+}
+
+#[test]
+#[unconfined]
+fn compressed_forms()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    for (accepts, coding, text) in [
+        ("gzip, deflate, br", "br", "script in brotli"), ("gzip", "gzip", "script in gzip"),
+        ("br;q=0, gzip;q=0.5", "gzip", "script in gzip"),
+    ] {
+        let reply = server.get("/assets/app-1.js", &format!("Accept-Encoding: {accepts}\r\n"));
+        assert_eq!(reply.field("Content-Encoding"), Some(coding));
+        assert_eq!(reply.field("Vary"), Some("Accept-Encoding"));
+        assert_eq!(reply.field("Content-Type"), Some("text/javascript; charset=utf-8"));
+        assert_eq!(reply.text(), text);
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn pages_of_the_app_and_missing_files()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    for path in ["/blocks", "/tx/ab12", "/address/t1abc?tab=utxos", "/nodes/10.0.0.1:16127", "/apis", "/tx%2Fab"] {
+        let page = server.get(path, "");
+        assert!(page.status == 200 && page.text() == "<!doctype html>page");
+        assert_eq!(page.field("Cache-Control"), Some("no-cache"));
+    }
+    for path in ["/assets/app-0.js", "/favicon.ico", "/wp-login.php"] {
+        let reply = server.get(path, "");
+        assert!(reply.status == 404 && reply.code() == "not_found");
+        assert_eq!(reply.field("Cache-Control"), Some("no-store"));
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn no_path_leads_out_of_the_site()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    for path in [
+        "/../etc/passwd", "/%2e%2e/etc/passwd", "/assets/..%2f..%2fetc/passwd", "/..%5cetc", "/a//etc/passwd",
+        "/%2fetc/passwd", "/./index.html", "/index.html%00.js", "/%zz", "/%", "/api/../etc/passwd",
+    ] {
+        let reply = server.get(path, "");
+        assert!(reply.status == 400 && reply.code() == "bad_path");
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_browser_asks_whether_it_is_up_to_date()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let page = server.get("/blocks", "");
+    let etag = page.field("ETag").unwrap();
+    for condition in [etag.to_string(), format!("\"other\", W/{etag}"), "*".to_string()] {
+        let reply = server.get("/", &format!("If-None-Match: {condition}\r\n"));
+        assert!(reply.status == 304 && reply.field("ETag") == Some(etag));
+        assert_eq!(reply.field("Cache-Control"), Some("no-cache"));
+        assert_eq!(reply.field("Vary"), Some("Accept-Encoding"));
+        assert!(reply.field("Content-Length").is_none() && reply.field("Content-Type").is_none());
+    }
+    assert_eq!(server.get("/", "If-None-Match: \"other\"\r\n").status, 200);
+    // The compressed form has other bytes, so what the browser has isn't that.
+    let fields = format!("If-None-Match: {etag}\r\nAccept-Encoding: gzip\r\n");
+    let packed = server.get("/", &fields);
+    assert!(packed.status == 200 && packed.text() == "page in gzip");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_head_has_no_body()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let mut client = server.connect();
+    client.send(b"HEAD / HTTP/1.1\r\nHost: a\r\n\r\nHEAD /none.js HTTP/1.1\r\nHost: a\r\n\r\nGET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+    let head = client.head();
+    assert!(head.status == 200 && head.field("Content-Length") == Some("19"));
+    let missing = client.head();
+    assert!(missing.status == 404 && missing.field("Content-Length").is_some());
+    assert_eq!(client.reply().text(), "<svg/>");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn one_connection_serves_many_requests_in_order()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let mut client = server.connect();
+    // One at a time, and in pieces.
+    for _ in 0..3 {
+        for piece in [b"GET /favicon.svg HT".as_slice(), b"TP/1.1\r\nHost: a\r", b"\n\r", b"\n"] {
+            client.send(piece);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let reply = client.reply();
+        assert!(reply.text() == "<svg/>" && reply.field("Connection").is_none());
+    }
+    // Many at once, more than one turn takes.
+    let mut all = Vec::new();
+    for number in 0..300 {
+        let path = if number % 3 == 0 { "/" } else { "/favicon.svg" };
+        all.extend_from_slice(format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n").as_bytes());
+    }
+    client.send(all.as_slice());
+    for number in 0..300 {
+        let text = if number % 3 == 0 { "<!doctype html>page" } else { "<svg/>" };
+        assert_eq!(client.reply().text(), text);
+    }
+    // The last says that it is the last.
+    client.send(b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(client.reply().field("Connection"), Some("close"));
+    assert!(client.has_ended());
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn health_needs_no_api()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let health = server.get("/healthz", "");
+    assert!(health.status == 200 && health.text() == "ok\n");
+    assert_eq!(health.field("Cache-Control"), Some("no-store"));
+    let ready = server.get("/readyz", "");
+    assert!(ready.status == 503 && ready.code() == "upstream_unavailable");
+    assert_eq!(ready.field("Retry-After"), Some("5"));
+    let log = server.end();
+    assert!(!log.contains("healthz") && !log.contains("readyz"));
+}

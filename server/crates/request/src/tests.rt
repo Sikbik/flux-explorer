@@ -1,0 +1,181 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn ok(head: &[u8]) -> Request<'_>
+    panics_only_if { ⊤ }
+{
+    match parse(head) {
+        Ok(request) => request,
+        Err(_) => panic!(),
+    }
+}
+
+fn refusal(head: &[u8]) -> Option<Refusal> {
+    match parse(head) {
+        Ok(_) => None,
+        Err(refused) => Some(refused.why),
+    }
+}
+
+/// The refusal of a good request with this field added.
+fn with_field(field: &[u8]) -> Option<Refusal> {
+    let mut head = b"GET / HTTP/1.1\r\nHost: a\r\n".to_vec();
+    head.extend_from_slice(field);
+    head.extend_from_slice(b"\r\n\r\n");
+    refusal(head.as_slice())
+}
+
+#[test]
+fn finds_the_end_of_a_head()
+    panics_only_if { ⊤ }
+{
+    let head = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+    assert_eq!(scan(head, 0), Scan::Complete(head.len()));
+    assert_eq!(scan(b"GET / HTTP/1.1\r\n\r\nGET /b", 0), Scan::Complete(18));
+    // Every way to split the head in two gives the same end.
+    for size in 0..head.len() {
+        let Scan::Incomplete(next) = scan(&head[..size], 0) else { panic!() };
+        assert_eq!(next, size);
+        assert_eq!(scan(head, next), Scan::Complete(head.len()));
+    }
+    assert_eq!(scan(b"GET / HTTP/1.1\n\n", 0), Scan::Malformed);
+    assert_eq!(scan(b"GET / HTTP/1.1\r\nHost: a\n\r\n", 0), Scan::Malformed);
+    assert_eq!(scan(b"\n", 0), Scan::Malformed);
+    assert_eq!(scan(b"", 0), Scan::Incomplete(0));
+    assert_eq!(scan(b"\r\n\r\n", 0), Scan::Complete(4));
+}
+
+#[test]
+fn reads_a_browsers_request()
+    panics_only_if { ⊤ }
+{
+    let request = ok(b"GET /api/v1/blocks?limit=20&before=5 HTTP/1.1\r\nHost: explorer.example:8080\r\n\
+        User-Agent: Mozilla/5.0 (X11; Linux x86_64) \xc3\xa9\r\nAccept: */*\r\nACCEPT-ENCODING: gzip, deflate, br, zstd\r\n\
+        If-None-Match: \"abc\", W/\"d\"\r\nCookie: a=b; c=d\r\nConnection: keep-alive\r\n\r\n");
+    assert_eq!(request.method, Method::Get);
+    assert!(request.target.text() == b"/api/v1/blocks?limit=20&before=5");
+    assert!(request.path == b"/api/v1/blocks");
+    assert!(request.keeps_alive);
+    assert!(request.if_none_match.unwrap().text() == b"\"abc\", W/\"d\"");
+    assert_eq!(request.codings.choose(true, true), Coding::Brotli);
+}
+
+#[test]
+fn knows_when_a_connection_ends()
+    panics_only_if { ⊤ }
+{
+    assert!(ok(b"HEAD / HTTP/1.1\r\nHost: a\r\n\r\n").keeps_alive);
+    assert!(!ok(b"HEAD / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").keeps_alive);
+    assert!(!ok(b"GET / HTTP/1.1\r\nHost: a\r\nconnection: Upgrade , CLOSE\r\n\r\n").keeps_alive);
+    assert!(ok(b"GET / HTTP/1.1\r\nHost: a\r\nConnection: closed, x-close\r\n\r\n").keeps_alive);
+    // HTTP/1.0 needs no host. A health check may use it.
+    assert!(!ok(b"GET /healthz HTTP/1.0\r\n\r\n").keeps_alive);
+    assert!(!ok(b"GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n").keeps_alive);
+}
+
+#[test]
+fn takes_a_target_with_its_host()
+    panics_only_if { ⊤ }
+{
+    assert!(ok(b"GET http://a.example/tx?q HTTP/1.1\r\nHost: b\r\n\r\n").target.text() == b"/tx?q");
+    assert!(ok(b"GET https://a.example HTTP/1.1\r\nHost: b\r\n\r\n").target.text() == b"/");
+    assert!(ok(b"\r\nGET /after-an-empty-line HTTP/1.1\r\nHost: b\r\n\r\n").path == b"/after-an-empty-line");
+}
+
+#[test]
+fn refuses_what_is_not_clear()
+    panics_only_if { ⊤ }
+{
+    let malformed = [
+        b"\r\n\r\n".as_slice(), b"GET\r\n\r\n", b"GET /\r\n\r\n", b"GET / HTTP/1.1 \r\nHost: a\r\n\r\n",
+        b"GET  / HTTP/1.1\r\nHost: a\r\n\r\n", b" GET / HTTP/1.1\r\nHost: a\r\n\r\n", b"GET / http/1.1\r\nHost: a\r\n\r\n",
+        b"GET /a b HTTP/1.1\r\nHost: a\r\n\r\n", b"GET /a\x00 HTTP/1.1\r\nHost: a\r\n\r\n", b"GET /\x7f HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /\xc3\xa9 HTTP/1.1\r\nHost: a\r\n\r\n", b"GET a HTTP/1.1\r\nHost: a\r\n\r\n", b"GET * HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /#a HTTP/1.1\r\nHost: a\r\n\r\n", b"G@T / HTTP/1.1\r\nHost: a\r\n\r\n", b"GET / HTTP/1.1\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n", b"GET / HTTP/1.1\r\nHost: a/b\r\n\r\n", b"GET / HTTP/1.1\r\nHost: a",
+        b"GET / HTTP/1.1\r\nHost: a, b\r\n\r\n", b"", b"\r\n",
+    ];
+    for head in malformed { assert_eq!(refusal(head), Some(Refusal::Malformed)); }
+    let fields = [
+        b"no-colon".as_slice(), b": empty", b"Space : a", b" folded", b"\tfolded", b"Bad\rName: a", b"X: a\rb", b"X: a\x00", b"X: \x7f",
+        b"Content-Length: -1", b"Content-Length: +0", b"Content-Length: 0x0", b"Content-Length:", b"Content-Length: 0, 0",
+    ];
+    for field in fields { assert_eq!(with_field(field), Some(Refusal::Malformed)); }
+}
+
+#[test]
+fn refuses_bodies_other_methods_and_versions()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(with_field(b"Content-Length: 0"), None);
+    assert_eq!(with_field(b"Content-Length: 5"), Some(Refusal::Body));
+    assert_eq!(with_field(b"Content-Length: 0\r\nContent-Length: 5"), Some(Refusal::Body));
+    assert_eq!(with_field(b"Transfer-Encoding: chunked"), Some(Refusal::Body));
+    assert_eq!(with_field(b"TRANSFER-ENCODING: identity"), Some(Refusal::Body));
+    for method in [b"POST".as_slice(), b"OPTIONS", b"get", b"DELETE", b"PRI", b"X-Y"] {
+        let mut head = method.to_vec();
+        head.extend_from_slice(b" /a HTTP/1.1\r\nHost: a\r\n\r\n");
+        assert_eq!(refusal(head.as_slice()), Some(Refusal::Method));
+    }
+    assert_eq!(refusal(b"GET / HTTP/2.0\r\nHost: a\r\n\r\n"), Some(Refusal::Version));
+    assert_eq!(refusal(b"GET / HTTP/0.9\r\n\r\n"), Some(Refusal::Version));
+    match parse(b"POST /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\n") {
+        Ok(_) => panic!(),
+        Err(refused) => {
+            let (method, target) = refused.line.unwrap();
+            assert!(method.text() == b"POST" && target.text() == b"/api/v1/status");
+        }
+    }
+}
+
+#[test]
+fn counts_the_fields()
+    panics_only_if { ⊤ }
+{
+    let mut head = b"GET / HTTP/1.1\r\nHost: a\r\n".to_vec();
+    for _ in 1..MAX_FIELDS { head.extend_from_slice(b"X: y\r\n"); }
+    let mut most = head.clone();
+    most.extend_from_slice(b"\r\n");
+    assert_eq!(refusal(most.as_slice()), None);
+    head.extend_from_slice(b"X: y\r\n\r\n");
+    assert_eq!(refusal(head.as_slice()), Some(Refusal::TooLong));
+}
+
+#[test]
+fn two_conditions_are_as_good_as_none()
+    panics_only_if { ⊤ }
+{
+    let request = ok(b"GET / HTTP/1.1\r\nHost: a\r\nIf-None-Match: \"a\"\r\nIf-None-Match: \"b\"\r\n\r\n");
+    assert!(request.if_none_match.is_none());
+}
+
+fn chosen(accepts: &[u8]) -> (Coding, Coding, Coding) {
+    let mut codings = Codings::none();
+    codings.add(accepts);
+    (codings.choose(true, true), codings.choose(false, true), codings.choose(false, false))
+}
+
+#[test]
+fn chooses_the_form_that_the_client_prefers()
+    panics_only_if { ⊤ }
+{
+    use Coding::{Brotli, Gzip, Identity};
+    assert_eq!(chosen(b"gzip, deflate, br, zstd"), (Brotli, Gzip, Identity));
+    assert_eq!(chosen(b"gzip"), (Gzip, Gzip, Identity));
+    assert_eq!(chosen(b"br;q=0.5, gzip;q=0.9"), (Gzip, Gzip, Identity));
+    assert_eq!(chosen(b"br; q=1.000 , gzip;q=0"), (Brotli, Identity, Identity));
+    assert_eq!(chosen(b"br;q=0, gzip;q=0.001"), (Gzip, Gzip, Identity));
+    assert_eq!(chosen(b"identity;q=1, br;q=0.5"), (Identity, Identity, Identity));
+    assert_eq!(chosen(b"*"), (Brotli, Gzip, Identity));
+    assert_eq!(chosen(b"*;q=0"), (Identity, Identity, Identity));
+    assert_eq!(chosen(b"br;q=0, *"), (Gzip, Gzip, Identity));
+    assert_eq!(chosen(b"BR, X-GZIP"), (Brotli, Gzip, Identity));
+    assert_eq!(chosen(b""), (Identity, Identity, Identity));
+    assert_eq!(chosen(b"deflate, zstd"), (Identity, Identity, Identity));
+    // A weight that can't be read means no.
+    for broken in [b"br;q=2".as_slice(), b"br;q=0.1234", b"br;q=1.5", b"br;q", b"br;x=1", b"br;q=-1", b"br;q=.5"] {
+        assert_eq!(chosen(broken), (Identity, Identity, Identity));
+    }
+    assert_eq!(Codings::none().choose(true, true), Identity);
+}

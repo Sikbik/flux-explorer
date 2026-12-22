@@ -1,0 +1,188 @@
+//! Reads what the API answers: the head, and a body that ends by its length, in
+//! chunks or with the connection.
+//!
+//! The API is trusted to be right but not to be well. An answer that is cut short,
+//! too large or not HTTP is an error, never a shorter answer.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod body;
+
+pub use body::{Body, Progress};
+
+use ascii::Value;
+
+/// The most bytes of a head.
+pub const MAX_HEAD: usize = 16_384;
+const MAX_FIELDS: usize = 100;
+
+/// Why an answer can't be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// It isn't HTTP/1, or contradicts itself.
+    Malformed,
+    /// Its head or its body is larger than this server takes.
+    TooLarge,
+    /// The connection ended before the answer did.
+    CutShort,
+}
+
+/// The head of an answer, and the fields that are passed on.
+#[derive(Clone, Copy)]
+pub struct Answer<'a> {
+    pub status: u16,
+    pub kind: Option<Value<'a>>,
+    pub coding: Option<Value<'a>>,
+    pub cache: Option<Value<'a>>,
+    pub etag: Option<Value<'a>>,
+    pub vary: Option<Value<'a>>,
+    pub retry_after: Option<Value<'a>>,
+    pub framing: Framing,
+}
+
+/// How to find the end of the body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framing {
+    /// There is none.
+    Empty,
+    Length(usize),
+    Chunked,
+    UntilClose,
+}
+
+/// The size of the head with the empty line that ends it, once it has all arrived.
+/// `from` is a place before which there is no end.
+#[total]
+pub fn find_end(input: &[u8], from: usize) -> Option<usize>
+    ensures { (end : ℕ) → result ≡ Some end → end ≤ length input.now }
+{
+    let mut at = from;
+    while at < input.len() {
+        if input[at] == b'\n' {
+            if at >= 1 && input[at - 1] == b'\n' { return Some(at + 1); }
+            if at >= 2 && input[at - 1] == b'\r' && input[at - 2] == b'\n' { return Some(at + 1); }
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The next line without its end, and what follows it.
+#[total]
+fn line(text: &[u8]) -> Option<(&[u8], &[u8])> {
+    let end = ascii::find(text, b'\n')?;
+    let line = &text[..end];
+    let line = match line.strip_suffix(b"\r") {
+        Some(line) => line,
+        None => line,
+    };
+    Some((line, &text[end + 1..]))
+}
+
+#[derive(Clone, Copy)]
+struct Fields<'a> {
+    kind: Option<Value<'a>>,
+    coding: Option<Value<'a>>,
+    cache: Option<Value<'a>>,
+    etag: Option<Value<'a>>,
+    vary: Option<Value<'a>>,
+    retry_after: Option<Value<'a>>,
+    length: Option<usize>,
+    is_chunked: bool,
+}
+
+impl<'a> Fields<'a> {
+    #[total]
+    fn new() -> Fields<'a> {
+        Fields {
+            kind: None, coding: None, cache: None, etag: None, vary: None, retry_after: None, length: None,
+            is_chunked: false,
+        }
+    }
+
+    #[total]
+    fn take(&mut self, line: &'a [u8]) -> Result<(), Fault> {
+        let (name, value) = ascii::split_once(line, b':');
+        let Some(value) = value else { return Err(Fault::Malformed) };
+        let Some(value) = Value::new(ascii::trim(value)) else { return Err(Fault::Malformed) };
+        if !ascii::is_token(name) { return Err(Fault::Malformed); }
+        if name.eq_ignore_ascii_case(b"content-type") {
+            self.kind = Some(value);
+        } else if name.eq_ignore_ascii_case(b"content-encoding") {
+            self.coding = Some(value);
+        } else if name.eq_ignore_ascii_case(b"cache-control") {
+            self.cache = Some(value);
+        } else if name.eq_ignore_ascii_case(b"etag") {
+            self.etag = Some(value);
+        } else if name.eq_ignore_ascii_case(b"vary") {
+            self.vary = Some(value);
+        } else if name.eq_ignore_ascii_case(b"retry-after") {
+            self.retry_after = Some(value);
+        } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+            if self.is_chunked || !value.text().eq_ignore_ascii_case(b"chunked") { return Err(Fault::Malformed); }
+            self.is_chunked = true;
+        } else if name.eq_ignore_ascii_case(b"content-length") {
+            if self.length.is_some() { return Err(Fault::Malformed); }
+            match ascii::number(value.text(), 1 << 62) {
+                Some(size) => self.length = Some(size as usize),
+                None => return Err(Fault::Malformed),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Reads a head that `find_end` found the end of.
+#[total]
+pub fn parse<'a>(head: &'a [u8]) -> Result<Answer<'a>, Fault> {
+    let Some((first, mut rest)) = line(head) else { return Err(Fault::Malformed) };
+    let status = read_status(first)?;
+    let mut fields = Fields::new();
+    let mut is_whole = false;
+    for _ in 0..MAX_FIELDS + 1 {
+        let Some((field, after)) = line(rest) else { return Err(Fault::Malformed) };
+        if field.is_empty() {
+            is_whole = true;
+            break;
+        }
+        fields.take(field)?;
+        rest = after;
+    }
+    if !is_whole { return Err(Fault::TooLarge); }
+    if fields.is_chunked && fields.length.is_some() { return Err(Fault::Malformed); }
+    let framing = if status < 200 || status == 204 || status == 304 {
+        Framing::Empty
+    } else if fields.is_chunked {
+        Framing::Chunked
+    } else {
+        match fields.length {
+            Some(size) => Framing::Length(size),
+            None => Framing::UntilClose,
+        }
+    };
+    Ok(Answer {
+        status, framing, kind: fields.kind, coding: fields.coding, cache: fields.cache, etag: fields.etag,
+        vary: fields.vary, retry_after: fields.retry_after,
+    })
+}
+
+/// The number in a line such as `HTTP/1.1 200 OK`.
+#[total]
+fn read_status(line: &[u8]) -> Result<u16, Fault> {
+    let after = match line.strip_prefix(b"HTTP/1.1 ") {
+        Some(after) => after,
+        None => match line.strip_prefix(b"HTTP/1.0 ") {
+            Some(after) => after,
+            None => return Err(Fault::Malformed),
+        },
+    };
+    let (number, _) = ascii::split_once(after, b' ');
+    if number.len() != 3 { return Err(Fault::Malformed); }
+    match ascii::number(number, 599) {
+        Some(status) if status >= 100 => Ok(status as u16),
+        _ => Err(Fault::Malformed),
+    }
+}
+
+#[cfg(test)]
+mod tests;

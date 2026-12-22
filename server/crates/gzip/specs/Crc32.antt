@@ -1,0 +1,26 @@
+-- CRC-32 as the sample code of RFC 1952, section 8, defines it.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌/◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, foldl
+
+-- One bit: `c & 1 ? 0xedb88320 ^ (c >> 1) : c >> 1`.
+abbrev pub shifted : ℕ → ℕ
+shifted c = cond (eqb (c % 2) 1) (bit_xor 0xedb88320 (c / 2)) (c / 2)
+
+-- What the RFC's table holds for the byte n.
+unfoldable pub entry : ℕ → ℕ
+entry n = shifted (shifted (shifted (shifted (shifted (shifted (shifted (shifted n)))))))
+
+-- One byte: `crc_table[(c ^ byte) & 0xff] ^ (c >> 8)`.
+unfoldable pub step : ℕ → ℕ → ℕ
+step c byte = bit_xor (entry (bit_xor c byte % 256)) (c / 256)
+
+-- What the byte n leaves after k more zero bytes.
+unfoldable pub left : ℕ → ℕ → ℕ
+left zero n = entry n
+left (suc k) n = step (left k n) 0
+
+unfoldable pub crc32 : List ℕ → ℕ
+crc32 bytes = bit_xor (foldl step 0xffffffff bytes) 0xffffffff

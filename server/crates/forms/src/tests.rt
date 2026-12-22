@@ -1,0 +1,139 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn json_has_many_names()
+    panics_only_if { ⊤ }
+{
+    for yes in [
+        b"application/json".as_slice(), b"Application/JSON", b"application/json; charset=utf-8", b" application/json ;a",
+        b"application/problem+json", b"application/vnd.a+JSON;v=1",
+    ] {
+        assert!(is_json(yes));
+    }
+    for no in [b"".as_slice(), b"text/html", b"text/event-stream", b"application/jsonl", b"json", b"text/html; a=application/json"] {
+        assert!(!is_json(no));
+    }
+}
+
+#[test]
+fn lists_have_items()
+    panics_only_if { ⊤ }
+{
+    for yes in [b"no-store".as_slice(), b"public, No-Store", b"max-age=0,no-store ,x", b"no-store=\"a\"", b", ,no-store"] {
+        assert!(has_item(yes, b"no-store"));
+    }
+    for no in [b"".as_slice(), b"no-cache", b"no-store-x", b"x=no-store", b"no store", b"\"no-store\""] {
+        assert!(!has_item(no, b"no-store"));
+    }
+}
+
+#[test]
+fn both_forms_vary()
+    panics_only_if { ⊤ }
+{
+    let cases: [(Option<&[u8]>, &[u8]); 7] = [
+        (None, b"Accept-Encoding"),
+        (Some(b""), b"Accept-Encoding"),
+        (Some(b" "), b" Accept-Encoding"),
+        (Some(b"Accept"), b"Accept, Accept-Encoding"),
+        (Some(b"accept-encoding"), b"accept-encoding"),
+        (Some(b"Origin, ACCEPT-ENCODING"), b"Origin, ACCEPT-ENCODING"),
+        (Some(b"*"), b"*"),
+    ];
+    for (given, wanted) in cases { assert!(vary(given).as_slice() == wanted); }
+}
+
+#[test]
+fn a_condition_can_list_many_tags()
+    panics_only_if { ⊤ }
+{
+    for tag in [b"\"abc-3\"".as_slice(), b"W/\"abc-3\""] {
+        for yes in [
+            b"\"abc-3\"".as_slice(), b"W/\"abc-3\"", b"\"x\", \"abc-3\"", b"\"x\",W/\"y\" , W/\"abc-3\"", b"*", b" * ",
+            b"\"a,b\", \"abc-3\"", b",,\t\"abc-3\"",
+        ] {
+            assert!(matches(yes, tag));
+        }
+        for no in [
+            b"".as_slice(), b"abc-3", b"\"abc-3", b"\"abc\"", b"\"x\" y \"abc-3\"", b"\"\"", b"\"*\"", b"\"ABC-3\"",
+            b"w/\"abc-3\"", b"W /\"abc-3\"", b"\"abc-3-gzip\"",
+        ] {
+            assert!(!matches(no, tag));
+        }
+    }
+    // What isn't a tag is the tag of nothing.
+    for tag in [b"".as_slice(), b"abc", b"\"abc", b" \"abc\"", b"\"abc\" ", b"\"abc\", \"d\""] {
+        assert!(!matches(b"\"abc\", abc, \"d\"", tag));
+        assert!(packed_tag(tag).is_none());
+    }
+}
+
+/// The question to the API, as text.
+fn asked(condition: &str, takes_gzip: bool, kept: Option<&str>) -> String
+    panics_only_if { ⊤ }
+{
+    match question(Some(condition.as_bytes()), takes_gzip, kept.map(|tag| tag.as_bytes())) {
+        Some(text) => String::from_utf8(text).unwrap(),
+        None => String::from("nothing"),
+    }
+}
+
+#[test]
+fn the_api_is_asked_about_its_own_tags()
+    panics_only_if { ⊤ }
+{
+    // Without gzip, the packed form is no answer, so its tag stands for nothing.
+    assert_eq!(asked("\"a\"", false, None), "\"a\"");
+    assert_eq!(asked("\"a-gzip\"", false, None), "\"a-gzip\"");
+    assert_eq!(asked("\"a-gzip\"", true, None), "\"a-gzip\", \"a\"");
+    assert_eq!(asked("W/\"a-gzip\" , \"b\"", true, None), "W/\"a-gzip\", W/\"a\", \"b\"");
+    assert_eq!(asked("*", true, Some("\"k\"")), "*");
+    // The server's own tag comes last, unless the client named it.
+    assert_eq!(asked("\"a\"", true, Some("\"k\"")), "\"a\", \"k\"");
+    assert_eq!(asked("\"k-gzip\"", true, Some("\"k\"")), "\"k-gzip\", \"k\"");
+    assert_eq!(asked("", true, Some("W/\"k\"")), "W/\"k\"");
+    assert_eq!(question(None, true, Some(b"\"k\"")), Some(b"\"k\"".to_vec()));
+    // What isn't a tag isn't passed on.
+    assert_eq!(asked("a, b", true, None), "nothing");
+    assert_eq!(asked("\"a\" b \"c\"", true, Some("k")), "\"a\"");
+    assert_eq!(question(None, true, None), None);
+    // Nor is a list that no browser would send.
+    let long = "\"0123456789-gzip\",".repeat(250);
+    assert_eq!(asked(&long, true, None), "nothing");
+    assert_eq!(asked(&long, true, Some("\"k\"")), "\"k\"");
+    assert!(asked(&long[..1_800], true, None).len() > 3_000);
+}
+
+#[test]
+fn a_304_is_for_whoever_named_the_tag()
+    panics_only_if { ⊤ }
+{
+    let has = |tag: &[u8]| Meaning::HasIt(tag.to_vec());
+    let tag = b"\"a\"";
+    assert_eq!(meaning(None, true, tag), Meaning::HasNone);
+    assert_eq!(meaning(Some(b"\"a\""), true, tag), has(b"\"a\""));
+    assert_eq!(meaning(Some(b"\"a-gzip\""), true, tag), has(b"\"a-gzip\""));
+    assert_eq!(meaning(Some(b"\"a\", \"a-gzip\""), true, tag), has(b"\"a-gzip\""));
+    assert_eq!(meaning(Some(b"\"a\", \"a-gzip\""), false, tag), has(b"\"a\""));
+    assert_eq!(meaning(Some(b"\"a-gzip\""), false, tag), Meaning::HasNone);
+    assert_eq!(meaning(Some(b"\"b\""), true, tag), Meaning::HasNone);
+    assert_eq!(meaning(Some(b"*"), true, tag), has(b"\"a\""));
+    assert_eq!(meaning(Some(b"W/\"a-gzip\""), true, b"W/\"a\""), has(b"W/\"a-gzip\""));
+}
+
+/// The packed form's tag always differs from the plain one's, and leads back to it.
+#[test]
+fn a_packed_tag_leads_back()
+    panics_only_if { ⊤ }
+{
+    for tag in [b"\"\"".as_slice(), b"\"a\"", b"W/\"a\"", b"\"a-gzip\"", b"\"a,b c\"", b"\"\xff\""] {
+        let packed = packed_tag(tag).unwrap();
+        assert!(!matches(packed.as_slice(), tag) && !matches(tag, packed.as_slice()));
+        let back = question(Some(packed.as_slice()), true, None).unwrap();
+        assert!(matches(back.as_slice(), tag));
+        assert_eq!(meaning(Some(packed.as_slice()), true, tag), Meaning::HasIt(packed.clone()));
+        assert_eq!(meaning(Some(packed.as_slice()), false, tag), Meaning::HasNone);
+    }
+}

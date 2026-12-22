@@ -1,0 +1,31 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "server",
+    deps = [
+        "//crates/answer",
+        "//crates/ascii",
+        "//crates/call",
+        "//crates/directory",
+        "//crates/events",
+        "//crates/forms",
+        # Only the tests use this one.
+        "//crates/gzip",
+        "//crates/journal",
+        "//crates/names",
+        "//crates/press",
+        "//crates/request",
+        "//crates/response",
+        "//crates/shelf",
+        "//crates/site",
+        "//crates/sockets",
+        "//crates/webpath",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "server_test",
+    size = "medium",
+    crate = ":server",
+)

@@ -1,0 +1,30 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn gives_the_addresses_in_order()
+    panics_only_if { ⊤ }
+{
+    let (one, two) = ("10.0.0.1:1".parse::<SocketAddr>().unwrap(), "[::1]:2".parse::<SocketAddr>().unwrap());
+    let directory = Directory::new(vec![one, two]);
+    assert_eq!(directory.address(0), Some(one));
+    assert_eq!(directory.address(1), Some(two));
+    assert_eq!(directory.address(2), None);
+    assert!(!directory.is_urgent());
+}
+
+#[test]
+#[unconfined]
+fn a_failed_look_up_keeps_what_is_known()
+    panics_only_if { ⊤ }
+{
+    let directory = Directory::new(Vec::new());
+    assert!(directory.is_urgent() && directory.address(0).is_none());
+    directory.refresh("127.0.0.1", 80).unwrap();
+    assert_eq!(directory.address(0).unwrap().to_string().as_str(), "127.0.0.1:80");
+    // No name can have an empty part, so nobody is asked about this one.
+    assert!(directory.refresh("a..b", 80).is_err());
+    assert_eq!(directory.address(0).unwrap().port(), 80);
+    assert!(!directory.is_urgent());
+}

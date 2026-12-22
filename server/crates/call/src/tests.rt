@@ -1,0 +1,150 @@
+#![dialect(Rust)]
+
+use super::*;
+use ascii::{Value, Word};
+use sockets::Poller;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+fn order() -> Order<'static>
+    panics_only_if { ⊤ }
+{
+    Order {
+        target: Word::new(b"/api/v1/blocks?limit=2").unwrap(), host: Word::new(b"fluxd:8124").unwrap(),
+        accept: Value::new(b"application/json").unwrap(), takes_brotli: false, takes_gzip: true,
+        if_none_match: Value::new(b"\"tip\""),
+    }
+}
+
+const REQUEST: &[u8] = b"GET /api/v1/blocks?limit=2 HTTP/1.1\r\nHost: fluxd:8124\r\nUser-Agent: flux-explorer\r\n\
+    Accept: application/json\r\nAccept-Encoding: gzip\r\nIf-None-Match: \"tip\"\r\nConnection: close\r\n\r\n";
+
+#[test]
+fn writes_a_request()
+    panics_only_if { ⊤ }
+{
+    assert!(order().text() == REQUEST.to_vec());
+    let plain = Order { takes_gzip: false, if_none_match: None, ..order() };
+    let text = plain.text();
+    assert!(text.as_slice().ends_with(b"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"));
+}
+
+/// Runs a call against a server that sends these pieces and then closes.
+#[unconfined]
+fn run(pieces: &'static [&'static [u8]], most: usize) -> (Went, Call, Vec<u8>)
+    panics_only_if { ⊤ }
+{
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || panics_only_if { ⊤ } {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut asked = vec![0; REQUEST.len()];
+        stream.read_exact(asked.as_mut_slice()).unwrap();
+        assert!(asked == REQUEST.to_vec());
+        for piece in pieces {
+            if stream.write_all(piece).is_err() { return; }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+    let mut poller = Poller::new().unwrap();
+    let mut call = Call::start(address, order().text()).unwrap();
+    assert!(!call.is_connected() && call.answer().is_none());
+    poller.add(call.socket(), 1, call.interest()).unwrap();
+    let (mut buffer, mut out) = ([0; 16_384], Vec::new());
+    let mut went = Went::On;
+    while went == Went::On {
+        assert!(poller.wait(5_000).unwrap() == 1);
+        went = call.advance(&mut buffer, &mut out, most);
+        poller.change(call.socket(), 1, call.interest()).unwrap();
+    }
+    server.join().unwrap();
+    (went, call, out)
+}
+
+#[test]
+#[unconfined]
+fn reads_an_answer_that_comes_in_pieces()
+    panics_only_if { ⊤ }
+{
+    let pieces: &[&[u8]] = &[
+        b"HTTP/1.1 200 OK\r\nContent-Type: applic", b"ation/json\r\nETag: \"new\"\r\nContent-Length: 9\r\n\r", b"\n{\"a\"",
+        b":\"b\"}, and what doesn't belong to it",
+    ];
+    let (went, call, out) = run(pieces, 9);
+    assert!(went == Went::Done && call.is_connected());
+    assert!(out == b"{\"a\":\"b\"}".to_vec());
+    let answer = call.answer().unwrap();
+    assert!(answer.status == 200 && answer.kind.unwrap().text() == b"application/json");
+    assert!(answer.etag.unwrap().text() == b"\"new\"");
+}
+
+#[test]
+#[unconfined]
+fn reads_chunks_and_skips_notes()
+    panics_only_if { ⊤ }
+{
+    let (went, call, out) = run(&[
+        b"HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\nHTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab",
+        b"c\r\n2\r\nde\r\n0\r\n\r\n",
+    ], 100);
+    assert!(went == Went::Done && out == b"abcde".to_vec());
+    assert_eq!(call.answer().unwrap().status, 404);
+}
+
+#[test]
+#[unconfined]
+fn an_answer_can_end_with_the_connection()
+    panics_only_if { ⊤ }
+{
+    let (went, _, out) = run(&[b"HTTP/1.0 200 OK\r\n\r\nall", b" of it"], 100);
+    assert!(went == Went::Done && out == b"all of it".to_vec());
+}
+
+#[test]
+#[unconfined]
+fn an_answer_that_is_cut_short_is_an_error()
+    panics_only_if { ⊤ }
+{
+    let short = Went::Wrong(Trouble::Bad(Fault::CutShort));
+    assert_eq!(run(&[b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nonly"], 100).0, short);
+    assert_eq!(run(&[b"HTTP/1.1 200 OK\r\nContent-"], 100).0, short);
+    assert_eq!(run(&[b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"], 100).0, short);
+    assert_eq!(run(&[], 100).0, Went::Wrong(Trouble::Lost));
+}
+
+#[test]
+#[unconfined]
+fn an_answer_can_be_too_large()
+    panics_only_if { ⊤ }
+{
+    let large = Went::Wrong(Trouble::Bad(Fault::TooLarge));
+    let (went, _, out) = run(&[b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n"], 10);
+    assert!(went == large && out.is_empty());
+    let (went, _, out) = run(&[b"HTTP/1.1 200 OK\r\n\r\n12345", b"678901"], 10);
+    assert!(went == large && out.len() <= 10);
+    assert_eq!(run(&[b"not http\r\n\r\n"], 10).0, Went::Wrong(Trouble::Bad(Fault::Malformed)));
+}
+
+#[test]
+#[unconfined]
+fn nobody_may_be_there()
+    panics_only_if { ⊤ }
+{
+    let address = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    };
+    let mut poller = Poller::new().unwrap();
+    let mut call = match Call::start(address, order().text()) {
+        Ok(call) => call,
+        Err(trouble) => {
+            assert_eq!(trouble, Trouble::Unreachable);
+            return;
+        }
+    };
+    poller.add(call.socket(), 1, call.interest()).unwrap();
+    assert!(poller.wait(5_000).unwrap() == 1);
+    let went = call.advance(&mut [0; 16_384], &mut Vec::new(), 10);
+    assert_eq!(went, Went::Wrong(Trouble::Unreachable));
+    assert!(!call.is_connected());
+}

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "press",
+    deps = [
+        "//crates/gzip",
+        "//crates/sockets",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "press_test",
+    size = "small",
+    crate = ":press",
+)

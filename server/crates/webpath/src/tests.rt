@@ -1,0 +1,89 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn accepted(raw: &[u8], path: &[u8]) -> bool {
+    match resolve(raw) {
+        Ok(found) => found.as_slice() == path,
+        Err(_) => false,
+    }
+}
+
+fn refused(raw: &[u8], why: PathError) -> bool {
+    match resolve(raw) {
+        Ok(_) => false,
+        Err(err) => err == why,
+    }
+}
+
+#[test]
+fn accepts_names_below_the_root()
+    panics_only_if { ⊤ }
+{
+    assert!(accepted(b"/", b""));
+    assert!(accepted(b"/index.html", b"index.html"));
+    assert!(accepted(b"/assets/app-1.js", b"assets/app-1.js"));
+    assert!(accepted(b"/tx/", b"tx/"));
+    assert!(accepted(b"/a%20b", b"a b"));
+    assert!(accepted(b"/%61%2Fb", b"a/b"));
+    assert!(accepted(b"/%C3%A9", b"\xc3\xa9"));
+    assert!(accepted(b"/...", b"..."));
+    assert!(accepted(b"/..a/.b/c..", b"..a/.b/c.."));
+    assert!(accepted(b"/nodes/10.0.0.1:16127", b"nodes/10.0.0.1:16127"));
+}
+
+#[test]
+fn refuses_what_could_lead_out()
+    panics_only_if { ⊤ }
+{
+    let bad = [
+        b"/..".as_slice(), b"/../etc/passwd", b"/a/../b", b"/a/..", b"/a/../../b", b"/.", b"/./a", b"/a/./b",
+        b"/%2e%2e/etc/passwd", b"/%2E%2e", b"/.%2e/a", b"/a%2f..%2fb", b"/a%2F%2E%2E", b"//etc/passwd", b"/a//b",
+        b"/%2fetc/passwd", b"/a\\b", b"/..\\a", b"/%5c..%5ca", b"/%00", b"/index.html%00.js", b"/a%0ab", b"/a%0d",
+        b"/a%7f", b"/%1f", b"/%09",
+    ];
+    for path in bad { assert!(refused(path, PathError::Unsafe)); }
+}
+
+#[test]
+fn refuses_broken_escapes_and_other_forms()
+    panics_only_if { ⊤ }
+{
+    for path in [b"/%".as_slice(), b"/%2", b"/a%zz", b"/%%41", b"/%2g", b"/%c", b"/% 41", b"/%u0041"] {
+        assert!(refused(path, PathError::BadEscape));
+    }
+    for path in [b"".as_slice(), b"a", b"*", b"%2f", b"http://host/", b"../a"] {
+        assert!(refused(path, PathError::NotAbsolute));
+    }
+}
+
+#[test]
+fn escapes_are_decoded_once()
+    panics_only_if { ⊤ }
+{
+    assert!(accepted(b"/%252e%252e", b"%2e%2e"));
+    assert!(accepted(b"/%2525", b"%25"));
+}
+
+fn has_extension(path: &[u8], kind: &[u8]) -> bool {
+    match extension(path) {
+        Some(found) => found == kind,
+        None => false,
+    }
+}
+
+#[test]
+fn extensions()
+    panics_only_if { ⊤ }
+{
+    assert!(has_extension(b"assets/app.js", b"js"));
+    assert!(has_extension(b"a.tar.gz", b"gz"));
+    assert!(has_extension(b"font.woff2", b"woff2"));
+    assert!(has_extension(b"site.webmanifest", b"webmanifest"));
+    assert!(has_extension(b"a..js", b"js"));
+    let none = [
+        b"".as_slice(), b"address", b"address/t1abc", b"a.b/c", b".well", b"a/.hidden", b"nodes/10.0.0.1",
+        b"nodes/10.0.0.1:16127", b"a.", b"a.b c", b"a.abcdefghijkl", b"tx/", b"a.js/",
+    ];
+    for path in none { assert!(extension(path).is_none()); }
+}

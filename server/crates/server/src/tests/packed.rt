@@ -1,0 +1,506 @@
+#![dialect(Rust)]
+//! The packed form of the API's answers.
+
+use super::api::{Api, Version};
+use super::*;
+
+const GZIP: &str = "Accept-Encoding: gzip, deflate, br\r\n";
+
+/// JSON of just this size, which differs from one version to the next.
+fn json(size: usize, version: u32) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    let mut out = format!("{{\"version\":{version},\"nodes\":[").into_bytes();
+    let mut number: usize = 1;
+    while out.len() + 40 < size {
+        number = number * 48_271 % 2_147_483_647;
+        out.extend_from_slice(format!("{{\"ip\":\"10.{}.{}.1\"}},", number % 256, number / 256 % 256).as_bytes());
+    }
+    while out.len() + 2 < size { out.push(b' '); }
+    out.extend_from_slice(b"]}");
+    out
+}
+
+/// Answers as the API does, where each block brings a new version of everything. The target
+/// says how large the answer is, as in `/api/a?size=5000`, and may name something that is
+/// unusual about it.
+#[unconfined]
+fn versions(head: &str, version: &Version, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let number = version.number;
+    let target = head.split(' ').nth(1).unwrap();
+    let size = target.split_once("size=").unwrap().1.split('&').next().unwrap().parse().unwrap();
+    let tag = format!("\"v-{number}\"");
+    let is_known = head.lines().any(|line| line.starts_with("If-None-Match: ") && line.contains(&tag));
+    if is_known {
+        if target.contains("hesitant") { version.wait_for_next(); }
+        let text = format!("HTTP/1.1 304 Not Modified\r\nETag: {tag}\r\nCache-Control: no-cache\r\n\r\n");
+        return stream.write_all(text.as_bytes()).unwrap();
+    }
+    let has = |what: &str| target.contains(what);
+    let status = if has("missing") { "404 Not Found" } else { "200 OK" };
+    let kind = if has("html") { "text/html" } else { "application/json; charset=utf-8" };
+    let cache = if has("secret") { "no-store" } else if has("fixed") { "no-cache, no-transform" } else { "no-cache" };
+    let mut text = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nCache-Control: {cache}\r\nContent-Length: {size}\r\n",
+    );
+    if has("odd") {
+        text.push_str("ETag: v1\r\n");
+    } else if !has("untagged") {
+        text.push_str(&format!("ETag: {tag}\r\n"));
+    }
+    if has("coded") { text.push_str("Content-Encoding: br\r\n"); }
+    if has("varies") { text.push_str("Vary: Origin\r\n"); }
+    text.push_str("\r\n");
+    stream.write_all(text.as_bytes()).unwrap();
+    let body = json(size, number);
+    let (first, rest) = body.split_at(size / 2);
+    let _ = stream.write_all(first);
+    if has("slow") && number == 1 {
+        // The rest has to wait for the test. If the API breaks down, it never comes.
+        version.wait_for_next();
+        if has("broken") { return; }
+    }
+    let _ = stream.write_all(rest);
+}
+
+impl Connection {
+    /// Asks for this, and takes gzip.
+    #[unconfined]
+    fn ask(&mut self, target: &str)
+        panics_only_if { ⊤ }
+    {
+        self.send(format!("GET {target} HTTP/1.1\r\nHost: a\r\n{GZIP}\r\n").as_bytes());
+    }
+}
+
+/// Whether the API was asked about this version in its last request.
+#[unconfined]
+fn asked_about(api: &Api, tag: &str) -> bool
+    panics_only_if { ⊤ }
+{
+    api.asked().last().unwrap().contains(&format!("\r\nIf-None-Match: {tag}\r\n"))
+}
+
+#[test]
+#[unconfined]
+fn whoever_takes_gzip_gets_it()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let plain = json(300_000, 1);
+    let packed = gzip::pack(&plain);
+    assert!(packed.len() * 3 < plain.len());
+    for fields in [GZIP, "Accept-Encoding: gzip\r\n", "Accept-Encoding: *\r\n", "Accept-Encoding: br, GZIP;q=0.1\r\n"] {
+        let reply = server.get("/api/a?size=300000", fields);
+        assert!(reply.status == 200 && reply.body == packed);
+        assert_eq!(reply.field("Content-Encoding"), Some("gzip"));
+        assert_eq!(reply.field("Content-Type"), Some("application/json; charset=utf-8"));
+        assert_eq!(reply.field("Cache-Control"), Some("no-cache"));
+        assert_eq!(reply.field("ETag"), Some("\"v-1-gzip\""));
+        assert_eq!(reply.field("Vary"), Some("Accept-Encoding"));
+    }
+    for fields in ["", "Accept-Encoding: identity\r\n", "Accept-Encoding: br\r\n", "Accept-Encoding: gzip;q=0\r\n"] {
+        let reply = server.get("/api/a?size=300000", fields);
+        assert!(reply.status == 200 && reply.body == plain && reply.field("Content-Encoding").is_none());
+        assert_eq!(reply.field("ETag"), Some("\"v-1\""));
+        assert_eq!(reply.field("Vary"), Some("Accept-Encoding"));
+    }
+    let reply = server.get("/api/varies?size=5000", GZIP);
+    assert!(reply.body == gzip::pack(&json(5_000, 1)) && reply.field("Vary") == Some("Origin, Accept-Encoding"));
+
+    // The log has the size that was sent.
+    let log = server.end();
+    assert!(log.contains(&format!(" 200 {} ", packed.len())) && log.contains(" 200 300000 "));
+}
+
+#[test]
+#[unconfined]
+fn a_head_says_the_size_of_the_packed_form()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let size = gzip::pack(&json(5_000, 1)).len().to_string();
+    let mut client = server.connect();
+    // The first one is packed for it, and the second one comes from the shelf.
+    for _ in 0..2 {
+        client.send(b"HEAD /api/a?size=5000 HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = client.head();
+        assert!(head.status == 200 && head.field("Content-Length") == Some(size.as_str()));
+        assert!(head.field("Content-Encoding") == Some("gzip") && head.field("ETag") == Some("\"v-1-gzip\""));
+    }
+    client.send(b"HEAD /api/a?size=5000 HTTP/1.1\r\nHost: a\r\n\r\n");
+    let head = client.head();
+    assert!(head.field("Content-Length") == Some("5000") && head.field("Content-Encoding").is_none());
+    // No body came with any of them.
+    client.send(b"GET /healthz HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(client.reply().text(), "ok\n");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn only_large_plain_json_is_packed()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    for (target, tag) in [
+        ("/api/a?size=1023", Some("\"v-1\"")), ("/api/html?size=5000", Some("\"v-1\"")),
+        ("/api/fixed?size=5000", Some("\"v-1\"")), ("/api/odd?size=5000", Some("v1")),
+    ] {
+        let reply = server.get(target, GZIP);
+        assert!(reply.status == 200 && reply.field("Content-Encoding").is_none() && reply.field("ETag") == tag);
+        assert!(reply.body == json(reply.body.len(), 1) && reply.field("Vary") == Some("Accept-Encoding"));
+    }
+    let coded = server.get("/api/coded?size=5000", GZIP);
+    assert!(coded.field("Content-Encoding") == Some("br") && coded.body == json(5_000, 1));
+    let missing = server.get("/api/missing?size=5000", GZIP);
+    assert!(missing.status == 404 && missing.body == json(5_000, 1));
+    assert!(missing.field("Content-Encoding").is_none() && missing.field("Vary").is_none());
+    assert_eq!(server.get("/api/a?size=1024", GZIP).body, gzip::pack(&json(1_024, 1)));
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn an_answer_is_packed_once_and_never_stale()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let target = "/api/a?size=50000";
+    assert_eq!(server.get(target, GZIP).body, gzip::pack(&json(50_000, 1)));
+    assert!(!api.asked()[0].contains("If-None-Match"));
+    // From now on the API is only asked whether that is still current.
+    for _ in 0..3 {
+        let reply = server.get(target, GZIP);
+        assert!(reply.status == 200 && reply.body == gzip::pack(&json(50_000, 1)));
+        assert_eq!(reply.field("Content-Type"), Some("application/json; charset=utf-8"));
+        assert_eq!(reply.field("Vary"), Some("Accept-Encoding"));
+        assert!(asked_about(&api, "\"v-1\""));
+    }
+    // Others are not concerned.
+    assert_eq!(server.get(target, "").body, json(50_000, 1));
+    assert!(!api.asked()[4].contains("If-None-Match"));
+    assert_eq!(server.get("/api/b?size=50000", GZIP).body, gzip::pack(&json(50_000, 1)));
+    assert!(!api.asked()[5].contains("If-None-Match"));
+
+    api.set_version(2);
+    let reply = server.get(target, GZIP);
+    assert!(asked_about(&api, "\"v-1\"") && reply.field("ETag") == Some("\"v-2-gzip\""));
+    assert_eq!(reply.body, gzip::pack(&json(50_000, 2)));
+    assert_eq!(server.get(target, GZIP).body, reply.body);
+    assert!(asked_about(&api, "\"v-2\""));
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_browser_can_ask_about_either_form()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let ask = |tag: &str, coding: &str| panics_only_if { ⊤ } {
+        server.get("/api/a?size=5000", &format!("{coding}If-None-Match: {tag}\r\n"))
+    };
+    let (plain, packed) = (json(5_000, 1), gzip::pack(&json(5_000, 1)));
+    // Without the answer on the shelf, and then with it.
+    for _ in 0..2 {
+        for (tag, coding, shown) in [
+            ("\"v-1-gzip\"", GZIP, "\"v-1-gzip\""), ("\"v-1\"", GZIP, "\"v-1\""), ("\"v-1\"", "", "\"v-1\""),
+            ("W/\"v-1-gzip\"", GZIP, "\"v-1-gzip\""), ("\"v-0\", \"v-1-gzip\"", GZIP, "\"v-1-gzip\""),
+        ] {
+            let reply = ask(tag, coding);
+            assert!(reply.status == 304 && reply.body.is_empty() && reply.field("ETag") == Some(shown));
+            assert_eq!(reply.field("Vary"), Some("Accept-Encoding"));
+            assert_eq!(reply.field("Cache-Control"), Some("no-cache"));
+            assert!(reply.field("Content-Encoding").is_none() && reply.field("Content-Length").is_none());
+        }
+        // This one has the packed form, and can't use it any more.
+        let reply = ask("\"v-1-gzip\"", "");
+        assert!(reply.status == 200 && reply.body == plain && reply.field("ETag") == Some("\"v-1\""));
+        for old in ["\"v-0-gzip\"", "\"v-0\"", "\"-gzip\"", "nonsense"] {
+            let reply = ask(old, GZIP);
+            assert!(reply.status == 200 && reply.body == packed && reply.field("ETag") == Some("\"v-1-gzip\""));
+        }
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn what_nobody_may_keep_is_packed_each_time()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let packed = gzip::pack(&json(5_000, 1));
+    for (target, tag) in [("/api/secret?size=5000", Some("\"v-1-gzip\"")), ("/api/untagged?size=5000", None)] {
+        for _ in 0..2 {
+            let reply = server.get(target, GZIP);
+            assert!(reply.body == packed && reply.field("ETag") == tag);
+            assert!(!api.asked().last().unwrap().contains("If-None-Match"));
+        }
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn many_can_ask_at_once()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], Limits { calls: 8, ..limits() });
+    let mut clients = Vec::new();
+    for number in 0..60 {
+        let mut client = server.connect();
+        let name = number % 3;
+        client.ask(&format!("/api/{name}?size={name}00700"));
+        clients.push((client, name * 100_000 + 700));
+    }
+    for (client, size) in &mut clients {
+        let (reply, plain) = (client.reply(), json(*size, 1));
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, if *size < 1_024 { plain } else { gzip::pack(&plain) });
+    }
+    // Some that leave while their answer is made don't hold up the rest.
+    api.set_version(2);
+    for (client, _) in &mut clients { client.ask("/api/x?size=900000"); }
+    clients.truncate(20);
+    for (client, _) in &mut clients { assert_eq!(client.reply().body, gzip::pack(&json(900_000, 2))); }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn a_busy_press_and_a_full_shelf_do_no_harm()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    // The press takes nothing of this size.
+    let server = start(vec![api.address], Limits { press: 4_999, ..limits() });
+    let reply = server.get("/api/a?size=5000", GZIP);
+    assert!(reply.body == json(5_000, 1) && reply.field("Content-Encoding").is_none());
+    assert!(reply.field("ETag") == Some("\"v-1\"") && reply.field("Vary") == Some("Accept-Encoding"));
+    assert_eq!(server.get("/api/a?size=4999", GZIP).body, gzip::pack(&json(4_999, 1)));
+    server.end();
+
+    // The shelf has room for none, and then for one.
+    for (shelf, is_kept) in [(0, false), (2_000, true)] {
+        let server = start(vec![api.address], Limits { shelf, ..limits() });
+        for name in ["a", "b", "b"] {
+            let reply = server.get(&format!("/api/{name}?size=5000"), GZIP);
+            assert_eq!(reply.body, gzip::pack(&json(5_000, 1)));
+        }
+        assert_eq!(api.asked().last().unwrap().contains("If-None-Match"), is_kept);
+        server.end();
+    }
+}
+
+/// Says that all is as it was, though nobody asked that.
+#[unconfined]
+fn stubborn(_head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    stream.write_all(b"HTTP/1.1 304 Not Modified\r\nETag: \"other\"\r\n\r\n").unwrap();
+}
+
+#[test]
+#[unconfined]
+fn a_304_that_fits_no_question_is_an_error()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(stubborn);
+    let server = start(vec![api.address], limits());
+    let reply = server.get("/api/a", GZIP);
+    assert!(reply.status == 502 && reply.code() == "upstream_unavailable");
+    // The API may read the condition in its own way.
+    let reply = server.get("/api/a", "If-None-Match: \"mine\"\r\n");
+    assert!(reply.status == 304 && reply.field("ETag") == Some("\"other\""));
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn the_events_are_never_packed()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let mut client = server.connect();
+    client.ask("/api/v1/events");
+    let head = client.head();
+    assert!(head.field("Content-Encoding").is_none() && head.field("Vary").is_none());
+    assert_eq!(client.until("\n\n"), "retry: 3000\n\n");
+    eventually!(api.count_streams() == 1);
+    api.tell(b"event: block\ndata: {\"height\":7}\n\n");
+    assert_eq!(client.until("\n\n"), "event: block\ndata: {\"height\":7}\n\n");
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn the_end_waits_for_what_is_being_packed()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let mut client = server.connect();
+    client.ask("/api/a?size=9000000");
+    eventually!(api.asked().len() == 1);
+    let reader = std::thread::spawn(move || panics_only_if { ⊤ } { client.reply().body });
+    server.end();
+    assert_eq!(reader.join().unwrap(), gzip::pack(&json(9_000_000, 1)));
+}
+
+/// Lets clients ask for the first version of this, one after the other, until the server
+/// knows that it is on its way already.
+#[unconfined]
+fn share(server: &Running, api: &Api, target: &str) -> Vec<Connection>
+    panics_only_if { ⊤ }
+{
+    let mut clients = Vec::new();
+    loop {
+        let count = api.asked().len();
+        let mut client = server.connect();
+        client.ask(target);
+        clients.push(client);
+        eventually!(api.asked().len() > count);
+        if asked_about(api, "\"v-1\"") { return clients; }
+    }
+}
+
+#[test]
+#[unconfined]
+fn who_comes_later_gets_the_answer_that_is_on_its_way()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let mut clients = share(&server, &api, "/api/slow?size=900000");
+    assert!(clients.len() > 1);
+    // One that has this version already doesn't wait, and one that takes no gzip gets none.
+    let known = server.get("/api/slow?size=900000", &format!("{GZIP}If-None-Match: \"v-1-gzip\"\r\n"));
+    assert!(known.status == 304 && known.field("ETag") == Some("\"v-1-gzip\""));
+    let mut plain = server.connect();
+    plain.send(b"GET /api/slow?size=900000 HTTP/1.1\r\nHost: a\r\n\r\n");
+    eventually!(api.asked().len() == clients.len() + 2);
+    // The same version of something else is another answer, though its tag is the same.
+    let mut other = server.connect();
+    other.ask("/api/slow/other?size=500000");
+    eventually!(api.asked().len() == clients.len() + 3);
+    assert!(!api.asked().last().unwrap().contains("If-None-Match"));
+    api.set_version(2);
+    let reply = plain.reply();
+    assert!(reply.body == json(900_000, 1) && reply.field("Content-Encoding").is_none());
+    assert_eq!(other.reply().body, gzip::pack(&json(500_000, 1)));
+    for client in &mut clients {
+        let reply = client.reply();
+        assert!(reply.status == 200 && reply.field("ETag") == Some("\"v-1-gzip\""));
+        assert_eq!(reply.body, gzip::pack(&json(900_000, 1)));
+    }
+    // One question from each was enough.
+    assert_eq!(api.asked().len(), clients.len() + 3);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn many_clients_need_the_room_of_one_answer()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], Limits { answers: 2_700_000, ..limits() });
+    let mut clients = Vec::new();
+    for _ in 0..40 {
+        let mut client = server.connect();
+        client.ask("/api/slow?size=900000");
+        clients.push(client);
+    }
+    eventually!(api.asked().len() == 40);
+    api.set_version(2);
+    let packed = gzip::pack(&json(900_000, 1));
+    for client in &mut clients {
+        let reply = client.reply();
+        assert!(reply.status == 200 && reply.body == packed);
+    }
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn an_answer_on_its_way_outlives_the_client_that_asked_first()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let mut server = start(vec![api.address], limits());
+    let target = "/api/slow?size=900000";
+    // It doesn't read its first reply, so its connection breaks when it goes.
+    let mut first = server.connect();
+    first.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+    first.ask(target);
+    eventually!(api.asked().len() == 1);
+    let mut others = Vec::new();
+    for _ in 0..3 { others.append(&mut share(&server, &api, target)); }
+    // The API has said that the version is current, and the server has heard it.
+    eventually!(api.count_done() == 3);
+    assert_eq!(server.get("/healthz", "").text(), "ok\n");
+    let count = api.asked().len();
+    drop(first);
+    server.until_logged(" 499 ");
+    api.set_version(2);
+    for client in &mut others { assert_eq!(client.reply().body, gzip::pack(&json(900_000, 1))); }
+    assert_eq!(api.asked().len(), count);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn an_answer_that_breaks_off_is_asked_for_again()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    let server = start(vec![api.address], limits());
+    let mut clients = Vec::new();
+    while clients.len() < 4 { clients.append(&mut share(&server, &api, "/api/slow/broken?size=900000")); }
+    api.set_version(2);
+    // The last one waited for the call of another. It only has to wait a little longer.
+    let packed = gzip::pack(&json(900_000, 2));
+    assert!(clients.pop().unwrap().reply().body == packed);
+    // Whose own call broke off is told so.
+    let mut losses = 0;
+    for client in &mut clients {
+        let reply = client.reply();
+        if reply.status == 502 { losses += 1; } else { assert!(reply.status == 200 && reply.body == packed); }
+    }
+    assert!(losses > 0);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn an_answer_that_has_left_the_shelf_is_asked_for_again()
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(versions);
+    // There is room for one.
+    let server = start(vec![api.address], Limits { shelf: 2_000, ..limits() });
+    let target = "/api/hesitant?size=5000";
+    assert_eq!(server.get(target, GZIP).body, gzip::pack(&json(5_000, 1)));
+    let mut client = server.connect();
+    client.ask(target);
+    eventually!(api.asked().len() == 2);
+    assert!(asked_about(&api, "\"v-1\""));
+    // Before the API says that this is current, another answer takes the place.
+    assert_eq!(server.get("/api/b?size=5000", GZIP).body, gzip::pack(&json(5_000, 1)));
+    api.set_version(2);
+    assert_eq!(client.reply().body, gzip::pack(&json(5_000, 2)));
+    assert!(api.asked().len() == 4 && !api.asked()[3].contains("If-None-Match"));
+    server.end();
+}

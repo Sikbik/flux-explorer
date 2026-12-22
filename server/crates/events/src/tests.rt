@@ -1,0 +1,125 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn split(text: &[u8], size: usize) -> Vec<Event>
+    panics_only_if { ⊤ }
+{
+    let mut splitter = Splitter::new();
+    let mut events = Vec::new();
+    for piece in text.chunks(size) { splitter.feed(piece, &mut events).unwrap(); }
+    events
+}
+
+fn one(text: &[u8], kind: Kind, wanted: &[u8]) -> bool
+    panics_only_if { ⊤ }
+{
+    for size in [1, 2, 7, 1_000] {
+        let events = split(text, size);
+        if events.len() != 1 || events[0].kind != kind || events[0].text.as_slice() != wanted { return false; }
+    }
+    true
+}
+
+#[test]
+fn cuts_a_stream_into_events()
+    panics_only_if { ⊤ }
+{
+    assert!(one(b"event: block\ndata: {\"a\":1}\n\n", Kind::Block, b"event: block\ndata: {\"a\":1}\n\n"));
+    assert!(one(b"event:reorg\r\ndata: x\r\n\r\n", Kind::Reorg, b"event:reorg\ndata: x\n\n"));
+    assert!(one(b"data: a\rdata: b\r\r", Kind::Other, b"data: a\ndata: b\n\n"));
+    assert!(one(b"id: 7\nevent: tick\ndata\n\n", Kind::Other, b"id: 7\nevent: tick\ndata\n\n"));
+    assert!(one(b": hello\n\n:\n\ndata: a\n: inside\ndata: b\n\n", Kind::Other, b"data: a\ndata: b\n\n"));
+    let two = split(b"event: block\ndata: 1\n\ndata: 2\n\nevent: block\ndata: unfinished\n", 3);
+    assert_eq!(two.len(), 2);
+    // A name counts only for its own event.
+    assert_eq!(two[1].kind, Kind::Other);
+}
+
+#[test]
+fn leaves_out_what_a_browser_would()
+    panics_only_if { ⊤ }
+{
+    assert!(split(b"event: block\n\n", 1).is_empty());
+    assert!(split(b":\n\n:\r\n\r\n\n\n", 1).is_empty());
+    assert!(split(b"retry: 100\n\n", 1).is_empty());
+}
+
+#[test]
+fn an_event_has_a_limit()
+    panics_only_if { ⊤ }
+{
+    let block = [b'a'; 65_536];
+    let mut splitter = Splitter::new();
+    let mut events = Vec::new();
+    let mut fed = 0;
+    while fed < 15 {
+        assert!(splitter.feed(&block, &mut events).is_ok());
+        fed += 1;
+    }
+    assert_eq!(splitter.feed(&block, &mut events), Ok(()));
+    assert_eq!(splitter.feed(b"a", &mut events), Err(TooLong));
+    assert!(events.is_empty());
+}
+
+fn event(kind: Kind, text: &[u8]) -> Event { Event { kind, text: text.to_vec() } }
+
+fn is_ready(hub: &Hub, number: u64, wanted: &[u8]) -> bool {
+    match hub.get(number) {
+        Held::Ready(text) => text == wanted,
+        Held::NotYet | Held::Gone => false,
+    }
+}
+
+#[test]
+fn every_client_finds_its_next_event()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new();
+    assert_eq!(hub.next(), 0);
+    assert!(matches!(hub.get(0), Held::NotYet));
+    hub.publish(event(Kind::Block, b"one"));
+    hub.beat();
+    hub.publish(event(Kind::Other, b"two"));
+    assert_eq!(hub.next(), 3);
+    assert!(is_ready(&hub, 0, b"one") && is_ready(&hub, 1, b":\n\n") && is_ready(&hub, 2, b"two"));
+    assert!(matches!(hub.get(3), Held::NotYet));
+}
+
+#[test]
+fn a_client_that_is_too_slow_misses_events()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new();
+    for _ in 0..64 { hub.beat(); }
+    assert!(is_ready(&hub, 0, b":\n\n"));
+    hub.publish(event(Kind::Other, b"last"));
+    assert!(matches!(hub.get(0), Held::Gone));
+    assert!(is_ready(&hub, 1, b":\n\n") && is_ready(&hub, 64, b"last"));
+    assert_eq!(hub.next(), 65);
+
+    // Large events push out others long before there are 64.
+    let large = [b'x'; MAX_EVENT];
+    for _ in 0..5 { hub.publish(event(Kind::Other, &large)); }
+    assert_eq!(hub.next(), 70);
+    assert!(matches!(hub.get(65), Held::Gone));
+    assert!(is_ready(&hub, 66, &large) && is_ready(&hub, 69, &large));
+}
+
+#[test]
+fn the_latest_block_waits_for_new_clients()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new();
+    assert!(hub.latest().is_none());
+    hub.publish(event(Kind::Block, b"one"));
+    hub.publish(event(Kind::Other, b"tick"));
+    for _ in 0..100 { hub.beat(); }
+    assert!(hub.latest().unwrap() == b"one");
+    hub.publish(event(Kind::Block, b"two"));
+    assert!(hub.latest().unwrap() == b"two");
+    hub.publish(event(Kind::Reorg, b"back to one"));
+    assert!(hub.latest().is_none());
+    hub.publish(event(Kind::Block, b"other two"));
+    assert!(hub.latest().unwrap() == b"other two");
+}
