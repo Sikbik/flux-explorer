@@ -124,10 +124,11 @@ export function useAddressTxs(address: string, rewards: HistoryView = "all") {
 }
 
 /** The history behind a balance chart, in large pages so that a long stretch takes few requests. */
-export function useBalanceTrail(address: string) {
+export function useBalanceTrail(address: string, enabled: boolean) {
   const source = useSource();
   return useInfiniteQuery({
     queryKey: [source.id, "balance-trail", address],
+    enabled,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => source.addressTxs(address, { cursor: pageParam, limit: 100 }, signal),
     getNextPageParam: (page) => page.next ?? undefined,
@@ -135,12 +136,27 @@ export function useBalanceTrail(address: string) {
   });
 }
 
-/** With whom an address dealt in its newest thousand transactions, the largest sums first. */
+/** What an address held over time, from a source that keeps it. */
+export function useBalanceHistory(address: string) {
+  const source = useSource();
+  const { balanceHistory } = useCapabilities();
+  return useQuery({
+    queryKey: [source.id, "balance-history", address],
+    enabled: balanceHistory,
+    queryFn: ({ signal }) => source.addressBalance(address, 500, signal),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+/** With whom an address dealt, the largest sums first, a page at a time. */
 export function useCounterparties(address: string) {
   const source = useSource();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: [source.id, "counterparties", address],
-    queryFn: ({ signal }) => source.addressCounterparties(address, { txs: 1000, limit: 50 }, signal),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => source.addressCounterparties(address, { cursor: pageParam, limit: 50 }, signal),
+    getNextPageParam: (page) => page.next ?? undefined,
     staleTime: 60_000,
   });
 }

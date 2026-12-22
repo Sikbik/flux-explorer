@@ -1,7 +1,15 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { CircleDashed } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { type HistoryView, useAddress, useAddressTxs, useBalanceTrail, useCapabilities, useUtxos } from "@/app/queries";
+import {
+  type HistoryView,
+  useAddress,
+  useAddressTxs,
+  useBalanceHistory,
+  useBalanceTrail,
+  useCapabilities,
+  useUtxos,
+} from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
 import { transparentKind } from "@/chain/address";
@@ -35,32 +43,63 @@ import s from "./address.module.css";
 import { Counterparties } from "./Counterparties";
 import { Fleet, useFleet } from "./Fleet";
 import { ParallelAssets } from "./ParallelAssets";
-import { trail } from "./trail";
+import { recorded, trail } from "./trail";
 
 /** Pages of 100 transactions the balance chart reads on its own, and more for each step further back. */
 const TRAIL_PAGES = { public: 2, other: 10 };
 
-/** The balance over time, from as much history as has been read; more is read on its own, up to a limit. */
-function useTrail(address: string, summary: AddressSummary | undefined) {
+/**
+ * The balance over time: as the source keeps it, or walked back over as much history as has been read, more of
+ * which is read on its own up to a limit. `shown` are the transactions of the table, whose balances the walk
+ * gives.
+ */
+function useTrail(address: string, summary: AddressSummary | undefined, shown: readonly AddressTx[]) {
   const source = useSource();
-  const query = useBalanceTrail(address);
+  const capabilities = useCapabilities();
+  const history = useBalanceHistory(address);
+  const walking = !capabilities.balanceHistory || history.isError;
+  const query = useBalanceTrail(address, walking);
   const step = source.id === "public" ? TRAIL_PAGES.public : TRAIL_PAGES.other;
   const [steps, setSteps] = useState(1);
   const pages = query.data?.pages.length ?? 0;
   const { hasNextPage, isFetching, isError, fetchNextPage } = query;
-  const reading = pages < steps * step && hasNextPage && !isError;
+  const reading = walking && pages < steps * step && hasNextPage && !isError;
 
   useEffect(() => {
     if (reading && !isFetching) void fetchNextPage();
   }, [reading, isFetching, fetchNextPage]);
 
-  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const items = useMemo(
+    () => (walking ? (query.data?.pages.flatMap((p) => p.items) ?? []) : shown),
+    [walking, query.data, shown],
+  );
   const walked = useMemo(
     () => (summary ? trail(summary, items, Math.floor(Date.now() / 1000)) : null),
     [summary, items],
   );
+  const kept = useMemo(
+    () =>
+      history.data && summary
+        ? recorded(history.data.items, summary.firstSeen?.time ?? null, Math.floor(Date.now() / 1000))
+        : undefined,
+    [history.data, summary],
+  );
+
+  if (!walking) {
+    return {
+      walking,
+      points: kept,
+      after: walked?.after,
+      complete: history.data?.complete,
+      read: items.length,
+      reading: history.isPending,
+      further: null,
+    };
+  }
   return {
+    walking,
     ...walked,
+    complete: undefined,
     read: items.length,
     reading: reading || query.isPending,
     further: hasNextPage ? () => setSteps((n) => n + 1) : null,
@@ -299,9 +338,9 @@ function Address({ address }: { address: string }) {
   const [tab, setTab] = useState<Tab>("txs");
   const kind = transparentKind(address);
   const label = addressLabel(address);
-  const items = txs.data?.pages.flatMap((p) => p.items) ?? [];
+  const items = useMemo(() => txs.data?.pages.flatMap((p) => p.items) ?? [], [txs.data]);
   const data = summary.data;
-  const balance = useTrail(address, data);
+  const balance = useTrail(address, data, items);
   const total = data?.txCount ?? balance.read;
   const failed = summary.isError && !data;
 
@@ -374,11 +413,15 @@ function Address({ address }: { address: string }) {
           <Panel
             title="Balance over time"
             subtitle={
-              !data
+              !data || (!balance.walking && balance.reading)
                 ? "Reading the history"
-                : balance.read < total
-                  ? `${balance.reading ? "Reading" : "From"} the latest ${formatCount(balance.read)} of ${formatCount(total)} transactions`
-                  : "Every transaction"
+                : !balance.walking
+                  ? balance.complete
+                    ? "Every change since it was first seen"
+                    : "Its whole history, sampled"
+                  : balance.read < total
+                    ? `${balance.reading ? "Reading" : "From"} the latest ${formatCount(balance.read)} of ${formatCount(total)} transactions`
+                    : "Every transaction"
             }
             actions={
               balance.further ? (

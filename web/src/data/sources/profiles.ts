@@ -14,6 +14,7 @@ const EVERYTHING: Capabilities = {
   nodeHistory: true,
   producerStats: true,
   counterparties: true,
+  balanceHistory: true,
   spentInfo: true,
   headers: true,
   search: true,
@@ -27,6 +28,7 @@ const WITHOUT_INDEX: Capabilities = {
   nodeHistory: false,
   producerStats: false,
   counterparties: false,
+  balanceHistory: false,
   spentInfo: false,
   headers: true,
   search: false,
@@ -35,8 +37,14 @@ const WITHOUT_INDEX: Capabilities = {
 /** `indexed`: whether fluxd-rattle has its optional explorer index, and the index is complete. */
 export function capabilitiesOf(id: SourceId, indexed: boolean): Capabilities {
   if (id === "rattle") return indexed ? EVERYTHING : WITHOUT_INDEX;
-  // The public APIs do not index blocks by node, nor add up who paid whom.
+  // The public APIs do not index blocks by node, add up who paid whom, or keep balances over time.
   return id === "public" ? PUBLIC : EVERYTHING;
 }
 
-const PUBLIC: Capabilities = { ...EVERYTHING, nodeHistory: false, producerStats: false, counterparties: false };
+const PUBLIC: Capabilities = {
+  ...EVERYTHING,
+  nodeHistory: false,
+  producerStats: false,
+  counterparties: false,
+  balanceHistory: false,
+};

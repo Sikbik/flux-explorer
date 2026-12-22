@@ -1,6 +1,6 @@
 /** The balance of an address over its history, walked back from what it holds now. */
 import { fluxNumber, zat } from "@/chain/units";
-import type { AddressSummary, AddressTx } from "@/data/contract";
+import type { AddressSummary, AddressTx, BalancePoint } from "@/data/contract";
 
 /** The chart draws at most about this many points; more would not be seen. */
 export const MOST_POINTS = 800;
@@ -39,6 +39,26 @@ export function trail(summary: AddressSummary, txs: readonly AddressTx[], now: n
   }
   if (merged.length > 0 && merged.at(-1)!.t < now) merged.push({ t: now, v: [fluxNumber(summary.balance)] });
   return { points: thin(merged, MOST_POINTS), after };
+}
+
+/**
+ * The chart's points from a balance history that the source keeps. Each balance holds until the next, and the
+ * last one until now; where the history starts with the address's first change, it starts from nothing.
+ */
+export function recorded(items: readonly BalancePoint[], firstSeen: number | null, now: number): Trail["points"] {
+  const points: Trail["points"] = [];
+  const first = items[0];
+  if (first && firstSeen !== null && first.time <= firstSeen) points.push({ t: first.time - 1, v: [0] });
+  for (const item of items) {
+    const v = [fluxNumber(item.balance)];
+    const last = points.at(-1);
+    // Blocks can share a second, and one point a second keeps the x axis strictly increasing.
+    if (last && item.time <= last.t) last.v = v;
+    else points.push({ t: item.time, v });
+  }
+  const last = points.at(-1);
+  if (last && last.t < now) points.push({ t: now, v: last.v });
+  return points;
 }
 
 /**

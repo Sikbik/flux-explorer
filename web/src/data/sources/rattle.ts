@@ -9,6 +9,8 @@
 import {
   type AddressSummary,
   type AddressTx,
+  type BalanceHistory,
+  type BalancePoint,
   type Block,
   type BlockSummary,
   type BlockTx,
@@ -255,6 +257,12 @@ const counterpartiesShape = is.shape<Counterparties>({
       lastSeen: seenAt,
     }),
   ),
+  next: is.optional(textOrNull),
+});
+
+const balanceShape = is.shape<BalanceHistory>({
+  complete: is.flag,
+  items: is.list(is.shape<BalancePoint>({ height: is.count, time: is.count, balance: is.amount })),
 });
 
 const utxoShape = is.shape<Utxo>({
@@ -523,8 +531,16 @@ export class RattleSource implements ChainSource {
   addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties> {
     const txs = query.txs && Math.min(1_000, query.txs);
     const limit = query.limit && Math.min(100, query.limit);
-    const path = withQuery(`/address/${encodeURIComponent(address)}/counterparties`, { txs, limit });
+    const cursor = query.cursor ?? undefined;
+    const path = withQuery(`/address/${encodeURIComponent(address)}/counterparties`, { txs, limit, cursor });
     return this.read(path, counterpartiesShape, "counterparties", signal);
+  }
+
+  addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory> {
+    const path = withQuery(`/address/${encodeURIComponent(address)}/balance`, {
+      points: Math.min(500, Math.max(1, Math.floor(points))),
+    });
+    return this.read(path, balanceShape, "balance history", signal);
   }
 
   addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>> {

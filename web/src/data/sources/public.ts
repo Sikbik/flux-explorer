@@ -15,6 +15,7 @@ import { parsePonHeader, verifySignature } from "@/chain/verify";
 import {
   type AddressSummary,
   type AddressTx,
+  type BalanceHistory,
   type Block,
   type BlockSummary,
   type ChainSource,
@@ -640,6 +641,10 @@ export class PublicSource implements ChainSource {
 
   async addressCounterparties(): Promise<Counterparties> {
     throw new SourceError("unsupported", "The public APIs do not add up with whom an address dealt.");
+  }
+
+  async addressBalance(): Promise<BalanceHistory> {
+    throw new SourceError("unsupported", "The public APIs do not keep what an address held over time.");
   }
 
   /**

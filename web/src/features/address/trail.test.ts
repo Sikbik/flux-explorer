@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AddressSummary, AddressTx } from "@/data/contract";
-import { thin, trail } from "./trail";
+import { recorded, thin, trail } from "./trail";
 
 const summary = (balance: number, lastHeight: number | null): AddressSummary => ({
   address: "A",
@@ -73,5 +73,29 @@ describe("trail", () => {
     expect(thinned[0]).toBe(points[0]);
     expect(thinned.at(-1)).toBe(points.at(-1));
     expect(thinned.every((p, i) => i === 0 || p.t > thinned[i - 1]!.t)).toBe(true);
+  });
+});
+
+describe("recorded", () => {
+  const item = (height: number, balance: number, time = height) => ({ height, time, balance: String(flux(balance)) });
+
+  it("draws each balance until the next one, and the last until now", () => {
+    expect(recorded([item(10, 5), item(20, 7)], 10, 40)).toEqual([
+      { t: 9, v: [0] },
+      { t: 10, v: [5] },
+      { t: 20, v: [7] },
+      { t: 40, v: [7] },
+    ]);
+  });
+
+  it("does not start from nothing when the history is sampled", () => {
+    expect(recorded([item(15, 5), item(20, 7)], 10, 20)).toEqual([
+      { t: 15, v: [5] },
+      { t: 20, v: [7] },
+    ]);
+  });
+
+  it("keeps one point for blocks that share a second", () => {
+    expect(recorded([item(10, 5), item(11, 6, 10)], null, 10)).toEqual([{ t: 10, v: [6] }]);
   });
 });

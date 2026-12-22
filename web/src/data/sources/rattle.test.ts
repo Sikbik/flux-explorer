@@ -71,6 +71,12 @@ describe("requests", () => {
       (s) => s.addressCounterparties(address, { txs: 500, limit: 50 }),
       `/address/${address}/counterparties?txs=500&limit=50`,
     ],
+    [
+      "the next page of counterparties",
+      (s) => s.addressCounterparties(address, { cursor: "12", limit: 50 }),
+      `/address/${address}/counterparties?limit=50&cursor=12`,
+    ],
+    ["a balance history", (s) => s.addressBalance(address, 500), `/address/${address}/balance?points=500`],
     ["unspent outputs", (s) => s.addressUtxos(address, { limit: 50 }), `/address/${address}/utxos?limit=50`],
     ["nodes", (s) => s.nodes(), "/nodes"],
     ["a node", (s) => s.nodeHistory(collateral), `/nodes/${encodeURIComponent(collateral)}`],

@@ -14,6 +14,7 @@
 import {
   type AddressSummary,
   type AddressTx,
+  type BalanceHistory,
   type Block,
   type BlockSummary,
   type Counterparties,
@@ -80,6 +81,18 @@ function withDefaults(options: Partial<SimulationOptions>): SimulationOptions {
     ...options,
     now,
   };
+}
+
+/** A balance history reads at most about this many blocks back. */
+const MOST_CHANGES = 20_000;
+
+/** The last item of each of `most` equal stretches of time, as the daemon samples a long history. */
+function sample<T extends { time: number }>(items: T[], most: number): T[] {
+  if (items.length <= most) return items;
+  const first = items[0]!.time;
+  const width = (items.at(-1)!.time - first) / most || 1;
+  const part = (item: T) => Math.min(most - 1, Math.floor((item.time - first) / width));
+  return items.filter((item, i) => i === items.length - 1 || part(items[i + 1]!) !== part(item));
 }
 
 export class DemoSource implements LocatedSource {
@@ -199,13 +212,16 @@ export class DemoSource implements LocatedSource {
     const simulation = await this.present(signal);
     const { ledger, chain, names } = simulation;
     const account = this.accountOf(simulation, address);
-    if (account === null) return { txs: 0, complete: true, total: 0, items: [] };
+    if (account === null) return { txs: 0, complete: true, total: 0, items: [], next: null };
     const { partners, txs, complete } = ledger.partners(account, pageSize(query.txs, 200, 1_000));
+    const [from = 0] = readCursor(query.cursor);
+    const end = from + pageSize(query.limit, 25, 100);
     return {
       txs,
       complete,
       total: partners.length,
-      items: partners.slice(0, pageSize(query.limit, 25, 100)).map((partner) => ({
+      next: end < partners.length ? String(end) : null,
+      items: partners.slice(from, end).map((partner) => ({
         address: names.address(partner.account),
         received: partner.received.toString(),
         sent: partner.sent.toString(),
@@ -214,6 +230,20 @@ export class DemoSource implements LocatedSource {
         lastSeen: { height: partner.last, time: chain.timeOf(partner.last) },
       })),
     };
+  }
+
+  async addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory> {
+    const simulation = await this.present(signal);
+    const account = this.accountOf(simulation, address);
+    if (account === null) return { complete: true, items: [] };
+    const { changes, complete } = simulation.ledger.balances(account, MOST_CHANGES);
+    const items = changes.reverse().map(({ height, balance }) => ({
+      height,
+      time: simulation.chain.timeOf(height),
+      balance: balance.toString(),
+    }));
+    const kept = sample(items, pageSize(points, 100, 500));
+    return { complete: complete && kept.length === items.length, items: kept };
   }
 
   async addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>> {

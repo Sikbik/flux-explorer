@@ -5,7 +5,7 @@ import { useCounterparties } from "@/app/queries";
 import { formatCount, zat } from "@/chain/units";
 import { addressLabel } from "@/lib/labels";
 import { FleetMarks, useFleetTallies } from "@/ui/FleetMarks";
-import { Amount, cx, EmptyState, ErrorState, Skeleton, shorten, TimeAgo } from "@/ui/primitives";
+import { Amount, Button, cx, EmptyState, ErrorState, Skeleton, shorten, TimeAgo } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import block from "../block/block.module.css";
 import s from "./address.module.css";
@@ -26,8 +26,10 @@ export function Counterparties({ address }: { address: string }) {
   const query = useCounterparties(address);
   const fleets = useFleetTallies();
   if (query.isPending) return <Skeleton height={220} />;
-  if (query.isError) return <ErrorState error={query.error} retry={() => query.refetch()} />;
-  const { items, total, txs, complete } = query.data;
+  if (query.isError && !query.data) return <ErrorState error={query.error} retry={() => query.refetch()} />;
+  const pages = query.data?.pages ?? [];
+  const items = pages.flatMap((page) => page.items);
+  const { total = 0, txs = 0, complete = true } = pages[0] ?? {};
   if (items.length === 0) {
     return (
       <EmptyState title={complete ? "It has dealt with nobody else" : "Nobody else in its newest transactions"}>
@@ -92,12 +94,19 @@ export function Counterparties({ address }: { address: string }) {
           </tbody>
         </table>
       </div>
+      {query.hasNextPage && (
+        <div className={table.more}>
+          <Button onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+            {query.isFetchingNextPage ? "Loading…" : "Show more"}
+          </Button>
+        </div>
+      )}
       <p className={block.fineprint}>
         {total > items.length
           ? `The largest ${formatCount(items.length)} of ${formatCount(total)} addresses, from `
           : "From "}
-        {complete ? `all ${formatCount(txs)} transactions` : `the newest ${formatCount(txs)} transactions`} besides
-        block rewards. Where several addresses paid together, each one's share is an estimate.{" "}
+        {complete ? "its whole history" : `its newest ${formatCount(txs)} transactions`}, block rewards aside. Where
+        several addresses paid together, each one's share is an estimate.{" "}
         <Link to="/constellation/$address" params={{ address }}>
           See them on the map
         </Link>

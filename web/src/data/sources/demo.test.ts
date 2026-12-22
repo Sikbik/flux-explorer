@@ -342,6 +342,7 @@ describe("what an address did", () => {
       complete: true,
       total: 0,
       items: [],
+      next: null,
     });
   });
 
@@ -386,7 +387,12 @@ describe("what an address did", () => {
       const volumes = answer.items.map(({ received, sent }) => BigInt(received) + BigInt(sent));
       expect(volumes).toEqual([...volumes].sort((a, b) => Number(b - a)));
       const few = await source.addressCounterparties(address, { txs, limit: 2 });
-      expect(few).toEqual({ ...answer, items: answer.items.slice(0, 2) });
+      expect(few).toEqual({ ...answer, items: answer.items.slice(0, 2), next: sums.size > 2 ? "2" : null });
+      if (few.next) {
+        const rest = await source.addressCounterparties(address, { txs, limit: 100, cursor: few.next });
+        // Both pages hold up to 100, so the second reaches a little further than the first.
+        expect(rest.items.slice(0, answer.items.length - 2)).toEqual(answer.items.slice(2));
+      }
     }
     const usual = await source.addressCounterparties(exchange, {});
     expect(usual).toMatchObject({ txs: 200, complete: false, items: { length: 25 } });
@@ -411,6 +417,29 @@ describe("the simulated ledger", () => {
     // The richest, some operators and holders, and the busiest of all.
     const some = rich.filter((entry, i) => i < 30 || i % 9 === 0 || entry.address === DEV_FUND_ADDRESS);
     for (const entry of some) await audit(entry);
+  });
+
+  it("keeps balances over time that match the history, sampled when it is long", async () => {
+    const rich = await richList();
+    const few = rich.find((entry) => entry.txCount! > 3 && entry.txCount! < 90)!;
+    const entries = await history(few.address);
+    const kept = await source.addressBalance(few.address, 500);
+    expect(kept.complete).toBe(true);
+    expect(kept.items.at(-1)!.balance).toBe(few.balance);
+    // Each point is the balance after its block, so what happened in later blocks makes up the difference.
+    for (const { height, balance } of kept.items) {
+      const later = sum(entries.filter((entry) => entry.height! > height).map((entry) => entry.delta));
+      expect(BigInt(balance)).toBe(BigInt(few.balance) - later);
+    }
+    expect(kept.items.length).toBe(new Set(entries.map((entry) => entry.height)).size);
+
+    const busy = rich.find((entry) => entry.address === DEV_FUND_ADDRESS)!;
+    const sampled = await source.addressBalance(busy.address, 100);
+    expect(sampled.complete).toBe(false);
+    expect(sampled.items.length).toBeLessThanOrEqual(100);
+    expect(sampled.items.at(-1)!.balance).toBe(busy.balance);
+    const heights = sampled.items.map((item) => item.height);
+    expect(heights).toEqual([...heights].sort((a, b) => a - b));
   });
 
   it("still adds up when a handful of addresses do everything and nodes come and go", async () => {

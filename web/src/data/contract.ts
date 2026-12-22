@@ -226,6 +226,8 @@ export interface CounterpartyQuery {
   txs?: number;
   /** how many counterparties to name, 1 to 100 (default 25) */
   limit?: number;
+  /** the `next` of the page before */
+  cursor?: string | null;
 }
 
 /** Somebody who shares transactions with an address. */
@@ -251,6 +253,22 @@ export interface Counterparties {
   total: number;
   /** those with the largest sums first */
   items: Counterparty[];
+  /** the cursor of the next page; null or absent when this is the last */
+  next?: string | null;
+}
+
+/** The balance of an address after one block; it holds until the next point. */
+export interface BalancePoint {
+  height: Height;
+  time: number;
+  balance: Zat;
+}
+
+export interface BalanceHistory {
+  /** whether no change is left out; a long history is sampled */
+  complete: boolean;
+  /** oldest first; the last is the balance now */
+  items: BalancePoint[];
 }
 
 export interface NodeEntry {
@@ -357,6 +375,8 @@ export interface Capabilities {
   producerStats: boolean;
   /** with whom an address dealt, and how much */
   counterparties: boolean;
+  /** what an address held over time */
+  balanceHistory: boolean;
   /** outputs know whether they are spent */
   spentInfo: boolean;
   /** raw headers for in-browser verification */
@@ -379,6 +399,7 @@ export interface ChainSource {
   address(address: string, signal?: AbortSignal): Promise<AddressSummary>;
   addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
   addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties>;
+  addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory>;
   addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>>;
   nodes(signal?: AbortSignal): Promise<Registry>;
   nodeHistory(collateral: string, signal?: AbortSignal): Promise<NodeHistory>;

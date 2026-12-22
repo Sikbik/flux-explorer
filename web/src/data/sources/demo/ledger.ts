@@ -425,6 +425,23 @@ export class Ledger {
     return { entries, next: null };
   }
 
+  /** The balance after each block that touched an account, newest first, up to about `most` blocks back. */
+  balances(account: number, most: number): { changes: { height: Height; balance: bigint }[]; complete: boolean } {
+    let balance = this.totals(account).balance;
+    const changes: { height: Height; balance: bigint }[] = [];
+    let at: Place | null = { height: this.world.tip, skip: 0 };
+    while (at && changes.length < most) {
+      const page = this.history(account, at, 1_000);
+      for (const { height, delta } of page.entries) {
+        // Newest first, the balance before a block's first entry here is the balance after that block.
+        if (changes.at(-1)?.height !== height) changes.push({ height, balance });
+        balance -= delta;
+      }
+      at = page.next;
+    }
+    return { changes, complete: at === null };
+  }
+
   /** With whom an account dealt in its newest transactions, those with the largest sums first. */
   partners(account: number, txs: number): { partners: Partner[]; txs: number; complete: boolean } {
     const partners = new Map<number, Partner>();
