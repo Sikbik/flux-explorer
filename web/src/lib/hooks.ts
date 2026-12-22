@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState, useSyncExternalStore } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { useSettings } from "./settings";
 
 function subscribeMedia(query: string) {
@@ -61,4 +61,30 @@ export function useDocumentVisible(): boolean {
     () => document.visibilityState === "visible",
     () => true,
   );
+}
+
+/**
+ * A search field kept in step with the address bar: it shows what is typed at once, the address bar follows
+ * when typing pauses, and a link or the back button fills the field again.
+ */
+export function useUrlText(inUrl: string | undefined, write: (text: string | undefined) => void) {
+  const [text, setText] = useState(inUrl ?? "");
+  const written = useRef(inUrl ?? "");
+  const onPause = useEffectEvent(write);
+  useEffect(() => {
+    const next = inUrl ?? "";
+    if (next !== written.current) {
+      written.current = next;
+      setText(next);
+    }
+  }, [inUrl]);
+  useEffect(() => {
+    if (text === written.current) return;
+    const timer = setTimeout(() => {
+      written.current = text;
+      onPause(text || undefined);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return [text, setText] as const;
 }

@@ -1,12 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { AppWindow, ArrowRight, Blocks, CircleHelp, Hash as HashIcon, Network, Search, Wallet } from "lucide-react";
+import {
+  AppWindow,
+  ArrowRight,
+  Blocks,
+  CircleHelp,
+  CornerDownRight,
+  Hash as HashIcon,
+  MapPin,
+  Network,
+  Search,
+  Server,
+  Wallet,
+} from "lucide-react";
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
+import type { NodesSearch } from "@/features/nodes/search";
 import { matchApps } from "@/fluxos/apps";
 import { useApps } from "@/fluxos/queries";
+import { addressLabel } from "@/lib/labels";
 import { classify, type Query } from "@/lib/search";
+import { KNOWN, PAGES, type Suggestion, suggest } from "@/lib/suggest";
 import { HexMark, isUnsupported, Kbd, shorten, tierColor } from "@/ui/primitives";
+import { hostOf, useLocations } from "./locations";
 import { useRegistry, useStatus } from "./queries";
 import s from "./search.module.css";
 import { useSource } from "./source";
@@ -89,8 +106,10 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   const query = useMemo(() => classify(deferred), [deferred]);
   const hashKind = useHashKind(query);
   const registry = useRegistry();
-  // The app list is large, so it is only read once someone types a name.
-  const apps = useApps(query.type === "text" && query.text.length >= 3);
+  // The app list and the node places are large, so they are only read once someone types a word.
+  const word = query.type === "text" && query.text.length >= 3;
+  const apps = useApps(word);
+  const locations = useLocations(word);
 
   const finish = (value: string, go: () => void) => () => {
     remember(value);
@@ -117,6 +136,56 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       hint,
       go: finish(input, () => navigate({ to: "/tx/$txid", params: { txid } })),
     });
+    const address = (value: string, title: ReactNode, hint: ReactNode): Option => ({
+      key: `address-${value}`,
+      icon: <Wallet />,
+      title,
+      hint,
+      go: finish(input, () => navigate({ to: "/address/$address", params: { address: value } })),
+    });
+    const page = (to: (typeof PAGES)[number]["to"], label: string): Option => ({
+      key: `page-${to}`,
+      icon: <CornerDownRight />,
+      title: label,
+      hint: "Page",
+      go: finish(input, () => navigate({ to })),
+    });
+    // The FluxNode list, shown filtered.
+    const list = (key: string, icon: ReactNode, title: ReactNode, count: number, search: NodesSearch): Option => ({
+      key,
+      icon,
+      title,
+      hint: `${formatCount(count)} ${count === 1 ? "node" : "nodes"}`,
+      go: finish(input, () => navigate({ to: "/nodes", search, hash: "registry" })),
+    });
+    const suggested = (found: Suggestion): Option => {
+      switch (found.type) {
+        case "page":
+          return page(found.page.to, found.page.label);
+        case "known":
+          return address(found.address, found.label, <span className="mono">{shorten(found.address, 10, 8)}</span>);
+        case "tier":
+          return list(
+            `tier-${found.tier}`,
+            <HexMark color={tierColor(found.tier)} size={16} />,
+            `${TIER_INFO[found.tier].name} FluxNodes`,
+            found.count,
+            { tier: found.tier },
+          );
+        case "country":
+          return list(`country-${found.country}`, <MapPin />, `FluxNodes in ${found.country}`, found.count, {
+            q: found.country,
+          });
+        case "host":
+          return list(`host-${found.org}`, <Server />, `FluxNodes at ${found.org}`, found.count, { q: found.org });
+        case "payee":
+          return address(
+            found.address,
+            <span className="mono">{shorten(found.address, 14, 10)}</span>,
+            `Address paid by ${formatCount(found.count)} ${found.count === 1 ? "FluxNode" : "FluxNodes"}`,
+          );
+      }
+    };
     const node = (collateral: string, title: ReactNode, hint: ReactNode, icon: ReactNode = <Network />): Option => ({
       key: `node-${collateral}`,
       icon,
@@ -126,8 +195,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
     });
 
     switch (query.type) {
-      case "empty":
-        return readRecent().map((value) => ({
+      case "empty": {
+        const recent = readRecent().map((value) => ({
           key: `recent-${value}`,
           icon: <Search />,
           title: <span className="mono">{shorten(value, 16, 10)}</span>,
@@ -137,6 +206,15 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
             setActive(0);
           },
         }));
+        // Somewhere to go without typing: the newest block, the busiest pages and the addresses known by name.
+        const tip = status.data?.height;
+        return [
+          ...recent,
+          ...(tip ? [block(tip, `Latest block, ${formatCount(tip)}`, "Go to block")] : []),
+          ...PAGES.filter((p) => p.to === "/nodes" || p.to === "/rich-list").map((p) => page(p.to, p.label)),
+          ...KNOWN.slice(0, 2).map((known) => address(known, addressLabel(known) ?? known, "Known address")),
+        ];
+      }
       case "height": {
         const tip = status.data?.height;
         if (tip !== undefined && query.height > tip) {
@@ -178,13 +256,11 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       }
       case "address":
         return [
-          {
-            key: "address",
-            icon: <Wallet />,
-            title: <span className="mono">{query.address}</span>,
-            hint: "Address",
-            go: finish(input, () => navigate({ to: "/address/$address", params: { address: query.address } })),
-          },
+          address(
+            query.address,
+            <span className="mono">{query.address}</span>,
+            addressLabel(query.address) ?? "Address",
+          ),
         ];
       case "shielded":
         return [
@@ -228,9 +304,17 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       }
       case "text": {
         const needle = query.text.toLowerCase();
-        const matches = (registry.data?.nodes ?? [])
-          .filter((n) => n.address?.toLowerCase().startsWith(needle) || n.collateral.startsWith(needle))
-          .slice(0, 6);
+        const nodes = registry.data?.nodes ?? [];
+        const found = suggest(query.text, nodes, (n) => locations.data?.get(hostOf(n.ip))).map(suggested);
+        const matches = (needle.length >= 6 ? nodes.filter((n) => n.collateral.startsWith(needle)) : [])
+          .slice(0, 4)
+          .map((n) =>
+            node(
+              n.collateral,
+              <span className="mono">{shorten(n.collateral, 14, 8)}</span>,
+              n.address ? `${n.ip}, paid to ${shorten(n.address)}` : n.ip,
+            ),
+          );
         const named = matchApps(apps.data ?? [], needle, 6).map(
           (app): Option => ({
             key: `app-${app.name}`,
@@ -240,26 +324,16 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
             go: finish(input, () => navigate({ to: "/apps/$name", params: { name: app.name } })),
           }),
         );
-        if (matches.length > 0 || named.length > 0) {
-          return [
-            ...matches.map((n) =>
-              node(
-                n.collateral,
-                <span className="mono">{shorten(n.collateral, 14, 8)}</span>,
-                n.address ? `${n.ip}, paid to ${shorten(n.address)}` : n.ip,
-              ),
-            ),
-            ...named,
-          ];
-        }
-        if (apps.isFetching)
-          return [{ key: "apps", icon: <AppWindow />, title: "Looking through the apps…", hint: "" }];
+        const all = [...found, ...matches, ...named];
+        if (all.length > 0) return all;
+        if (apps.isFetching || locations.isFetching)
+          return [{ key: "apps", icon: <AppWindow />, title: "Looking through the apps and nodes…", hint: "" }];
         return [
           {
             key: "nothing",
             icon: <CircleHelp />,
             title: "Nothing matches yet",
-            hint: "Search by block height, hash, transaction ID, address, node collateral, IP or app name.",
+            hint: "Try a block, a hash, an address, a node, an IP, an app, a tier or a country.",
           },
         ];
       }
@@ -277,7 +351,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
           autoFocus
           className={s.input}
           value={input}
-          placeholder="Block, transaction, address, node, IP or app"
+          placeholder="Block, transaction, address, node, app or country"
           aria-label="Search"
           aria-controls="search-results"
           spellCheck={false}
@@ -302,11 +376,6 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         <Kbd>esc</Kbd>
       </div>
       <div id="search-results" className={s.results} role="listbox" aria-label="Results">
-        {options.length === 0 && (
-          <p className={s.empty}>
-            Type a block height, a hash, a t1 or t3 address, a node collateral, an IP or an app name.
-          </p>
-        )}
         {options.map((option, i) => (
           <button
             key={option.key}

@@ -7,9 +7,10 @@ export type { NodeLocation };
 export const hostOf = (ip: string | null | undefined): string => (ip ? (ip.split(":")[0] ?? "") : "");
 
 /** Where FluxNodes are, keyed by host IP. Fails soft: an empty map just means no places. */
-export function useLocations() {
+export function useLocations(enabled = true) {
   const source = useSource();
   return useQuery({
+    enabled,
     queryKey: [source.id, "locations"],
     queryFn: ({ signal }) => loadLocations(source, signal),
     staleTime: 10 * 60_000,

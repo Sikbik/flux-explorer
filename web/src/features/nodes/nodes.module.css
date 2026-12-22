@@ -179,3 +179,8 @@ dl dd.tierHint {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Room for the header when a link scrolls to the list. */
+.anchor {
+  scroll-margin-top: var(--header-h);
+}

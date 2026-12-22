@@ -2,7 +2,7 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { X } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useRef } from "react";
 import { useRegistry } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { formatCount, formatPercent } from "@/chain/units";
@@ -10,6 +10,7 @@ import type { AppInfo } from "@/fluxos/api";
 import { expiryHeight, groupBy, type Resources, resources } from "@/fluxos/apps";
 import { bytes, cores, memory, timeLeft } from "@/fluxos/format";
 import { useApps, useInstances } from "@/fluxos/queries";
+import { useUrlText } from "@/lib/hooks";
 import { PageHeader } from "@/ui/PageHeader";
 import { Badge, cx, EmptyState, ErrorState, Panel, Segmented, Skeleton, shorten } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
@@ -163,29 +164,7 @@ export function AppsPage() {
       viewTransition: false,
     });
 
-  // The field updates at once; the address bar follows when typing pauses.
-  const [query, setQuery] = useState(search.q ?? "");
-  const written = useRef(search.q ?? "");
-  useEffect(() => {
-    const next = search.q ?? "";
-    if (next !== written.current) {
-      written.current = next;
-      setQuery(next);
-    }
-  }, [search.q]);
-  useEffect(() => {
-    if (query === written.current) return;
-    const timer = setTimeout(() => {
-      written.current = query;
-      void navigate({
-        search: (previous) => ({ ...previous, q: query || undefined }),
-        replace: true,
-        resetScroll: false,
-        viewTransition: false,
-      });
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [query, navigate]);
+  const [query, setQuery] = useUrlText(search.q, (q) => change({ q }));
   const needle = useDeferredValue(query.trim().toLowerCase());
 
   const sort = search.sort ?? "new";

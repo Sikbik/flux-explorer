@@ -2,6 +2,7 @@ import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from "
 import { parseAppsSearch } from "@/features/apps/search";
 import { parseMapSearch } from "@/features/constellation/search";
 import { NotFound } from "@/features/NotFound";
+import { parseNodesSearch } from "@/features/nodes/search";
 import { PageError } from "@/features/PageError";
 import { PageLoading } from "./PageLoading";
 import { Shell } from "./Shell";
@@ -65,6 +66,7 @@ const routes = [
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/nodes",
+    validateSearch: parseNodesSearch,
     component: lazyRouteComponent(() => import("@/features/nodes/NodesPage"), "NodesPage"),
   }),
   createRoute({

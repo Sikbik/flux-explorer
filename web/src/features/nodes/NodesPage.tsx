@@ -1,12 +1,13 @@
 /** The FluxNode network: its payment queues, where it runs, and how decentralized it is. */
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useDeferredValue, useState } from "react";
+import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { useDeferredValue, useEffect, useRef } from "react";
 import { hostOf, useLocations } from "@/app/locations";
 import { useRegistry, useStatus } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { TIER_INFO } from "@/chain/protocol";
 import { addZat, fluxNumber, formatCount, formatFlux, formatPercent } from "@/chain/units";
 import { type NodeEntry, TIERS, type Tier } from "@/data/contract";
+import { useUrlText } from "@/lib/hooks";
 import { PageHeader } from "@/ui/PageHeader";
 import { Badge, ErrorState, HexMark, Panel, Segmented, Skeleton, shorten, tierColor } from "@/ui/primitives";
 import { RankedBars } from "@/viz/bars";
@@ -14,6 +15,7 @@ import { Heartbeat } from "@/viz/Heartbeat";
 import block from "../block/block.module.css";
 import s from "./nodes.module.css";
 import { RegistryTable } from "./RegistryTable";
+import type { NodesSearch } from "./search";
 import { groupBy, nakamoto, topShare } from "./stats";
 
 type TierFilter = Tier | "all";
@@ -36,10 +38,28 @@ export function NodesPage() {
   const status = useStatus();
   const locations = useLocations();
   const navigate = useNavigate();
-  const [tier, setTier] = useState<TierFilter>("all");
-  const [sort, setSort] = useState<Sort>("queue");
-  const [query, setQuery] = useState("");
+  const search = useSearch({ from: "/nodes" });
+  const rewrite = useNavigate({ from: "/nodes" });
+  const change = (next: Partial<NodesSearch>) =>
+    void rewrite({
+      search: (previous) => ({ ...previous, ...next }),
+      replace: true,
+      resetScroll: false,
+      viewTransition: false,
+    });
+  const tier: TierFilter = search.tier ?? "all";
+  const sort: Sort = search.sort ?? "queue";
+  const [query, setQuery] = useUrlText(search.q, (q) => change({ q }));
   const needle = useDeferredValue(query.trim().toLowerCase());
+
+  // A link to the list, from the search, shows the list once what stands above it has its height.
+  const hash = useRouterState({ select: (state) => state.location.hash });
+  const list = useRef<HTMLDivElement>(null);
+  const ready = registry.data !== undefined && locations.data !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another link to the list shows it again.
+  useEffect(() => {
+    if (hash === "registry" && ready) list.current?.scrollIntoView();
+  }, [hash, ready, search.q, search.tier]);
 
   const nodes = registry.data?.nodes ?? [];
   const tip = Math.max(status.data?.height ?? 0, registry.data?.height ?? 0);
@@ -60,13 +80,12 @@ export function NodesPage() {
 
   const rows = nodes
     .filter((n) => tier === "all" || n.tier === tier)
-    .filter(
-      (n) =>
-        !needle ||
-        n.ip.toLowerCase().includes(needle) ||
-        n.address?.toLowerCase().includes(needle) ||
-        n.collateral.includes(needle),
-    )
+    .filter((n) => {
+      if (!needle) return true;
+      const place = locate(n);
+      const texts = [n.ip, n.address, n.collateral, place?.country, place?.region, place?.org];
+      return texts.some((text) => text?.toLowerCase().includes(needle));
+    })
     .sort((a, b) => {
       if (sort === "stale") return a.lastConfirmed - b.lastConfirmed;
       if (sort === "new") return b.added - a.added;
@@ -220,44 +239,50 @@ export function NodesPage() {
         </Panel>
       </div>
 
-      <Panel
-        flush
-        title="Registry"
-        subtitle={`${formatCount(rows.length)} ${rows.length === 1 ? "node" : "nodes"}`}
-        actions={
-          <div className={s.filters}>
-            <input
-              type="search"
-              className={s.search}
-              placeholder="IP, address or collateral"
-              aria-label="Filter nodes"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <Segmented<TierFilter>
-              label="Tier"
-              value={tier}
-              onChange={setTier}
-              options={[
-                { value: "all", label: "All" },
-                ...TIERS.map((t) => ({ value: t as TierFilter, label: TIER_INFO[t].name })),
-              ]}
-            />
-            <Segmented<Sort>
-              label="Sort by"
-              value={sort}
-              onChange={setSort}
-              options={[
-                { value: "queue", label: "Queue" },
-                { value: "stale", label: "Stalest" },
-                { value: "new", label: "Newest" },
-              ]}
-            />
-          </div>
-        }
-      >
-        {registry.data ? <RegistryTable rows={rows} tip={tip} locations={locations.data} /> : <Skeleton height={420} />}
-      </Panel>
+      <div ref={list} className={s.anchor}>
+        <Panel
+          flush
+          title="Registry"
+          subtitle={`${formatCount(rows.length)} ${rows.length === 1 ? "node" : "nodes"}`}
+          actions={
+            <div className={s.filters}>
+              <input
+                type="search"
+                className={s.search}
+                placeholder="IP, address, country or host"
+                aria-label="Filter nodes"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <Segmented<TierFilter>
+                label="Tier"
+                value={tier}
+                onChange={(value) => change({ tier: value === "all" ? undefined : value })}
+                options={[
+                  { value: "all", label: "All" },
+                  ...TIERS.map((t) => ({ value: t as TierFilter, label: TIER_INFO[t].name })),
+                ]}
+              />
+              <Segmented<Sort>
+                label="Sort by"
+                value={sort}
+                onChange={(value) => change({ sort: value === "queue" ? undefined : value })}
+                options={[
+                  { value: "queue", label: "Queue" },
+                  { value: "stale", label: "Stalest" },
+                  { value: "new", label: "Newest" },
+                ]}
+              />
+            </div>
+          }
+        >
+          {registry.data ? (
+            <RegistryTable rows={rows} tip={tip} locations={locations.data} />
+          ) : (
+            <Skeleton height={420} />
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }
