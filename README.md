@@ -18,11 +18,12 @@ checks the whole chain from genesis.
   running it on the globe, and what was paid for it on chain. Each node page lists the apps it runs.
 - **Addresses**: balance over time, counterparties, and on each parallel chain the FLUX claimed and still to
   claim, with where every claim was paid.
-- **Constellation**: a map of how addresses move funds between each other.
+- **Constellation**: a map of how FLUX moves between addresses, followed up to four hops from any of them,
+  back to where it came from or on to where it went.
 - **Rich list, Observatory, Supply**: who holds FLUX, how the chain behaves over time, whether the block
   lottery is fair, and the emission schedule.
 
-![The constellation: who paid the FluxOS app payments address, and when](docs/screenshots/map.webp)
+![The constellation: two hops around the address FluxOS app payments go to](docs/screenshots/map.webp)
 
 ![Flux Cloud: the capacity of every FluxNode and what apps reserve of it](docs/screenshots/cloud.webp)
 
