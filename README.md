@@ -14,7 +14,8 @@ checks the whole chain from genesis.
 - **Blocks and transactions**: who produced each block and whom it paid. Your browser re-checks the header
   hash, the Merkle root and the producer's signature from the block's own bytes.
 - **FluxNodes**: every node, the payment queues, how spread out the operators are, and a page per node.
-- **Cloud**: the capacity of FluxOS and the applications running on it.
+- **Cloud**: the capacity every FluxNode offers, and every app running on it: what each asks for, the nodes
+  running it on the globe, and what was paid for it on chain. Each node page lists the apps it runs.
 - **Constellation**: a map of how addresses move funds between each other.
 - **Rich list, Observatory, Supply**: who holds FLUX, how the chain behaves over time, whether the block
   lottery is fair, and the emission schedule.
@@ -34,6 +35,10 @@ The explorer reads one of three sources. It picks one by itself, and `?source=` 
 | `demo` | A simulation in the browser | Made-up data for trying things out |
 
 Automatically: `rattle` when `/api` answers next to the site, otherwise `public`.
+
+The Cloud pages read FluxOS itself (`api.runonflux.io` and `stats.runonflux.io`) whatever the source. Of an
+app's specification only names, images, resources, ports and domains are read, never its environment,
+commands or credentials.
 
 ## Develop
 

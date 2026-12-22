@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Blocks, CircleHelp, Hash as HashIcon, Network, Search, Wallet } from "lucide-react";
+import { AppWindow, ArrowRight, Blocks, CircleHelp, Hash as HashIcon, Network, Search, Wallet } from "lucide-react";
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { formatCount } from "@/chain/units";
+import { matchApps } from "@/fluxos/apps";
+import { useApps } from "@/fluxos/queries";
 import { classify, type Query } from "@/lib/search";
 import { HexMark, isUnsupported, Kbd, shorten, tierColor } from "@/ui/primitives";
 import { useRegistry, useStatus } from "./queries";
@@ -87,6 +89,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   const query = useMemo(() => classify(deferred), [deferred]);
   const hashKind = useHashKind(query);
   const registry = useRegistry();
+  // The app list is large, so it is only read once someone types a name.
+  const apps = useApps(query.type === "text" && query.text.length >= 3);
 
   const finish = (value: string, go: () => void) => () => {
     remember(value);
@@ -227,21 +231,35 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         const matches = (registry.data?.nodes ?? [])
           .filter((n) => n.address?.toLowerCase().startsWith(needle) || n.collateral.startsWith(needle))
           .slice(0, 6);
-        if (matches.length > 0) {
-          return matches.map((n) =>
-            node(
-              n.collateral,
-              <span className="mono">{shorten(n.collateral, 14, 8)}</span>,
-              n.address ? `${n.ip}, paid to ${shorten(n.address)}` : n.ip,
+        const named = matchApps(apps.data ?? [], needle, 6).map(
+          (app): Option => ({
+            key: `app-${app.name}`,
+            icon: <AppWindow />,
+            title: app.name,
+            hint: app.instances === 1 ? "App, 1 copy" : `App, ${formatCount(app.instances)} copies`,
+            go: finish(input, () => navigate({ to: "/apps/$name", params: { name: app.name } })),
+          }),
+        );
+        if (matches.length > 0 || named.length > 0) {
+          return [
+            ...matches.map((n) =>
+              node(
+                n.collateral,
+                <span className="mono">{shorten(n.collateral, 14, 8)}</span>,
+                n.address ? `${n.ip}, paid to ${shorten(n.address)}` : n.ip,
+              ),
             ),
-          );
+            ...named,
+          ];
         }
+        if (apps.isFetching)
+          return [{ key: "apps", icon: <AppWindow />, title: "Looking through the apps…", hint: "" }];
         return [
           {
             key: "nothing",
             icon: <CircleHelp />,
             title: "Nothing matches yet",
-            hint: "Search by block height, block hash, transaction ID, address, node collateral or IP.",
+            hint: "Search by block height, hash, transaction ID, address, node collateral, IP or app name.",
           },
         ];
       }
@@ -259,7 +277,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
           autoFocus
           className={s.input}
           value={input}
-          placeholder="Block, transaction, address, node or IP"
+          placeholder="Block, transaction, address, node, IP or app"
           aria-label="Search"
           aria-controls="search-results"
           spellCheck={false}
@@ -285,7 +303,9 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       </div>
       <div id="search-results" className={s.results} role="listbox" aria-label="Results">
         {options.length === 0 && (
-          <p className={s.empty}>Type a block height, a hash, a t1 or t3 address, a node collateral or an IP.</p>
+          <p className={s.empty}>
+            Type a block height, a hash, a t1 or t3 address, a node collateral, an IP or an app name.
+          </p>
         )}
         {options.map((option, i) => (
           <button

@@ -35,8 +35,9 @@ import {
 import { ColumnsChart } from "@/viz/ColumnsChart";
 import { Fleet, useFleet } from "../address/Fleet";
 import block from "../block/block.module.css";
+import { NetworkGlobe } from "../globe/NetworkGlobe";
 import { Hardware } from "./Hardware";
-import { NodeGlobe } from "./NodeGlobe";
+import { NodeApps } from "./NodeApps";
 import s from "./node.module.css";
 
 /** Blocks left before expiry at which a node counts as running late. */
@@ -385,7 +386,16 @@ export function NodePage() {
 
           <div className={block.grid2}>
             <Panel title="Where it runs" subtitle={location?.org ?? "Network owner unknown"}>
-              {location ? <NodeGlobe id={node.collateral} /> : <EmptyState title="No location for this address yet" />}
+              {location ? (
+                <NetworkGlobe
+                  ids={[node.collateral]}
+                  subject={node.collateral}
+                  label="Globe turned to this node's location"
+                  className={s.nodeGlobe}
+                />
+              ) : (
+                <EmptyState title="No location for this address yet" />
+              )}
               <dl className={s.facts}>
                 <div>
                   <dt>Payment address</dt>
@@ -433,6 +443,7 @@ export function NodePage() {
           </div>
 
           {source.id !== "demo" && node.ip && <Hardware ip={node.ip} />}
+          {source.id !== "demo" && node.ip && <NodeApps ip={node.ip} />}
 
           {source.capabilities.nodeHistory ? (
             history.data ? (

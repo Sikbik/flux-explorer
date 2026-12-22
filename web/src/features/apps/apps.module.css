@@ -1,0 +1,280 @@
+/* Capacity and apps, the two views of the cloud. */
+.tabs {
+  display: flex;
+  gap: var(--sp-4);
+}
+
+.tab {
+  padding: 3px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.tab:hover {
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.tab[data-status="active"] {
+  border-bottom-color: var(--accent-500);
+  color: var(--text-1);
+}
+
+/* Under a figure in the summary row. */
+dl dd.hint {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+}
+
+/* The directory. Fixed columns, so they do not jump as rows scroll into view. */
+.apps {
+  table-layout: fixed;
+}
+
+.colApp {
+  width: 34%;
+}
+
+.colImage {
+  width: 23%;
+}
+
+.colCopies {
+  width: 10%;
+}
+
+.colSize {
+  width: 16%;
+}
+
+.colEnds {
+  width: 9%;
+}
+
+.colOwner {
+  width: 12%;
+}
+
+.scroll {
+  overflow-x: hidden;
+}
+
+.row {
+  height: 56px;
+}
+
+.row td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name,
+.text,
+.image {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.text {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.image {
+  font-size: var(--fs-12);
+}
+
+.short {
+  color: var(--status-warn);
+}
+
+.owner {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.owner:hover {
+  color: var(--accent-300);
+}
+
+.ownerFilter {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ownerFilter button {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.ownerFilter button:hover {
+  color: var(--text-1);
+  border-color: var(--line-blue);
+}
+
+@media (max-width: 720px) {
+  .colApp {
+    width: 52%;
+  }
+
+  .colCopies {
+    width: 24%;
+  }
+
+  .colEnds {
+    width: 24%;
+  }
+}
+
+/* One app. */
+.title {
+  text-transform: none;
+}
+
+.where {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+
+.instances {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.instances thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--void);
+}
+
+.nodeCell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.clip {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.privacy {
+  margin: 0;
+  color: var(--text-2);
+  max-width: 56ch;
+}
+
+.components {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.components li {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.components li:first-child {
+  padding-top: 0;
+}
+
+.components li:last-child {
+  border-bottom: 0;
+}
+
+.componentHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+
+.componentName {
+  font-weight: 600;
+}
+
+.componentImage {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.componentFacts,
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.componentFacts > div,
+.facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.componentFacts dt,
+.facts dt {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.componentFacts dd,
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.componentFacts dd a {
+  margin-right: var(--sp-3);
+}
+
+.visit {
+  margin-top: var(--sp-4);
+}
+
+@media (max-width: 980px) {
+  .where {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

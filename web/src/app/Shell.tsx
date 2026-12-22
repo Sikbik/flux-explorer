@@ -40,6 +40,7 @@ function isActive(path: string, to: string): boolean {
   if (to === "/") return path === "/";
   if (to === "/blocks") return path.startsWith("/block") || path.startsWith("/tx");
   if (to === "/nodes") return path.startsWith("/node");
+  if (to === "/cloud") return path.startsWith("/cloud") || path.startsWith("/apps");
   return path.startsWith(to);
 }
 

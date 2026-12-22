@@ -7,10 +7,11 @@ import { bandwidth, bytes } from "@/fluxos/format";
 import { useApps, useCapacity } from "@/fluxos/queries";
 import { SPEED_BINS, speedHistogram, topImages, totals, totalsByTier, versionCounts } from "@/fluxos/summary";
 import { PageHeader } from "@/ui/PageHeader";
-import { Badge, cx, ErrorState, HexMark, Panel, Skeleton, tierColor } from "@/ui/primitives";
+import { Badge, buttonClass, cx, ErrorState, HexMark, Panel, Skeleton, tierColor } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import { RankedBars, SegmentBar } from "@/viz/bars";
 import { ColumnsChart } from "@/viz/ColumnsChart";
+import { CloudTabs } from "../apps/CloudTabs";
 import block from "../block/block.module.css";
 import s from "./cloud.module.css";
 import { HexGauge } from "./HexGauge";
@@ -184,7 +185,9 @@ function Apps() {
             {newest.map((app) => (
               <li key={app.name}>
                 <div>
-                  <span className={s.appName}>{app.name}</span>
+                  <Link to="/apps/$name" params={{ name: app.name }} className={s.appName}>
+                    {app.name}
+                  </Link>
                   <span className={s.appText}>{app.private ? "Private specification" : app.description}</span>
                 </div>
                 <div className={s.appMeta}>
@@ -205,11 +208,16 @@ function Apps() {
 export function CloudPage() {
   return (
     <div className={shell.page}>
-      <PageHeader kicker={<Badge tone="info">Live from FluxOS</Badge>} title="Flux Cloud">
+      <PageHeader kicker={<Badge tone="info">Live from FluxOS</Badge>} title="Flux Cloud" aside={<CloudTabs />}>
         What the FluxNodes offer, and what apps use of it. These figures come from FluxOS, not from the chain.
       </PageHeader>
       <Capacity />
-      <h2 className={s.section}>Apps on the network</h2>
+      <h2 className={s.section}>
+        Apps on the network
+        <Link to="/apps" className={buttonClass(true)}>
+          Browse all
+        </Link>
+      </h2>
       <Apps />
     </div>
   );

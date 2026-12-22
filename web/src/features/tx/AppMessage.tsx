@@ -4,6 +4,7 @@
  * secrets in environment variables and commands, which an explorer must not spread.
  */
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useSource } from "@/app/source";
 import { Hash, Panel, Skeleton } from "@/ui/primitives";
 import s from "./tx.module.css";
@@ -78,7 +79,9 @@ export function AppMessage({ hash }: { hash: string }) {
           <>
             <dt>App</dt>
             <dd className={s.appName}>
-              {app.data.name}
+              <Link to="/apps/$name" params={{ name: app.data.name }}>
+                {app.data.name}
+              </Link>
               <span className="muted">
                 {app.data.action}, specification v{app.data.version}
               </span>

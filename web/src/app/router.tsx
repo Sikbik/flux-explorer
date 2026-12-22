@@ -1,4 +1,5 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from "@tanstack/react-router";
+import { parseAppsSearch } from "@/features/apps/search";
 import { NotFound } from "@/features/NotFound";
 import { PageError } from "@/features/PageError";
 import { PageLoading } from "./PageLoading";
@@ -36,6 +37,17 @@ const routes = [
     getParentRoute: () => rootRoute,
     path: "/cloud",
     component: lazyRouteComponent(() => import("@/features/cloud/CloudPage"), "CloudPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/apps",
+    validateSearch: parseAppsSearch,
+    component: lazyRouteComponent(() => import("@/features/apps/AppsPage"), "AppsPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/apps/$name",
+    component: lazyRouteComponent(() => import("@/features/apps/AppPage"), "AppPage"),
   }),
   createRoute({
     getParentRoute: () => rootRoute,

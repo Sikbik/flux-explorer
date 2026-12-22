@@ -7,6 +7,7 @@ const SECTIONS: Record<string, string> = {
   blocks: "Blocks",
   nodes: "FluxNodes",
   cloud: "Flux Cloud",
+  apps: "Apps",
   constellation: "Constellation",
   "rich-list": "Rich list",
   observatory: "Observatory",
@@ -34,5 +35,6 @@ export function titleFor(pathname: string): string {
   if (section === "address" && id) title = `Address ${short(id)}`;
   if (section === "node" && id) title = `FluxNode ${short(id)}`;
   if (section === "constellation" && id) title = `Constellation of ${short(id)}`;
+  if (section === "apps" && id) title = `${id} app`;
   return title ? `${title} · ${SITE}` : SITE;
 }
