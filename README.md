@@ -16,8 +16,8 @@ checks the whole chain from genesis.
 - **FluxNodes**: every node, the payment queues, how spread out the operators are, and a page per node.
 - **Cloud**: the capacity every FluxNode offers, and every app running on it: what each asks for, the nodes
   running it on the globe, and what was paid for it on chain. Each node page lists the apps it runs.
-- **Addresses**: balance over time, counterparties, and the FLUX claimed and still to claim on each parallel
-  chain.
+- **Addresses**: balance over time, counterparties, and on each parallel chain the FLUX claimed and still to
+  claim, with where every claim was paid.
 - **Constellation**: a map of how addresses move funds between each other.
 - **Rich list, Observatory, Supply**: who holds FLUX, how the chain behaves over time, whether the block
   lottery is fair, and the emission schedule.

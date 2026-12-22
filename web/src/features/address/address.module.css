@@ -193,8 +193,18 @@
 }
 
 .shareCell {
-  width: 22%;
-  min-width: 140px;
+  width: 14%;
+  min-width: 100px;
+}
+
+.claimHistory {
+  margin: var(--sp-5) 0 var(--sp-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
 }
 
 .claimNote {

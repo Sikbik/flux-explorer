@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseMining, parseSnapshots } from "./api";
+import { parseClaims, parseMining, parseSnapshots } from "./api";
+import { chainOf } from "./chains";
 import { claimsByChain } from "./claims";
 
 const mining = parseMining({
@@ -24,15 +25,15 @@ describe("Fusion figures", () => {
     expect(parseMining({ maxClaimablePerChain: 0.00000001 }).perChain).toBe(1n);
   });
 
-  it("reads airdrops by the chain they are claimed on, without where they went", () => {
+  it("reads airdrops by the chain they are claimed on", () => {
     const drops = parseSnapshots([
       { chain: "main", snapshot: "eth", claimableAmount: 907.71079906, claimedAddress: "0xabc", txid: "0x1", fee: 39 },
       { chain: "main", snapshot: "base", claimableAmount: 0.38236152 },
       { chain: "main", snapshot: "sol", claimableAmount: 0 },
     ]);
     expect(drops).toEqual([
-      { chain: "eth", amount: 90_771_079_906n, claimed: true, fee: 3_900_000_000n },
-      { chain: "base", amount: 38_236_152n, claimed: false, fee: 0n },
+      { chain: "eth", amount: 90_771_079_906n, claimed: true, fee: 3_900_000_000n, to: "0xabc", txid: "0x1" },
+      { chain: "base", amount: 38_236_152n, claimed: false, fee: 0n, to: "", txid: "" },
     ]);
   });
 
@@ -58,6 +59,35 @@ describe("Fusion figures", () => {
     expect(base?.mining).toBeNull();
     expect(claims.toClaim).toBe(111_712_500_000n + 11_712_500_000n + 50_000_000n);
     expect(claims.claimed).toBe(111_712_500_000n + 100_000_000_000n + 1_000_000_000n);
+  });
+
+  it("says where the claims were paid, the latest first, and drops the signatures", () => {
+    const records = parseClaims({
+      transactions: [
+        { chain: "eth", amount: 5, fee: 1, timestamp: 1_000, claimedAddress: "0xold", txid: "0xa", signature: "s" },
+        { chain: "eth", amount: 7, fee: 1, timestamp: 2_000, claimedAddress: "0xnew", txid: "0xb", message: "m" },
+        { chain: "eth", amount: 1, fee: 0, timestamp: 1_500, claimedAddress: "0xold", txid: "0xc" },
+      ],
+    });
+    expect(records[0]).toEqual({
+      chain: "eth",
+      amount: 700_000_000n,
+      fee: 100_000_000n,
+      time: 2,
+      to: "0xnew",
+      txid: "0xb",
+    });
+    const claims = claimsByChain(mining, [], null, records);
+    expect(claims.chains.find((c) => c.chain === "eth")?.paidTo).toEqual(["0xnew", "0xold"]);
+  });
+
+  it("links the explorers of each chain, where there is one", () => {
+    expect(chainOf("eth").account("0xabc")).toBe(
+      "https://etherscan.io/token/0x720cd16b011b987da3518fbf38c3071d4f0d1495?a=0xabc",
+    );
+    expect(chainOf("sol").transaction("a/b")).toBe("https://solscan.io/tx/a%2Fb");
+    expect(chainOf("kda").account("k:ab")).toBeNull();
+    expect(chainOf("new").name).toBe("NEW");
   });
 
   it("calls no chain paused when the list of chains is missing", () => {

@@ -1,18 +1,6 @@
 /** Both kinds of claim an address has, chain by chain. */
-import type { ChainMining, MiningSummary, SnapshotClaim } from "./api";
-
-const NAMES: Record<string, string> = {
-  kda: "Kadena",
-  eth: "Ethereum",
-  bsc: "BNB Chain",
-  trx: "Tron",
-  sol: "Solana",
-  avax: "Avalanche",
-  erg: "Ergo",
-  algo: "Algorand",
-  matic: "Polygon",
-  base: "Base",
-};
+import type { ChainMining, ClaimRecord, MiningSummary, SnapshotClaim } from "./api";
+import { chainOf } from "./chains";
 
 /** Shut down for good on 21 September 2026; what was left to claim is paid out as FLUX. */
 const RETIRED = new Set(["erg"]);
@@ -28,6 +16,8 @@ export interface ChainClaims {
   fees: bigint;
   mining: ChainMining | null;
   airdrop: { claimed: bigint; unclaimed: bigint } | null;
+  /** the addresses on that chain its claims were paid to, the latest first */
+  paidTo: string[];
 }
 
 export interface Claims {
@@ -41,6 +31,7 @@ export function claimsByChain(
   mining: MiningSummary | null,
   airdrops: readonly SnapshotClaim[],
   active: readonly string[] | null,
+  records: readonly ClaimRecord[] = [],
 ): Claims {
   const order = [...(mining?.chains.map((c) => c.chain) ?? []), ...airdrops.map((a) => a.chain)];
   const chains = [...new Set(order)].map((chain): ChainClaims => {
@@ -53,15 +44,17 @@ export function claimsByChain(
             claimed: drops.reduce((sum, a) => (a.claimed ? sum + a.amount : sum), 0n),
             unclaimed: drops.reduce((sum, a) => (a.claimed ? sum : sum + a.amount), 0n),
           };
+    const paid = [...records, ...drops].filter((c) => c.chain === chain).map((c) => c.to);
     return {
       chain,
-      name: NAMES[chain] ?? chain.toUpperCase(),
+      name: chainOf(chain).name,
       state: RETIRED.has(chain) ? "retired" : active && !active.includes(chain) ? "paused" : "open",
       toClaim: (share?.claimable ?? 0n) + (airdrop?.unclaimed ?? 0n),
       claimed: (share?.claimed ?? 0n) + (airdrop?.claimed ?? 0n),
       fees: drops.reduce((sum, a) => (a.claimed ? sum + a.fee : sum), share?.fees ?? 0n),
       mining: share,
       airdrop,
+      paidTo: [...new Set(paid.filter(Boolean))],
     };
   });
   return {

@@ -1,9 +1,7 @@
 /**
  * Flux Fusion, the Flux team's service for FLUX on other chains: what a main chain address has claimed there,
- * and can still claim. Fusion answers in FLUX as numbers; amounts leave here as zatoshis.
- *
- * Fusion also says which address on the other chain a claim went to. That links two chains' identities, so it
- * is not kept.
+ * can still claim, and where each claim was paid. Fusion answers in FLUX as numbers; amounts leave here as
+ * zatoshis. The signatures that proved ownership of the address are dropped.
  */
 
 const FUSION = "https://fusion.runonflux.io";
@@ -36,6 +34,21 @@ export interface SnapshotClaim {
   claimed: boolean;
   /** taken from it when it was claimed */
   fee: bigint;
+  /** the address it was paid to on that chain, and the transaction that paid it; empty until claimed */
+  to: string;
+  txid: string;
+}
+
+/** A claim of mining rewards that was paid out. */
+export interface ClaimRecord {
+  chain: string;
+  amount: bigint;
+  fee: bigint;
+  /** unix seconds */
+  time: number;
+  /** the address on that chain it was paid to, as the claimer named it */
+  to: string;
+  txid: string;
 }
 
 type Json = Record<string, unknown>;
@@ -43,6 +56,8 @@ type Json = Record<string, unknown>;
 const object = (v: unknown): Json => (typeof v === "object" && v !== null ? (v as Json) : {});
 const number = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
+/** An address or transaction id on another chain: none is near this long. */
+const id = (v: unknown): string => (text(v).length <= 128 ? text(v).trim() : "");
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** Through the decimal writing, so large sums keep every zatoshi a double holds. */
@@ -81,9 +96,29 @@ export function parseSnapshots(data: unknown): SnapshotClaim[] {
         amount: zats(claim.claimableAmount),
         claimed: text(claim.txid) !== "" || text(claim.claimedAddress) !== "",
         fee: zats(claim.fee),
+        to: id(claim.claimedAddress),
+        txid: id(claim.txid),
       };
     })
     .filter((claim) => claim.chain && claim.amount > 0n);
+}
+
+/** Claims of mining rewards, newest first. */
+export function parseClaims(data: unknown): ClaimRecord[] {
+  return list(object(data).transactions)
+    .map((row) => {
+      const claim = object(row);
+      return {
+        chain: text(claim.chain),
+        amount: zats(claim.amount),
+        fee: zats(claim.fee),
+        time: Math.floor(number(claim.timestamp) / 1000),
+        to: id(claim.claimedAddress),
+        txid: id(claim.txid),
+      };
+    })
+    .filter((claim) => claim.chain && claim.amount > 0n)
+    .sort((a, b) => b.time - a.time);
 }
 
 async function answer(response: Response): Promise<unknown> {
@@ -108,6 +143,11 @@ export async function fetchSnapshots(address: string, signal?: AbortSignal): Pro
   });
   return parseSnapshots(await answer(response));
 }
+
+export const fetchClaims = async (address: string, signal?: AbortSignal): Promise<ClaimRecord[]> =>
+  parseClaims(
+    await answer(await fetch(`${FUSION}/coinbase/claimed?address=${encodeURIComponent(address)}`, { signal })),
+  );
 
 /** The chains Fusion moves FLUX to at the moment, "main" among them. */
 export const fetchActiveChains = async (signal?: AbortSignal): Promise<string[]> =>
