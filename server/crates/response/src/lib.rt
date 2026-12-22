@@ -20,7 +20,7 @@ const CONTENT_SECURITY_POLICY: &[u8] = b"Content-Security-Policy: default-src 's
     img-src 'self' data: blob:; \
     font-src 'self' data:; \
     connect-src 'self' https://api.runonflux.io https://stats.runonflux.io https://explorer.runonflux.io \
-    wss://explorer.runonflux.io; \
+    wss://explorer.runonflux.io https://fusion.runonflux.io; \
     object-src 'none'; \
     base-uri 'none'; \
     form-action 'self'; \
