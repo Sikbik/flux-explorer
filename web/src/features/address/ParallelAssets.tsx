@@ -129,7 +129,7 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
       <h3 className={s.claimHistory}>Claims paid out</h3>
       {/* All of them scroll in their own box, so what follows stays close. */}
       <div
-        className={cx(table.scroll, all && s.claimScroll)}
+        className={cx(table.scroll, s.historyScroll, all && s.claimScroll)}
         {...(all && { role: "region", "aria-label": "Claims paid out", tabIndex: 0 })}
       >
         <table className={cx(table.table, s.compact)}>
@@ -145,7 +145,7 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
               <th scope="col" className={table.right}>
                 Amount
               </th>
-              <th scope="col" className={cx(table.right, table.hideSm)}>
+              <th scope="col" className={cx(table.right, table.hideSm, s.colFee)}>
                 Fee
               </th>
               <th scope="col" className={table.hideSm}>
@@ -170,7 +170,7 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
                   <td className={table.right}>
                     <Amount value={c.amount} decimals={2} unit={false} />
                   </td>
-                  <td className={cx(table.right, table.hideSm)}>
+                  <td className={cx(table.right, table.hideSm, s.colFee)}>
                     <Amount value={c.fee} decimals={2} unit={false} />
                   </td>
                   <td className={table.hideSm}>
@@ -287,7 +287,7 @@ function ClaimsBody({
         )}
       </dl>
 
-      <div className={table.scroll}>
+      <div className={cx(table.scroll, s.chainScroll)}>
         <table className={cx(table.table, s.claims, s.compact)}>
           <thead>
             <tr>
@@ -298,10 +298,10 @@ function ClaimsBody({
               <th scope="col" className={table.right}>
                 Claimed
               </th>
-              <th scope="col" className={table.hideSm}>
+              <th scope="col" className={cx(table.hideSm, s.colShare)}>
                 Share claimed
               </th>
-              <th scope="col" className={table.hideSm}>
+              <th scope="col" className={cx(table.hideSm, s.colAirdrop)}>
                 Airdrop
               </th>
               <th scope="col" className={table.hideSm}>
@@ -310,7 +310,7 @@ function ClaimsBody({
               <th scope="col" className={table.right}>
                 Held now
               </th>
-              <th scope="col" className={cx(table.right, table.hideSm)}>
+              <th scope="col" className={cx(table.right, table.hideSm, s.colFees)}>
                 Fees paid
               </th>
             </tr>
@@ -328,7 +328,7 @@ function ClaimsBody({
                 <td className={table.right}>
                   <Amount value={c.claimed} decimals={2} unit={false} />
                 </td>
-                <td className={cx(table.hideSm, s.shareCell)}>
+                <td className={cx(table.hideSm, s.shareCell, s.colShare)}>
                   {c.mining && mining.perChain > 0n ? (
                     <Meter
                       fraction={Number(c.mining.claimed) / Number(mining.perChain)}
@@ -338,7 +338,7 @@ function ClaimsBody({
                     <span className="muted">None</span>
                   )}
                 </td>
-                <td className={table.hideSm}>
+                <td className={cx(table.hideSm, s.colAirdrop)}>
                   <Airdrop airdrop={c.airdrop} />
                 </td>
                 <td className={table.hideSm}>
@@ -363,7 +363,7 @@ function ClaimsBody({
                 <td className={table.right}>
                   <Held balances={on(c.chain)} />
                 </td>
-                <td className={cx(table.right, table.hideSm)}>
+                <td className={cx(table.right, table.hideSm, s.colFees)}>
                   <Amount value={c.fees} decimals={2} unit={false} />
                 </td>
               </tr>

@@ -197,6 +197,34 @@
   min-width: 100px;
 }
 
+/*
+ * Both claim tables shed breakdown columns, least needed first, so that nothing of use sits past
+ * their edge. The widths are those of each table's own box, whatever the window is.
+ */
+.chainScroll,
+.historyScroll {
+  container-type: inline-size;
+}
+
+@container (max-width: 940px) {
+  .colShare {
+    display: none;
+  }
+}
+
+@container (max-width: 820px) {
+  .colFees {
+    display: none;
+  }
+}
+
+@container (max-width: 720px) {
+  .colAirdrop,
+  .colFee {
+    display: none;
+  }
+}
+
 .claimScroll {
   max-height: 26rem;
   overflow: auto;
