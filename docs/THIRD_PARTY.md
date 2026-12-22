@@ -1,0 +1,16 @@
+# Third-party work
+
+The build writes the licence of every bundled package to `licenses.txt` beside the site, and the footer
+links to it. Besides those packages:
+
+- **Fonts**: Montserrat, Open Sans and IBM Plex Mono, under the SIL Open Font License 1.1, bundled through
+  Fontsource.
+- **World map**: `web/public/data/land.bin` is built by `web/scripts/build-land.mjs` from Natural Earth
+  1:50m land data (public domain), through the world-atlas package (ISC).
+- **Flux symbol**: `web/public/brand/` holds the Flux symbol from the Flux media kit. Flux and the Flux logo
+  are trademarks of their owners; these files are not covered by this repository's MIT license.
+- **Web server**: links code of the Rattle toolchain, among it the verified zlib example that packs API
+  answers (Apache-2.0, with ported parts under their own licences). `deploy/build.sh` puts those licences
+  and notices into the image under `/licenses`.
+- **Live data**: the `public` source reads the Flux project's public APIs from the browser. Node locations
+  and capacity figures come from stats.runonflux.io.

@@ -1,10 +1,72 @@
 # Flux Explorer
 
-A blockchain explorer for the [Flux](https://runonflux.com) network, built to run beside
-[fluxd-rattle](https://github.com/Sikbik/fluxd-rattle), an archive node that checks the whole chain from genesis.
+A blockchain explorer for the [Flux](https://runonflux.com) network, built around what makes Flux
+different: thousands of FluxNodes that take turns producing a block every 30 seconds, and the cloud they
+run. It is made to sit beside [fluxd-rattle](https://github.com/Sikbik/fluxd-rattle), an archive node that
+checks the whole chain from genesis.
 
-**Work in progress.** The first version is being built on the `development` branch.
+![The home page: a globe of FluxNodes with each new block's payments](docs/screenshots/home.webp)
+
+## What is in it
+
+- **Pulse**: a live WebGPU globe of the network; each block flares at its producer and sends payments to the
+  three nodes it pays.
+- **Blocks and transactions**: who produced each block and whom it paid. Your browser re-checks the header
+  hash, the Merkle root and the producer's signature from the block's own bytes.
+- **FluxNodes**: every node, the payment queues, how spread out the operators are, and a page per node.
+- **Cloud**: the capacity of FluxOS and the applications running on it.
+- **Constellation**: a map of how addresses move funds between each other.
+- **Rich list, Observatory, Supply**: who holds FLUX, how the chain behaves over time, whether the block
+  lottery is fair, and the emission schedule.
+
+![The constellation: who paid the FluxOS app payments address, and when](docs/screenshots/map.webp)
+
+![Flux Cloud: the capacity of every FluxNode and what apps reserve of it](docs/screenshots/cloud.webp)
+
+## Data
+
+The explorer reads one of three sources. It picks one by itself, and `?source=` chooses another.
+
+| Source | Reads | Notes |
+|---|---|---|
+| `rattle` | fluxd-rattle's [explorer API](docs/API.md), served beside the site | History views need its explorer index |
+| `public` | The public Flux APIs | Live mainnet with no server of your own |
+| `demo` | A simulation in the browser | Made-up data for trying things out |
+
+Automatically: `rattle` when `/api` answers next to the site, otherwise `public`.
+
+## Develop
+
+Needs Node 24 or later.
+
+```sh
+cd web
+npm ci
+npm run dev    # /api goes to EXPLORER_API_TARGET, by default http://127.0.0.1:8124
+npm run lint && npm test && npm run build
+```
+
+## Deploy
+
+In production the built site is served by a small web server written in Rattle
+([server notes](docs/SERVER.md)), which also passes `/api` and the live event stream on to fluxd-rattle.
+`deploy/build.sh` builds both and packs them into an image that holds nothing else:
+
+```sh
+deploy/build.sh
+docker run --ulimit nofile=8192:8192 -p 8080:8080 flux-explorer --api <fluxd-rattle host>:8124
+```
+
+TLS belongs to whatever stands in front of it.
+
+## Layout
+
+- `web/`: the web app (React, TypeScript, Vite; a three.js WebGPU globe)
+- `server/`: the web server, in Rattle
+- `deploy/`: the container build
+- `docs/`: the API, server notes and third-party notices
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). Fonts, map data and other third-party work are listed in
+[docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
