@@ -1,5 +1,10 @@
+/*
+ * A table gives up columns, least useful first, by the width of its own box, so nothing sits past its
+ * edge in a narrow window or a narrow column. A dropped value worth keeping is tucked under a neighbour.
+ */
 .scroll {
   overflow-x: auto;
+  container-type: inline-size;
 }
 
 .table {
@@ -122,4 +127,82 @@
 
 .table tbody tr:last-child th:first-child {
   border-bottom: 0;
+}
+
+/*
+ * Narrow tables. These stay last, so they win over the rules above.
+ */
+
+/* Of an identifier's two readings, the short one waits for a narrow table. */
+.table [data-tight] {
+  display: none;
+}
+
+.tucked440,
+.tucked560 {
+  display: none;
+  color: var(--text-3);
+  font-family: var(--font-body);
+  font-size: var(--fs-11);
+}
+
+@container (max-width: 900px) {
+  .hideUnder900 {
+    display: none;
+  }
+}
+
+@container (max-width: 760px) {
+  .hideUnder760 {
+    display: none;
+  }
+}
+
+@container (max-width: 560px) {
+  .hideUnder560 {
+    display: none;
+  }
+
+  .tucked560 {
+    display: block;
+  }
+
+  /* Headings may take two lines rather than push the figures out. */
+  .table th {
+    white-space: normal;
+  }
+
+  .table th,
+  .table td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .table th:first-child,
+  .table td:first-child {
+    padding-left: 2px;
+  }
+
+  .table th:last-child,
+  .table td:last-child {
+    padding-right: 2px;
+  }
+}
+
+@container (max-width: 440px) {
+  .hideUnder440 {
+    display: none;
+  }
+
+  .tucked440 {
+    display: block;
+  }
+
+  .table [data-roomy] {
+    display: none;
+  }
+
+  .table [data-tight] {
+    display: inline;
+  }
 }

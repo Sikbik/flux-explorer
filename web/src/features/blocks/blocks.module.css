@@ -28,6 +28,14 @@
   display: none;
 }
 
+/* In a tablet-width table the bar of kinds gives its room to the figures. */
+@container (min-width: 561px) and (max-width: 900px) {
+  .mix {
+    min-width: 120px;
+    width: auto;
+  }
+}
+
 /* On phones the age moves under the height and labels shorten, so every column fits. */
 @media (max-width: 720px) {
   .mix {

@@ -17,6 +17,19 @@
   color: var(--text-3);
 }
 
+@container (max-width: 900px) {
+  .tierName {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .tierName .collateral {
+    flex-basis: 100%;
+    padding-left: calc(10px + var(--sp-2));
+    white-space: normal;
+  }
+}
+
 .next {
   background: rgb(79 122 212 / 0.12);
 }

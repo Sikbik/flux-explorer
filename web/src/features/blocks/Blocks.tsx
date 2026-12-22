@@ -59,10 +59,10 @@ function Row({ block, fresh }: { block: BlockSummary; fresh: boolean }) {
           <Amount value={block.transferred} unit={false} compact />
         )}
       </td>
-      <td className={cx(table.right, table.hideSm)}>
+      <td className={cx(table.right, table.hideSm, table.hideUnder900)}>
         <Amount value={block.reward} unit={false} />
       </td>
-      <td className={cx(table.right, table.hideSm, "muted")}>{formatBytes(block.size)}</td>
+      <td className={cx(table.right, table.hideSm, table.hideUnder900, "muted")}>{formatBytes(block.size)}</td>
     </tr>
   );
 }
@@ -118,10 +118,10 @@ export function Blocks() {
                 <th scope="col" className={table.right}>
                   FLUX moved
                 </th>
-                <th scope="col" className={cx(table.right, table.hideSm)}>
+                <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder900)}>
                   Reward
                 </th>
-                <th scope="col" className={cx(table.right, table.hideSm)}>
+                <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder900)}>
                   Size
                 </th>
               </tr>

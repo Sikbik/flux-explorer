@@ -140,7 +140,7 @@ function Instances({ name, instances }: { name: string; instances: AppInstance[]
           <thead>
             <tr>
               <th scope="col">Node</th>
-              <th scope="col" className={table.hideSm}>
+              <th scope="col" className={cx(table.hideSm, table.hideUnder440)}>
                 Location
               </th>
               <th scope="col" className={table.right}>
@@ -165,8 +165,9 @@ function Instances({ name, instances }: { name: string; instances: AppInstance[]
                   ) : (
                     <span className="mono muted">{instance.ip}</span>
                   )}
+                  <span className={table.tucked440}>{placeName(locations.data?.get(hostOf(instance.ip)))}</span>
                 </td>
-                <td className={cx(table.hideSm, s.clip)}>
+                <td className={cx(table.hideSm, table.hideUnder440, s.clip)}>
                   {placeName(locations.data?.get(hostOf(instance.ip))) ?? <span className="muted">Unknown</span>}
                 </td>
                 <td className={table.right}>

@@ -67,7 +67,7 @@ function Capacity() {
                   <th scope="col" className={cx(table.right, table.hideSm)}>
                     Memory
                   </th>
-                  <th scope="col" className={cx(table.right, table.hideSm)}>
+                  <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder560)}>
                     Storage
                   </th>
                   <th scope="col" className={table.right}>
@@ -87,7 +87,7 @@ function Capacity() {
                     <td className={table.right}>{formatCount(t.nodes)}</td>
                     <td className={table.right}>{formatCount(t.cores)}</td>
                     <td className={cx(table.right, table.hideSm)}>{bytes(t.ramGb)}</td>
-                    <td className={cx(table.right, table.hideSm)}>{bytes(t.storageGb)}</td>
+                    <td className={cx(table.right, table.hideSm, table.hideUnder560)}>{bytes(t.storageGb)}</td>
                     <td className={table.right}>{t.cores ? formatPercent(t.reservedCores / t.cores) : "…"}</td>
                   </tr>
                 ))}

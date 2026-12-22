@@ -140,7 +140,7 @@ export function TierBadge({ tier, className }: { tier: Tier | null | undefined; 
   return (
     <span className={cx(s.tier, className)}>
       <HexMark color={tierColor(tier)} />
-      {tier ? TIER_INFO[tier].name : "Unknown tier"}
+      <span data-tier-name="">{tier ? TIER_INFO[tier].name : "Unknown tier"}</span>
     </span>
   );
 }
@@ -219,6 +219,7 @@ export function Hash({
   lead,
   tail,
   keep,
+  tight,
   copy = true,
   children,
 }: {
@@ -230,9 +231,11 @@ export function Hash({
    * this many characters at the end. For headline identifiers, where there is usually room.
    */
   keep?: number;
+  /** a shorter form, as lead and tail, which a narrow table shows instead */
+  tight?: [number, number];
   copy?: boolean;
   /** replaces the text, e.g. with a link; receives the shortened form */
-  children?: (short: string) => ReactNode;
+  children?: (short: ReactNode) => ReactNode;
 }) {
   if (keep !== undefined) {
     return (
@@ -245,7 +248,14 @@ export function Hash({
       </span>
     );
   }
-  const short = shorten(value, lead, tail);
+  const short = tight ? (
+    <>
+      <span data-roomy="">{shorten(value, lead, tail)}</span>
+      <span data-tight="">{shorten(value, ...tight)}</span>
+    </>
+  ) : (
+    shorten(value, lead, tail)
+  );
   return (
     <span className={s.hash}>
       <span className={cx("mono", s.hashText)} title={value}>
@@ -288,6 +298,14 @@ export function Amount({
     <span
       className={cx(s.amount, minor && s.minor, tone && v > 0n && s.positive, tone && v < 0n && s.negative, className)}
       title={`${formatFlux(value, { decimals: 8 })} FLUX`}
+      // How long the figure is, so a headline can size it to the room it has.
+      data-figure=""
+      // Small decimals take under half the room of full-size digits.
+      style={
+        {
+          "--chars": whole!.length + (fraction ? (fraction.length + 1) * (minor ? 0.45 : 1) : 0) + (unit ? 3 : 0),
+        } as CSSProperties
+      }
     >
       {whole}
       {fraction !== undefined && <span className={s.fraction}>.{fraction}</span>}

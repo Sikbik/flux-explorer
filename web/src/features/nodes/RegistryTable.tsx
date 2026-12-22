@@ -48,13 +48,13 @@ export function RegistryTable({
             <th scope="col" className={table.hideSm}>
               Location
             </th>
-            <th scope="col" className={table.hideSm}>
+            <th scope="col" className={cx(table.hideSm, table.hideUnder760)}>
               Paid to
             </th>
-            <th scope="col" className={cx(table.right, table.hideSm)}>
+            <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder900)}>
               Confirmed
             </th>
-            <th scope="col" className={table.right}>
+            <th scope="col" className={cx(table.right, table.hideUnder560)}>
               Last paid
             </th>
           </tr>
@@ -79,11 +79,12 @@ export function RegistryTable({
                   <Link to="/node/$collateral" params={{ collateral: n.collateral }} className="mono">
                     {n.ip || shorten(n.collateral)}
                   </Link>
+                  <span className={table.tucked560}>{n.lastPaid > 0 ? `paid ${ago(n.lastPaid)}` : "never paid"}</span>
                 </td>
-                <td className={cx(table.hideSm, s.clip)} title={location?.org ?? undefined}>
-                  {placeName(location) ?? <span className="muted">Unknown</span>}
+                <td className={table.hideSm} title={location?.org ?? undefined}>
+                  <span className={s.place}>{placeName(location) ?? <span className="muted">Unknown</span>}</span>
                 </td>
-                <td className={table.hideSm}>
+                <td className={cx(table.hideSm, table.hideUnder760)}>
                   {n.address ? (
                     <Link to="/address/$address" params={{ address: n.address }} className="mono">
                       {shorten(n.address, 8, 5)}
@@ -92,8 +93,10 @@ export function RegistryTable({
                     <span className="muted">No address</span>
                   )}
                 </td>
-                <td className={cx(table.right, table.hideSm, stale && s.stale)}>{ago(n.lastConfirmed)}</td>
-                <td className={table.right}>{ago(n.lastPaid)}</td>
+                <td className={cx(table.right, table.hideSm, table.hideUnder900, stale && s.stale)}>
+                  {ago(n.lastConfirmed)}
+                </td>
+                <td className={cx(table.right, table.hideUnder560)}>{ago(n.lastPaid)}</td>
               </tr>
             );
           })}

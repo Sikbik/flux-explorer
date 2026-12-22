@@ -36,33 +36,42 @@ dl dd.hint {
   line-height: 1.5;
 }
 
-/* The directory. Fixed columns, so they do not jump as rows scroll into view. */
+/*
+ * The directory. Fixed columns, so they do not jump as rows scroll into view. The figures are sized for
+ * their longest reading; the name and the images share what is left.
+ */
 .apps {
   table-layout: fixed;
 }
 
-.colApp {
-  width: 34%;
-}
-
 .colImage {
-  width: 23%;
+  width: 24%;
 }
 
 .colCopies {
-  width: 10%;
+  width: 96px;
 }
 
 .colSize {
-  width: 16%;
+  width: 180px;
 }
 
 .colEnds {
-  width: 9%;
+  width: 132px;
 }
 
 .colOwner {
-  width: 12%;
+  width: 128px;
+}
+
+@container (max-width: 560px) {
+  .colCopies {
+    width: 70px;
+  }
+
+  .colEnds {
+    width: 116px;
+  }
 }
 
 .scroll {
@@ -140,20 +149,6 @@ dl dd.hint {
 .ownerFilter button:hover {
   color: var(--text-1);
   border-color: var(--line-blue);
-}
-
-@media (max-width: 720px) {
-  .colApp {
-    width: 52%;
-  }
-
-  .colCopies {
-    width: 24%;
-  }
-
-  .colEnds {
-    width: 24%;
-  }
 }
 
 /* One app. */

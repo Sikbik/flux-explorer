@@ -157,7 +157,7 @@ function Table() {
               <th scope="col" className={cx(table.right, table.hideSm)}>
                 Of supply
               </th>
-              <th scope="col" className={cx(table.hideSm, s.barHead)}>
+              <th scope="col" className={cx(table.hideSm, table.hideUnder900, s.barHead)}>
                 Relative size
               </th>
               {counted && (
@@ -176,14 +176,15 @@ function Table() {
                   <td className="num">{formatCount(entry.rank)}</td>
                   <td>
                     <Link to="/address/$address" params={{ address: entry.address }} className="mono">
-                      {shorten(entry.address, 12, 8)}
+                      <span data-roomy="">{shorten(entry.address, 12, 8)}</span>
+                      <span data-tight="">{shorten(entry.address, 6, 5)}</span>
                     </Link>
-                    {label && (
-                      <span className={s.label}>
-                        <Badge tone="info">{label}</Badge>
+                    {(label || fleet) && (
+                      <span className={s.about}>
+                        {label && <Badge tone="info">{label}</Badge>}
+                        <FleetMarks tally={fleet} />
                       </span>
                     )}
-                    <FleetMarks tally={fleet} />
                   </td>
                   <td className={table.right}>
                     <Amount value={entry.balance} unit={false} />
@@ -191,7 +192,7 @@ function Table() {
                   <td className={cx(table.right, table.hideSm)}>
                     {total ? formatPercent(fluxNumber(entry.balance) / total, 2) : "…"}
                   </td>
-                  <td className={table.hideSm}>
+                  <td className={cx(table.hideSm, table.hideUnder900)}>
                     <Meter
                       fraction={fluxNumber(entry.balance) / largest}
                       label={`Size relative to the largest balance`}

@@ -14,6 +14,7 @@
 
 .summary > div {
   min-width: 0;
+  container-type: inline-size;
 }
 
 .summary > div::before {
@@ -41,6 +42,11 @@
   font-size: clamp(1.9rem, 2.8vw, 2.6rem);
   letter-spacing: -0.045em;
   line-height: 1.1;
+}
+
+/* A long figure takes a smaller size sooner than run into its neighbour. */
+.summary dd [data-figure] {
+  font-size: min(1em, calc(155cqi / var(--chars)));
 }
 
 .producer {

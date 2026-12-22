@@ -110,6 +110,8 @@ dl dd.tierHint {
 .registryScroll {
   max-height: 70vh;
   overflow: auto;
+  /* Its columns are given up by this box's width, as in table.module.css. */
+  container-type: inline-size;
 }
 
 .registry thead th {
@@ -133,14 +135,39 @@ dl dd.tierHint {
   border: 0;
 }
 
-.clip {
+.place {
+  display: block;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+@container (max-width: 900px) {
+  .registry th,
+  .registry td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .place {
+    max-width: 130px;
+  }
+}
+
 .stale {
   color: var(--status-warn);
+}
+
+/* A narrow registry keeps the tier's hexagon; its name is still read aloud. */
+@container (max-width: 560px) {
+  .registry [data-tier-name] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 720px) {

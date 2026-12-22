@@ -135,13 +135,13 @@ export function SupplyPage() {
               <thead>
                 <tr>
                   <th scope="col">Tier</th>
-                  <th scope="col" className={table.right}>
+                  <th scope="col" className={cx(table.right, table.hideUnder560)}>
                     Nodes
                   </th>
                   <th scope="col" className={table.right}>
                     Per payment
                   </th>
-                  <th scope="col" className={cx(table.right, table.hideSm)}>
+                  <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder900)}>
                     Payments a month
                   </th>
                   <th scope="col" className={table.right}>
@@ -161,14 +161,16 @@ export function SupplyPage() {
                         <span className={s.tierName}>
                           <HexMark color={tierColor(t)} />
                           {TIER_INFO[t].name}
-                          <span className="muted">{formatFlux(TIER_INFO[t].collateral)} FLUX collateral</span>
+                          <span className={cx("muted", s.collateral)}>
+                            {formatFlux(TIER_INFO[t].collateral)} FLUX collateral
+                          </span>
                         </span>
                       </th>
-                      <td className={table.right}>{formatCount(nodes[t])}</td>
+                      <td className={cx(table.right, table.hideUnder560)}>{formatCount(nodes[t])}</td>
                       <td className={table.right}>
                         <Amount value={tierRewardAt(height + 1, t)!} unit={false} />
                       </td>
-                      <td className={cx(table.right, table.hideSm)}>
+                      <td className={cx(table.right, table.hideSm, table.hideUnder900)}>
                         {nodes[t] > 0 ? (Number(BLOCKS_PER_DAY * 30n) / nodes[t]).toFixed(1) : "None"}
                       </td>
                       <td className={table.right}>{nodes[t] > 0 ? <Amount value={yearly} unit={false} /> : "None"}</td>
@@ -187,11 +189,11 @@ export function SupplyPage() {
                       Dev fund
                     </span>
                   </th>
-                  <td />
+                  <td className={table.hideUnder560} />
                   <td className={table.right}>
                     <Amount value={devRewardAt(height + 1)!} unit={false} />
                   </td>
-                  <td className={table.hideSm} />
+                  <td className={cx(table.hideSm, table.hideUnder900)} />
                   <td className={table.right}>
                     <Amount value={devRewardAt(height + 1)! * BLOCKS_PER_DAY * 365n} compact unit={false} />
                   </td>

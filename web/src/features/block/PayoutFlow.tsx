@@ -64,7 +64,12 @@ export function PayoutFlow({ payouts }: { payouts: Payout[] }) {
                 {tier && <HexMark color={tierColor(tier)} />}
                 {tier ? `${TIER_INFO[tier].name}` : ROLE_LABEL[p.role]}
                 {p.node && (
-                  <Link to="/node/$collateral" params={{ collateral: p.node.collateral }} className={s.flowNode}>
+                  <Link
+                    to="/node/$collateral"
+                    params={{ collateral: p.node.collateral }}
+                    className={s.flowNode}
+                    title={place ?? undefined}
+                  >
                     {place ?? p.node.ip ?? "node"}
                   </Link>
                 )}

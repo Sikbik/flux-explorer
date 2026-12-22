@@ -155,7 +155,9 @@ function Transactions({ block }: { block: Block }) {
           <thead>
             <tr>
               <th scope="col">Transaction</th>
-              <th scope="col">Kind</th>
+              <th scope="col" className={table.hideUnder440}>
+                Kind
+              </th>
               <th scope="col" className={table.hideSm}>
                 Details
               </th>
@@ -177,8 +179,11 @@ function Transactions({ block }: { block: Block }) {
                         </Link>
                       )}
                     </Hash>
+                    <span className={table.tucked440}>
+                      <KindChip kind={tx.kind} />
+                    </span>
                   </td>
-                  <td>
+                  <td className={table.hideUnder440}>
                     <KindChip kind={tx.kind} />
                   </td>
                   <td className={table.hideSm}>

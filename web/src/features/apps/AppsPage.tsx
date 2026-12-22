@@ -71,7 +71,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
             <th scope="col" className={s.colApp}>
               App
             </th>
-            <th scope="col" className={cx(table.hideSm, s.colImage)}>
+            <th scope="col" className={cx(table.hideSm, table.hideUnder760, s.colImage)}>
               Images
             </th>
             <th scope="col" className={cx(table.right, s.colCopies)}>
@@ -83,7 +83,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
             <th scope="col" className={cx(table.right, s.colEnds)}>
               Expires
             </th>
-            <th scope="col" className={cx(table.hideSm, s.colOwner)}>
+            <th scope="col" className={cx(table.hideSm, table.hideUnder900, s.colOwner)}>
               Owner
             </th>
           </tr>
@@ -105,7 +105,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
                   </Link>
                   <span className={s.text}>{app.private ? "Private specification" : app.description}</span>
                 </td>
-                <td className={table.hideSm}>
+                <td className={cx(table.hideSm, table.hideUnder760)}>
                   {app.images.length > 0 ? (
                     <span className={cx("mono", s.image)} title={app.images.join("\n")}>
                       {app.images[0]}
@@ -129,7 +129,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
                   )}
                 </td>
                 <td className={cx(table.right, left < SOON && s.short)}>{timeLeft(left)}</td>
-                <td className={table.hideSm}>
+                <td className={cx(table.hideSm, table.hideUnder900)}>
                   <button type="button" className={cx("mono", s.owner)} onClick={() => onOwner(app.owner)}>
                     {shorten(app.owner, 6, 4)}
                   </button>

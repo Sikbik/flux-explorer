@@ -229,7 +229,7 @@ export function NodesPage() {
             <input
               type="search"
               className={s.search}
-              placeholder="Filter by IP, address or collateral"
+              placeholder="IP, address or collateral"
               aria-label="Filter nodes"
               value={query}
               onChange={(event) => setQuery(event.target.value)}

@@ -193,6 +193,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .statLabel {
@@ -211,6 +212,10 @@
   letter-spacing: -0.045em;
   line-height: 1.1;
   overflow-wrap: anywhere;
+}
+
+.statValue [data-figure] {
+  font-size: min(1em, calc(155cqi / var(--chars)));
 }
 
 .statHint {

@@ -3,10 +3,10 @@ import { CircleDashed, Lock } from "lucide-react";
 import { useTip, useTx } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { formatBytes, formatCount, zat } from "@/chain/units";
-import { SourceError, type Transaction } from "@/data/contract";
+import { SourceError, type Transaction, type TxOutput } from "@/data/contract";
 import { formatDateTime } from "@/lib/time";
 import { PageHeader } from "@/ui/PageHeader";
-import { Amount, Badge, EmptyState, ErrorState, Hash, KindChip, Panel, Skeleton, TimeAgo } from "@/ui/primitives";
+import { Amount, Badge, cx, EmptyState, ErrorState, Hash, KindChip, Panel, Skeleton, TimeAgo } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import block from "../block/block.module.css";
 import { AppMessage, opReturnText } from "./AppMessage";
@@ -22,12 +22,18 @@ function Outputs({ tx }: { tx: Transaction }) {
         <table className={table.table}>
           <thead>
             <tr>
-              <th scope="col">#</th>
+              <th scope="col" className={table.hideUnder560}>
+                #
+              </th>
               <th scope="col">To</th>
               <th scope="col" className={table.hideSm}>
                 Script
               </th>
-              {known && <th scope="col">Spent</th>}
+              {known && (
+                <th scope="col" className={table.hideUnder560}>
+                  Spent
+                </th>
+              )}
               <th scope="col" className={table.right}>
                 FLUX
               </th>
@@ -36,10 +42,10 @@ function Outputs({ tx }: { tx: Transaction }) {
           <tbody>
             {tx.outputs.map((output) => (
               <tr key={output.n}>
-                <td className="muted">{output.n}</td>
+                <td className={cx("muted", table.hideUnder560)}>{output.n}</td>
                 <td>
                   {output.address ? (
-                    <Hash value={output.address} lead={12} tail={10}>
+                    <Hash value={output.address} lead={12} tail={10} tight={[6, 5]}>
                       {(short) => (
                         <Link to="/address/$address" params={{ address: output.address! }}>
                           {short}
@@ -55,23 +61,18 @@ function Outputs({ tx }: { tx: Transaction }) {
                   ) : (
                     <span className="muted">No address</span>
                   )}
+                  {known && (
+                    <span className={table.tucked560}>
+                      <Spent output={output} />
+                    </span>
+                  )}
                 </td>
                 <td className={table.hideSm}>
                   <span className="muted">{output.type === "opreturn" ? "OP_RETURN" : output.type.toUpperCase()}</span>
                 </td>
                 {known && (
-                  <td>
-                    {output.type === "opreturn" ? (
-                      <span className="muted">Data</span>
-                    ) : output.spentBy ? (
-                      <Link to="/tx/$txid" params={{ txid: output.spentBy.txid }}>
-                        at {formatCount(output.spentBy.height)}
-                      </Link>
-                    ) : output.spentBy === null ? (
-                      <Badge tone="ok">Unspent</Badge>
-                    ) : (
-                      <span className="muted">Unknown</span>
-                    )}
+                  <td className={table.hideUnder560}>
+                    <Spent output={output} />
                   </td>
                 )}
                 <td className={table.right}>
@@ -91,6 +92,19 @@ function appHashOf(tx: Transaction): string | null {
   const data = tx.outputs.find((o) => o.type === "opreturn" && o.data)?.data;
   const hash = data ? opReturnText(data) : "";
   return /^[0-9a-f]{64}$/i.test(hash) ? hash : null;
+}
+
+/** Where an output went, or that it is still there to spend. */
+function Spent({ output }: { output: TxOutput }) {
+  if (output.type === "opreturn") return <span className="muted">Data</span>;
+  if (output.spentBy)
+    return (
+      <Link to="/tx/$txid" params={{ txid: output.spentBy.txid }}>
+        at {formatCount(output.spentBy.height)}
+      </Link>
+    );
+  if (output.spentBy === null) return <Badge tone="ok">Unspent</Badge>;
+  return <span className="muted">Unknown</span>;
 }
 
 export function TxPage() {
@@ -178,7 +192,7 @@ export function TxPage() {
         </div>
         <div>
           <dt>{nodeOp ? "FLUX moved" : "Output total"}</dt>
-          <dd>{nodeOp ? "None" : <Amount exact value={valueOut} unit={false} />}</dd>
+          <dd>{nodeOp ? "None" : <Amount exact minor value={valueOut} unit={false} />}</dd>
         </div>
         <div>
           <dt>Fee</dt>
