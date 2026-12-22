@@ -34,6 +34,7 @@ import { ConstellationPreview } from "../constellation/ConstellationPreview";
 import s from "./address.module.css";
 import { Counterparties } from "./Counterparties";
 import { Fleet, useFleet } from "./Fleet";
+import { ParallelAssets } from "./ParallelAssets";
 import { trail } from "./trail";
 
 /** Pages of 100 transactions the balance chart reads on its own, and more for each step further back. */
@@ -411,6 +412,8 @@ function Address({ address }: { address: string }) {
       {!failed && <ConstellationPreview address={address} />}
 
       {fleet.length > 0 && <Fleet nodes={fleet} />}
+
+      {!failed && <ParallelAssets address={address} expected={fleet.length > 0} />}
 
       {!failed && (
         <Panel

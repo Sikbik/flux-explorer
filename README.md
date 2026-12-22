@@ -16,6 +16,8 @@ checks the whole chain from genesis.
 - **FluxNodes**: every node, the payment queues, how spread out the operators are, and a page per node.
 - **Cloud**: the capacity every FluxNode offers, and every app running on it: what each asks for, the nodes
   running it on the globe, and what was paid for it on chain. Each node page lists the apps it runs.
+- **Addresses**: balance over time, counterparties, and the FLUX claimed and still to claim on each parallel
+  chain.
 - **Constellation**: a map of how addresses move funds between each other.
 - **Rich list, Observatory, Supply**: who holds FLUX, how the chain behaves over time, whether the block
   lottery is fair, and the emission schedule.
@@ -39,6 +41,9 @@ Automatically: `rattle` when `/api` answers next to the site, otherwise `public`
 The Cloud pages read FluxOS itself (`api.runonflux.io` and `stats.runonflux.io`) whatever the source. Of an
 app's specification only names, images, resources, ports and domains are read, never its environment,
 commands or credentials.
+
+For parallel assets an address page asks [Flux Fusion](https://fusion.runonflux.io) about the address it
+shows (not in the demo).
 
 ## Develop
 

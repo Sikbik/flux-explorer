@@ -13,4 +13,5 @@ links to it. Besides those packages:
   answers (Apache-2.0, with ported parts under their own licences). `deploy/build.sh` puts those licences
   and notices into the image under `/licenses`.
 - **Live data**: the `public` source reads the Flux project's public APIs from the browser. Node locations
-  and capacity figures come from stats.runonflux.io.
+  and capacity figures come from stats.runonflux.io, apps from api.runonflux.io, and parallel asset claims
+  from fusion.runonflux.io.

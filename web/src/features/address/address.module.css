@@ -147,3 +147,58 @@
   justify-content: flex-start;
   margin-bottom: var(--sp-3);
 }
+
+/* Parallel assets */
+.claimTotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-7);
+  margin: 0 0 var(--sp-4);
+}
+
+.claimTotals dt {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.claimTotals dd {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-weight: 250;
+  font-size: var(--fs-28);
+  letter-spacing: -0.035em;
+}
+
+.claimTotals dd.claimHint {
+  margin: 0;
+  color: var(--text-3);
+  font-family: inherit;
+  font-weight: 400;
+  font-size: var(--fs-12);
+  letter-spacing: normal;
+}
+
+.claimable {
+  color: var(--status-ok);
+}
+
+.claims .chainNote {
+  display: block;
+  color: var(--text-3);
+  font-weight: 400;
+  font-size: var(--fs-11);
+}
+
+.shareCell {
+  width: 22%;
+  min-width: 140px;
+}
+
+.claimNote {
+  margin: var(--sp-3) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
