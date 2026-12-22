@@ -21,11 +21,24 @@
   overflow-wrap: anywhere;
 }
 
+/* Amounts on the first row and dates on the second, or all five across a wide section. */
 .flowStats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-3);
   margin: var(--sp-3) 0 0;
+}
+
+@container (min-width: 640px) {
+  .flowStats {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 340px) {
+  .flowStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .flowStats dt {
@@ -150,10 +163,25 @@
 
 /* Parallel assets */
 .claimTotals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-4) var(--sp-7);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--sp-4) var(--sp-6);
   margin: 0 0 var(--sp-4);
+}
+
+.claimTotals > div {
+  container-type: inline-size;
+}
+
+.claimTotals dd [data-figure] {
+  font-size: min(1em, calc(155cqi / var(--chars)));
+}
+
+@container (min-width: 860px) {
+  .claimTotals {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .claimTotals dt {
