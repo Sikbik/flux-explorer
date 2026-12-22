@@ -101,7 +101,8 @@ function Concentration() {
         })}
         <div>
           <dt>Gini coefficient</dt>
-          <dd title="0 means equal shares, 1 means one address holds everything">{gini(curve).toFixed(3)}</dd>
+          <dd>{gini(curve).toFixed(3)}</dd>
+          <dd className={block.note}>0 if all held the same, 1 if one held it all</dd>
         </div>
       </dl>
       <div className={block.grid2}>

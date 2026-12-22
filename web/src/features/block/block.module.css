@@ -51,6 +51,17 @@
   font-variant-numeric: proportional-nums;
 }
 
+/* A line under a headline figure that says what it counts. */
+.summary dd.note {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.4;
+}
+
 .producer {
   display: flex;
   align-items: center;

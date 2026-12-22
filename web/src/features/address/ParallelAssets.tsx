@@ -232,6 +232,8 @@ function ClaimsBody({
   const balances = useBalances(targets);
   const on = (chain: string) => balances.filter((_, i) => targets[i]!.chain === chain);
   const unread = balances.some((b) => b.isError);
+  // Most addresses had no airdrop; a column of "None" would only be noise.
+  const airdropped = claims.chains.some((c) => c.airdrop);
 
   return (
     <>
@@ -276,7 +278,7 @@ function ClaimsBody({
         )}
         {mining.mined > 0n && (
           <div>
-            <dt>Each chain's share</dt>
+            <dt>Earned per chain</dt>
             <dd>
               <Amount value={mining.perChain} decimals={2} minor />
             </dd>
@@ -301,9 +303,11 @@ function ClaimsBody({
               <th scope="col" className={cx(table.hideSm, s.colShare)}>
                 Share claimed
               </th>
-              <th scope="col" className={cx(table.hideSm, s.colAirdrop)}>
-                Airdrop
-              </th>
+              {airdropped && (
+                <th scope="col" className={cx(table.hideSm, s.colAirdrop)}>
+                  Airdrop
+                </th>
+              )}
               <th scope="col" className={table.hideSm}>
                 Paid to
               </th>
@@ -338,9 +342,11 @@ function ClaimsBody({
                     <span className="muted">None</span>
                   )}
                 </td>
-                <td className={cx(table.hideSm, s.colAirdrop)}>
-                  <Airdrop airdrop={c.airdrop} />
-                </td>
+                {airdropped && (
+                  <td className={cx(table.hideSm, s.colAirdrop)}>
+                    <Airdrop airdrop={c.airdrop} />
+                  </td>
+                )}
                 <td className={table.hideSm}>
                   {c.paidTo[0] ? (
                     <>

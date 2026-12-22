@@ -107,9 +107,9 @@ function Hero() {
               <dd className={s.factHint}>FLUX, split four ways</dd>
             </div>
             <div>
-              <dt>Next 10% cut</dt>
+              <dt>Next reward cut</dt>
               <dd>{cut ? formatDuration(cut.secondsAway).split(" ").slice(0, 2).join(" ") : "…"}</dd>
-              <dd className={s.factHint}>{cut ? `at block ${formatCount(cut.height)}` : ""}</dd>
+              <dd className={s.factHint}>{cut ? `10% less, from block ${formatCount(cut.height)}` : ""}</dd>
             </div>
           </dl>
         </div>

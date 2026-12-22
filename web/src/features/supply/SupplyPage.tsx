@@ -145,10 +145,10 @@ export function SupplyPage() {
                     Payments a month
                   </th>
                   <th scope="col" className={table.right}>
-                    Per year
+                    FLUX a year
                   </th>
                   <th scope="col" className={cx(table.right, table.hideSm)}>
-                    Of its collateral
+                    Return a year
                   </th>
                 </tr>
               </thead>

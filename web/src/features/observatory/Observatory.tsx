@@ -131,10 +131,12 @@ function Daily({ range }: { range: number }) {
         <div>
           <dt>Transactions</dt>
           <dd>{formatCompact(txs)}</dd>
+          {byKind && <dd className={block.note}>Nearly all are nodes reporting in</dd>}
         </div>
         <div>
           <dt>FLUX moved</dt>
           <dd>{formatCompact(fluxNumber(moved))}</dd>
+          <dd className={block.note}>Change sent back included</dd>
         </div>
         {active.length > 0 && (
           <div>
@@ -146,12 +148,14 @@ function Daily({ range }: { range: number }) {
           <div>
             <dt>Slots missed</dt>
             <dd>{formatPercent(missed / (produced + missed), 2)}</dd>
+            <dd className={block.note}>{BLOCK_SECONDS} second turns with no block</dd>
           </div>
         )}
         {byKind && (
           <div>
             <dt>App payments</dt>
             <dd>{formatCompact(countKinds(days, ["app"]))}</dd>
+            <dd className={block.note}>To run apps on the Flux cloud</dd>
           </div>
         )}
       </dl>
@@ -161,7 +165,7 @@ function Daily({ range }: { range: number }) {
           title={byKind ? "Transfers and payments per day" : "Transactions per day"}
           subtitle={
             byKind
-              ? `Confirmations and node starts, ${formatPercent(upkeepShare, 0)} of all transactions here, are left out`
+              ? `Nodes reporting in, ${formatPercent(upkeepShare, 0)} of all transactions here, are left out`
               : "All transactions, block rewards included"
           }
           data={series(days, (d) => (byKind ? sentKinds.map((k) => d.txs[k] ?? 0) : [d.txs.total]))}
@@ -173,7 +177,7 @@ function Daily({ range }: { range: number }) {
         />
         <Trend
           title="FLUX moved per day"
-          subtitle="Transparent outputs, change included"
+          subtitle="Change sent back included; shielded amounts cannot be seen"
           data={series(days, (d) => [d.transferred === null ? null : fluxNumber(d.transferred)])}
           names={["FLUX"]}
           colors={["var(--viz-1)"]}
@@ -305,9 +309,8 @@ function Lottery() {
         <div>
           <h2>Who produces the blocks</h2>
           <p>
-            Each slot every node draws a number from its collateral, the last block and the time. Those whose number is
-            under the target may produce, and the lowest usually does, so tier does not matter and every node has the
-            same chance.
+            Every {BLOCK_SECONDS} seconds each node draws a number, and a low enough one makes the next block. Tier does
+            not matter: every node has the same chance. Here is how that played out.
           </p>
         </div>
         <Segmented<number> label="Window" value={window} onChange={setWindow} options={WINDOWS} />

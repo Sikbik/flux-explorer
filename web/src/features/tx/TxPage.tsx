@@ -209,13 +209,14 @@ export function TxPage() {
         <div>
           <dt>Size</dt>
           <dd>{tx.size === null ? "Unknown" : formatBytes(tx.size)}</dd>
+          <dd className={block.note}>Format version {tx.version}</dd>
         </div>
       </dl>
 
       {nodeOp ? (
         <NodeOp op={nodeOp} height={tx.block?.height} />
       ) : (
-        <Panel title="Value flow" subtitle={`Version ${tx.version}`}>
+        <Panel title="Value flow" subtitle="Where the FLUX came from, and where it went">
           <Flow tx={tx} />
         </Panel>
       )}
