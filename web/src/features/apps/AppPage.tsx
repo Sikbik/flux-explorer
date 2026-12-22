@@ -287,7 +287,11 @@ function History({ messages }: { messages: AppMessage[] }) {
   const shown = all ? messages : messages.slice(0, FEW);
   return (
     <>
-      <div className={table.scroll}>
+      {/* All of them scroll in their own box, so the page does not grow long. */}
+      <div
+        className={cx(table.scroll, all && s.historyScroll)}
+        {...(all && { role: "region", "aria-label": "Registration history", tabIndex: 0 })}
+      >
         <table className={table.table}>
           <thead>
             <tr>
@@ -329,9 +333,11 @@ function History({ messages }: { messages: AppMessage[] }) {
           </tbody>
         </table>
       </div>
-      {messages.length > shown.length && (
+      {messages.length > FEW && (
         <div className={table.more}>
-          <Button onClick={() => setAll(true)}>Show all {formatCount(messages.length)}</Button>
+          <Button onClick={() => setAll(!all)} aria-expanded={all}>
+            {all ? "Show fewer" : `Show all ${formatCount(messages.length)}`}
+          </Button>
         </div>
       )}
     </>

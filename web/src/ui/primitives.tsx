@@ -8,6 +8,9 @@ import s from "./ui.module.css";
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
 
+/** Given by a section that can be put away, so that its heading offers to. */
+export const FoldContext = createContext<{ title: string; fold: () => void } | null>(null);
+
 export function Panel({
   title,
   subtitle,
@@ -30,20 +33,38 @@ export function Panel({
   style?: CSSProperties;
   "aria-label"?: string;
 }) {
+  const fold = useContext(FoldContext);
   return (
     <section className={cx(s.panel, live && s.live, className)} style={style} aria-label={ariaLabel}>
       <div className={s.panelInner}>
-        {(title || actions) && (
+        {(title || actions || fold) && (
           <header className={s.panelHead}>
             <div className={s.panelRow}>
               {title && <h2 className={s.panelTitle}>{title}</h2>}
               <span className={s.panelRule} aria-hidden="true" />
-              {actions && <div className={s.panelActions}>{actions}</div>}
+              {(actions || fold) && (
+                <div className={s.panelActions}>
+                  {actions}
+                  {fold && (
+                    <button
+                      type="button"
+                      className={cx(s.button, s.small, s.fold)}
+                      aria-label={`Hide ${fold.title}`}
+                      onClick={fold.fold}
+                    >
+                      Hide
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             {subtitle && <p className={s.panelSub}>{subtitle}</p>}
           </header>
         )}
-        <div className={flush ? s.flush : s.panelBody}>{children}</div>
+        <div className={flush ? s.flush : s.panelBody}>
+          {/* Only the section itself is put away, not a panel inside it. */}
+          {fold ? <FoldContext.Provider value={null}>{children}</FoldContext.Provider> : children}
+        </div>
       </div>
     </section>
   );

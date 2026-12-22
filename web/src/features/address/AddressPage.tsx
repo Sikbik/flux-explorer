@@ -8,6 +8,7 @@ import {
   useBalanceHistory,
   useBalanceTrail,
   useCapabilities,
+  useIndexMissing,
   useUtxos,
 } from "@/app/queries";
 import shell from "@/app/shell.module.css";
@@ -17,6 +18,7 @@ import { formatCount, formatFlux } from "@/chain/units";
 import { type AddressSummary, type AddressTx, SourceError } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
 import { formatDateTime } from "@/lib/time";
+import { Fold } from "@/ui/Fold";
 import { NeedsIndex } from "@/ui/NeedsIndex";
 import { PageHeader } from "@/ui/PageHeader";
 import {
@@ -335,6 +337,7 @@ function Address({ address }: { address: string }) {
   const txs = useAddressTxs(address);
   const fleet = useFleet(address);
   const capabilities = useCapabilities();
+  const indexMissing = useIndexMissing();
   const [tab, setTab] = useState<Tab>("txs");
   const kind = transparentKind(address);
   const label = addressLabel(address);
@@ -452,42 +455,62 @@ function Address({ address }: { address: string }) {
         </div>
       )}
 
-      {!failed && <ConstellationPreview address={address} />}
+      {!failed && !indexMissing && (
+        <Fold id="address.map" title="Constellation" summary="Who this address deals with" float>
+          <ConstellationPreview address={address} />
+        </Fold>
+      )}
 
-      {fleet.length > 0 && <Fleet nodes={fleet} />}
+      {fleet.length > 0 && (
+        <Fold
+          id="address.nodes"
+          title="FluxNodes"
+          summary={fleet.length === 1 ? "1 node paid here" : `${formatCount(fleet.length)} nodes paid here`}
+        >
+          <Fleet nodes={fleet} />
+        </Fold>
+      )}
 
       {!failed && <ParallelAssets address={address} expected={fleet.length > 0} />}
 
       {!failed && (
-        <Panel
-          flush
-          title={TITLES[tab]}
-          actions={
-            <Segmented<Tab>
-              label="View"
-              value={tab}
-              onChange={setTab}
-              options={[
-                { value: "txs" as const, label: "Transactions" },
-                ...(capabilities.counterparties ? [{ value: "peers" as const, label: "Counterparties" }] : []),
-                {
-                  value: "utxos" as const,
-                  label: data?.utxoCount != null ? `Unspent (${formatCount(data.utxoCount)})` : "Unspent",
-                },
-              ]}
-            />
+        <Fold
+          id="address.history"
+          title="History"
+          summary={
+            data ? `${formatCount(data.txCount)} ${data.txCount === 1 ? "transaction" : "transactions"}` : undefined
           }
         >
-          {tab === "txs" && (
-            <History
-              address={address}
-              after={balance.after ?? new Map()}
-              paysRewards={fleet.length > 0 || items.some((tx) => tx.kind === "coinbase")}
-            />
-          )}
-          {tab === "peers" && <Counterparties address={address} />}
-          {tab === "utxos" && <Utxos address={address} />}
-        </Panel>
+          <Panel
+            flush
+            title={TITLES[tab]}
+            actions={
+              <Segmented<Tab>
+                label="View"
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: "txs" as const, label: "Transactions" },
+                  ...(capabilities.counterparties ? [{ value: "peers" as const, label: "Counterparties" }] : []),
+                  {
+                    value: "utxos" as const,
+                    label: data?.utxoCount != null ? `Unspent (${formatCount(data.utxoCount)})` : "Unspent",
+                  },
+                ]}
+              />
+            }
+          >
+            {tab === "txs" && (
+              <History
+                address={address}
+                after={balance.after ?? new Map()}
+                paysRewards={fleet.length > 0 || items.some((tx) => tx.kind === "coinbase")}
+              />
+            )}
+            {tab === "peers" && <Counterparties address={address} />}
+            {tab === "utxos" && <Utxos address={address} />}
+          </Panel>
+        </Fold>
       )}
       <p className={block.fineprint}>
         Addresses are public chain data. Shielded transfers hide the other side, so some entries show no counterparty.

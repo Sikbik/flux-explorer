@@ -173,7 +173,13 @@ dl dd.hint {
   overflow: auto;
 }
 
-.instances thead th {
+.historyScroll {
+  max-height: 30rem;
+  overflow: auto;
+}
+
+.instances thead th,
+.historyScroll thead th {
   position: sticky;
   top: 0;
   z-index: 1;

@@ -437,12 +437,13 @@
   transition: translate var(--dur-med) var(--ease-out);
 }
 
+/* The brackets are drawn, not read out. */
 .button::before {
-  content: "[";
+  content: "[" / "";
 }
 
 .button::after {
-  content: "]";
+  content: "]" / "";
 }
 
 .button:disabled,
@@ -624,4 +625,66 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* A section put away: its heading, what it holds, and the way back. */
+.folded {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  min-width: 0;
+}
+
+.folded .panelTitle {
+  white-space: normal;
+}
+
+.folded .panelRule {
+  margin-bottom: 0;
+}
+
+.foldSummary {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.button.fold {
+  color: var(--text-3);
+}
+
+.button.fold:hover {
+  color: var(--text-1);
+}
+
+/* For a section without a heading of its own to carry the button. */
+.floatHost {
+  position: relative;
+}
+
+.floating {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+}
+
+@media (max-width: 720px) {
+  .folded {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .folded .panelRule {
+    display: none;
+  }
+
+  .folded .fold {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .foldSummary {
+    grid-column: 1 / -1;
+  }
 }
