@@ -347,7 +347,7 @@ export function Shell() {
           <button type="button" className={s.searchButton} onClick={() => setSearchOpen(true)}>
             <Search size={15} aria-hidden="true" />
             <span className="sr-only">Search:</span>
-            <span className={s.searchLabel}>Height, hash, address, node</span>
+            <span className={s.searchLabel}>Block, address, node or app</span>
             <Kbd>{SEARCH_SHORTCUT}</Kbd>
           </button>
           <NetworkPill />
