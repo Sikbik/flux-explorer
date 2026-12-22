@@ -32,8 +32,16 @@ describe("Fusion figures", () => {
       { chain: "main", snapshot: "sol", claimableAmount: 0 },
     ]);
     expect(drops).toEqual([
-      { chain: "eth", amount: 90_771_079_906n, claimed: true, fee: 3_900_000_000n, to: "0xabc", txid: "0x1" },
-      { chain: "base", amount: 38_236_152n, claimed: false, fee: 0n, to: "", txid: "" },
+      {
+        chain: "eth",
+        amount: 90_771_079_906n,
+        claimed: true,
+        fee: 3_900_000_000n,
+        to: "0xabc",
+        txid: "0x1",
+        asFlux: false,
+      },
+      { chain: "base", amount: 38_236_152n, claimed: false, fee: 0n, to: "", txid: "", asFlux: false },
     ]);
   });
 
@@ -76,9 +84,19 @@ describe("Fusion figures", () => {
       time: 2,
       to: "0xnew",
       txid: "0xb",
+      asFlux: false,
     });
     const claims = claimsByChain(mining, [], null, records);
-    expect(claims.chains.find((c) => c.chain === "eth")?.paidTo).toEqual(["0xnew", "0xold"]);
+    expect(claims.chains.find((c) => c.chain === "eth")?.paidTo).toEqual([
+      { address: "0xnew", asFlux: false },
+      { address: "0xold", asFlux: false },
+    ]);
+  });
+
+  it("knows a share that was paid as FLUX on the main chain", () => {
+    const paid = { chain: "eth", amount: 5, claimedAddress: "t1aqAUkQPxUmT6Hwjw49tUdgou3F5cUdh4H" };
+    const [record] = parseClaims({ transactions: [{ ...paid, txid: `flux:${"ab".repeat(32)}` }] });
+    expect(record).toMatchObject({ asFlux: true, txid: "ab".repeat(32) });
   });
 
   it("links the explorers of each chain, where there is one", () => {

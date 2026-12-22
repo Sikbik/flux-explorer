@@ -16,8 +16,8 @@ export interface ChainClaims {
   fees: bigint;
   mining: ChainMining | null;
   airdrop: { claimed: bigint; unclaimed: bigint } | null;
-  /** the addresses on that chain its claims were paid to, the latest first */
-  paidTo: string[];
+  /** where its claims were paid, the latest first: on the chain, or as FLUX */
+  paidTo: { address: string; asFlux: boolean }[];
 }
 
 export interface Claims {
@@ -44,7 +44,7 @@ export function claimsByChain(
             claimed: drops.reduce((sum, a) => (a.claimed ? sum + a.amount : sum), 0n),
             unclaimed: drops.reduce((sum, a) => (a.claimed ? sum : sum + a.amount), 0n),
           };
-    const paid = [...records, ...drops].filter((c) => c.chain === chain).map((c) => c.to);
+    const paid = new Map([...records, ...drops].filter((c) => c.chain === chain && c.to).map((c) => [c.to, c.asFlux]));
     return {
       chain,
       name: chainOf(chain).name,
@@ -54,7 +54,7 @@ export function claimsByChain(
       fees: drops.reduce((sum, a) => (a.claimed ? sum + a.fee : sum), share?.fees ?? 0n),
       mining: share,
       airdrop,
-      paidTo: [...new Set(paid.filter(Boolean))],
+      paidTo: [...paid].map(([address, asFlux]) => ({ address, asFlux })),
     };
   });
   return {

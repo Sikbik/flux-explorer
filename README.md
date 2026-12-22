@@ -43,7 +43,9 @@ app's specification only names, images, resources, ports and domains are read, n
 commands or credentials.
 
 For parallel assets an address page asks [Flux Fusion](https://fusion.runonflux.io) about the address it
-shows (not in the demo).
+shows (not in the demo), and reads what each address a claim was paid to holds from a public node of that
+chain (publicnode, TronGrid, AlgoNode and a Kadena community node), which so learns that address. Putting the
+section away stops those reads.
 
 ## Develop
 

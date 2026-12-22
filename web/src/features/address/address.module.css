@@ -197,6 +197,18 @@
   min-width: 100px;
 }
 
+.claimScroll {
+  max-height: 26rem;
+  overflow: auto;
+}
+
+.claimScroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--void);
+}
+
 .claimHistory {
   margin: var(--sp-5) 0 var(--sp-2);
   color: var(--text-2);
@@ -211,4 +223,28 @@
   margin: var(--sp-3) 0 0;
   color: var(--text-3);
   font-size: var(--fs-12);
+}
+
+/* Where the date column is hidden, the date sits under the chain. */
+.underChain {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .compact th,
+  .compact td {
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+
+  .underChain {
+    display: block;
+    color: var(--text-3);
+    font-size: var(--fs-11);
+  }
+
+  .claims .chainNote {
+    max-width: 13ch;
+    white-space: normal;
+  }
 }

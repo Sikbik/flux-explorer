@@ -5,7 +5,8 @@ const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const P2PKH = [0x1c, 0xb8] as const;
 const P2SH = [0x1c, 0xbd] as const;
 
-function base58Decode(text: string): Uint8Array | null {
+/** Bitcoin's base58, which Flux, Tron and Solana addresses use. */
+export function base58Decode(text: string): Uint8Array | null {
   const bytes: number[] = [];
   for (const char of text) {
     let carry = ALPHABET.indexOf(char);

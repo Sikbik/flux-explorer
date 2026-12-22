@@ -14,4 +14,5 @@ links to it. Besides those packages:
   and notices into the image under `/licenses`.
 - **Live data**: the `public` source reads the Flux project's public APIs from the browser. Node locations
   and capacity figures come from stats.runonflux.io, apps from api.runonflux.io, and parallel asset claims
-  from fusion.runonflux.io.
+  from fusion.runonflux.io. Balances on other chains come from publicnode (Ethereum, BNB Chain, Avalanche,
+  Polygon, Base, Solana), TronGrid, AlgoNode and api.chainweb-community.org (Kadena).

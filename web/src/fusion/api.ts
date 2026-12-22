@@ -4,6 +4,8 @@
  * zatoshis. The signatures that proved ownership of the address are dropped.
  */
 
+import { transparentKind } from "@/chain/address";
+
 const FUSION = "https://fusion.runonflux.io";
 
 /** A chain's share of an address's block rewards. */
@@ -34,9 +36,11 @@ export interface SnapshotClaim {
   claimed: boolean;
   /** taken from it when it was claimed */
   fee: bigint;
-  /** the address it was paid to on that chain, and the transaction that paid it; empty until claimed */
+  /** the address it was paid to, and the transaction that paid it; empty until claimed */
   to: string;
   txid: string;
+  /** paid as FLUX on the main chain rather than on the chain it was claimed for */
+  asFlux: boolean;
 }
 
 /** A claim of mining rewards that was paid out. */
@@ -46,9 +50,10 @@ export interface ClaimRecord {
   fee: bigint;
   /** unix seconds */
   time: number;
-  /** the address on that chain it was paid to, as the claimer named it */
+  /** the address it was paid to, as the claimer named it */
   to: string;
   txid: string;
+  asFlux: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -58,6 +63,17 @@ const number = (v: unknown): number => (typeof v === "number" && Number.isFinite
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 /** An address or transaction id on another chain: none is near this long. */
 const id = (v: unknown): string => (text(v).length <= 128 ? text(v).trim() : "");
+
+/** Fusion can pay a chain's share as FLUX instead: then the destination is a Flux address. */
+const paidTo = (to: unknown, txid: unknown) => {
+  const address = id(to);
+  const transaction = id(txid);
+  return {
+    to: address,
+    txid: transaction.replace(/^flux:/, ""),
+    asFlux: transaction.startsWith("flux:") || transparentKind(address) !== null,
+  };
+};
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** Through the decimal writing, so large sums keep every zatoshi a double holds. */
@@ -96,8 +112,7 @@ export function parseSnapshots(data: unknown): SnapshotClaim[] {
         amount: zats(claim.claimableAmount),
         claimed: text(claim.txid) !== "" || text(claim.claimedAddress) !== "",
         fee: zats(claim.fee),
-        to: id(claim.claimedAddress),
-        txid: id(claim.txid),
+        ...paidTo(claim.claimedAddress, claim.txid),
       };
     })
     .filter((claim) => claim.chain && claim.amount > 0n);
@@ -113,8 +128,7 @@ export function parseClaims(data: unknown): ClaimRecord[] {
         amount: zats(claim.amount),
         fee: zats(claim.fee),
         time: Math.floor(number(claim.timestamp) / 1000),
-        to: id(claim.claimedAddress),
-        txid: id(claim.txid),
+        ...paidTo(claim.claimedAddress, claim.txid),
       };
     })
     .filter((claim) => claim.chain && claim.amount > 0n)
