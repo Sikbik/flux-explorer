@@ -54,3 +54,8 @@
   font-size: var(--fs-13);
   color: var(--text-3);
 }
+
+/* The first chart of the grid takes the whole row. */
+.wide {
+  grid-column: 1 / -1;
+}

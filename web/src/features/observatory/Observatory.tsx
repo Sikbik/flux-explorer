@@ -5,7 +5,7 @@ import { useCapabilities, useDailyStats, useProducerStats, useStatus } from "@/a
 import shell from "@/app/shell.module.css";
 import { BLOCK_SECONDS, TIER_INFO } from "@/chain/protocol";
 import { addZat, fluxNumber, formatCompact, formatCount, formatPercent } from "@/chain/units";
-import { type DayStats, type ProducerStat, TIERS } from "@/data/contract";
+import { type DayStats, type ProducerStat, TIERS, type TxKind } from "@/data/contract";
 import { dayToUnix, unixToDay, useNow } from "@/lib/time";
 import { NeedsIndex } from "@/ui/NeedsIndex";
 import { PageHeader } from "@/ui/PageHeader";
@@ -41,6 +41,14 @@ const WINDOWS = [
   { value: 86_400, label: "30 days" },
 ] as const;
 
+/** Kinds that carry what people do, as opposed to the ones FluxNodes send to stay registered. */
+const SENT_KINDS: TxKind[] = ["transfer", "app", "shielded"];
+const UPKEEP_KINDS: TxKind[] = ["confirm", "start"];
+
+function countKinds(days: DayStats[], kinds: TxKind[]): number {
+  return days.reduce((a, d) => a + kinds.reduce((b, k) => b + (d.txs[k] ?? 0), 0), 0);
+}
+
 /** Points for one or more numbers per day; a day with nothing known is left out. */
 function series(days: DayStats[], pick: (d: DayStats) => (number | null)[]): TimePoint[] {
   return days.map((d) => ({ t: dayToUnix(d.date), v: pick(d) })).filter((p) => p.v.some((v) => v !== null));
@@ -55,6 +63,7 @@ function Trend({
   stacked,
   format,
   zero,
+  wide,
 }: {
   title: string;
   subtitle: string;
@@ -64,12 +73,13 @@ function Trend({
   stacked?: boolean;
   format?: (value: number) => string;
   zero?: boolean;
+  /** takes the whole row */
+  wide?: boolean;
 }) {
-  if (data.length === 0) return null;
   // Nothing at all: the source does not report it, which the note below the page says.
   if (data.length === 0) return null;
   return (
-    <Panel title={title} subtitle={subtitle}>
+    <Panel title={title} subtitle={subtitle} className={wide ? s.wide : undefined}>
       {data.length > 1 ? (
         <TimeSeriesChart
           label={title}
@@ -79,6 +89,7 @@ function Trend({
           fill={!stacked && names.length === 1}
           format={format}
           zero={zero}
+          height={wide ? 260 : undefined}
         />
       ) : (
         <EmptyState title="Not enough data for this range" />
@@ -104,6 +115,9 @@ function Daily({ range }: { range: number }) {
   const missed = slotted.reduce((a, d) => a + d.missedSlots!, 0);
   const produced = slotted.reduce((a, d) => a + d.blocks, 0);
   const byKind = days.some((d) => COMPOSITION_KINDS.some((k) => d.txs[k] !== undefined));
+  const sentKinds = SENT_KINDS.filter((k) => countKinds(days, [k]) > 0);
+  const upkeep = countKinds(days, UPKEEP_KINDS);
+  const upkeepShare = upkeep / Math.max(1, upkeep + countKinds(days, SENT_KINDS));
   const missing = [
     ...(byKind ? [] : ["transaction kinds"]),
     ...(active.length ? [] : ["address activity"]),
@@ -134,21 +148,28 @@ function Daily({ range }: { range: number }) {
             <dd>{formatPercent(missed / (produced + missed), 2)}</dd>
           </div>
         )}
-        <div>
-          <dt>Days shown</dt>
-          <dd>{formatCount(days.length)}</dd>
-        </div>
+        {byKind && (
+          <div>
+            <dt>App payments</dt>
+            <dd>{formatCompact(countKinds(days, ["app"]))}</dd>
+          </div>
+        )}
       </dl>
 
       <div className={block.grid2}>
         <Trend
-          title="Transactions per day"
-          subtitle={byKind ? "By kind. Block rewards are left out." : "All transactions, block rewards included"}
-          data={series(days, (d) => (byKind ? COMPOSITION_KINDS.map((k) => d.txs[k] ?? 0) : [d.txs.total]))}
-          names={byKind ? COMPOSITION_KINDS.map((k) => KIND_LABEL[k]) : ["Transactions"]}
-          colors={byKind ? COMPOSITION_KINDS.map((k) => KIND_COLOR[k]) : ["var(--viz-1)"]}
+          title={byKind ? "Transfers and payments per day" : "Transactions per day"}
+          subtitle={
+            byKind
+              ? `Confirmations and node starts, ${formatPercent(upkeepShare, 0)} of all transactions here, are left out`
+              : "All transactions, block rewards included"
+          }
+          data={series(days, (d) => (byKind ? sentKinds.map((k) => d.txs[k] ?? 0) : [d.txs.total]))}
+          names={byKind ? sentKinds.map((k) => KIND_LABEL[k]) : ["Transactions"]}
+          colors={byKind ? sentKinds.map((k) => KIND_COLOR[k]) : ["var(--viz-1)"]}
           stacked={byKind}
           format={(v) => formatCompact(v)}
+          wide
         />
         <Trend
           title="FLUX moved per day"
@@ -165,14 +186,6 @@ function Daily({ range }: { range: number }) {
           colors={["var(--viz-1)", "var(--viz-2)"]}
         />
         <Trend
-          title="Missed slots per day"
-          subtitle={`A slot is ${BLOCK_SECONDS} seconds; a missed one produced no block`}
-          data={series(days, (d) => [d.missedSlots])}
-          names={["Missed slots"]}
-          colors={["var(--viz-4)"]}
-          format={(v) => formatCount(Math.round(v))}
-        />
-        <Trend
           title="FluxNodes over time"
           subtitle="Confirmed nodes by tier"
           data={series(days, (d) => TIERS.map((t) => d.nodes?.[t] ?? null))}
@@ -180,6 +193,24 @@ function Daily({ range }: { range: number }) {
           colors={TIERS.map((t) => `var(--tier-${t}-ink)`)}
           stacked
           format={(v) => formatCompact(v)}
+        />
+        {byKind && (
+          <Trend
+            title="Node starts per day"
+            subtitle="Sent when a node joins, or returns after dropping out"
+            data={series(days, (d) => [d.txs.start ?? null])}
+            names={["Node starts"]}
+            colors={[KIND_COLOR.start]}
+            format={(v) => formatCount(Math.round(v))}
+          />
+        )}
+        <Trend
+          title="Missed slots per day"
+          subtitle={`A slot is ${BLOCK_SECONDS} seconds; a missed one produced no block`}
+          data={series(days, (d) => [d.missedSlots])}
+          names={["Missed slots"]}
+          colors={["var(--viz-4)"]}
+          format={(v) => formatCount(Math.round(v))}
         />
         <Trend
           title="Shielded FLUX"
