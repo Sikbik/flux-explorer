@@ -62,7 +62,10 @@ const tier = is.oneOf(...TIERS);
 const tierOrNull = is.nullable(tier);
 const textOrNull = is.nullable(is.text);
 const countOrNull = is.nullable(is.count);
-/** The daemon writes "" for a node that never said where it is. Only the list of nodes keeps it that way. */
+/**
+ * A node that never said where it is has no IP: null in the daemon, "" in older builds. Only the list of
+ * nodes keeps it as "", as the contract has it there.
+ */
 const ipOrNull = is.nullable(is.blankAsNull(is.text));
 const kind = is.oneOf(...TX_KINDS);
 
@@ -268,7 +271,7 @@ const registryShape = is.shape<Registry>({
     is.shape<NodeEntry>({
       collateral: is.text,
       tier,
-      ip: is.text,
+      ip: is.nullAsBlank(is.text),
       address: textOrNull,
       pubkey: is.text,
       amount: is.amount,

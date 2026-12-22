@@ -132,9 +132,11 @@ describe("requests", () => {
       fluxnode: { type: "start", collateral, ip, tier: null, updateType: null, signTime: 1, benchmarkTime: null },
     });
     expect(await serve(() => op("")).source.tx(start.txid)).toEqual(op(null));
-    // The list of nodes has it as text, blank or not.
+    // The list of nodes has it as text: "" whether the server writes that or null.
     const registry = { height: tip, nodes: [{ ...nodes[0]!, ip: "" }] };
     expect(await serve(() => registry).source.nodes()).toEqual(registry);
+    const unnamed = { height: tip, nodes: [{ ...nodes[0]!, ip: null }] };
+    expect(await serve(() => unnamed).source.nodes()).toEqual(registry);
   });
 
   it("accepts a transaction that waits for a block", async () => {

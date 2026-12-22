@@ -62,6 +62,12 @@ export const blankAsNull =
   (v, path) =>
     v === "" ? null : check(v, path);
 
+/** For a server that writes null where the contract says "". */
+export const nullAsBlank =
+  (check: Check): Check =>
+  (v, path) =>
+    v === null ? "" : check(v, path);
+
 /** The field may be missing. */
 export const optional =
   (check: Check): Check =>
