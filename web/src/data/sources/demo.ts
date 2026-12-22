@@ -29,6 +29,7 @@ import {
   type NodeHistory,
   type Page,
   type PageQuery,
+  type PairHistory,
   type ProducerStat,
   type Registry,
   type RichEntry,
@@ -42,7 +43,7 @@ import {
 import type { LocatedSource, Locations } from "../geo";
 import { type FeedBlock, LiveFeed } from "../net/feed";
 import { kindOf } from "./demo/chain";
-import type { Coin } from "./demo/ledger";
+import type { Coin, HistoryEntry } from "./demo/ledger";
 import { hostIp, hostLocation } from "./demo/places";
 import { Simulation, type SimulationOptions } from "./demo/simulation";
 import { Account, DAY_SECONDS } from "./demo/world";
@@ -184,7 +185,7 @@ export class DemoSource implements LocatedSource {
 
   async addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
     const simulation = await this.present(signal);
-    const { world, ledger, chain, names } = simulation;
+    const { world, ledger } = simulation;
     const account = this.accountOf(simulation, address);
     const { rewards } = query;
     if (account === null) return { items: [], next: null, ...(!rewards && { total: 0 }) };
@@ -192,16 +193,35 @@ export class DemoSource implements LocatedSource {
     const limit = pageSize(query.limit, 25, 100);
     const { entries, next } = ledger.history(account, { height, skip }, limit, rewards);
     return {
-      items: entries.map((entry) => ({
-        txid: entry.txid,
-        height: entry.height,
-        time: chain.timeOf(entry.height),
-        kind: entry.move === null ? "coinbase" : kindOf(entry.move),
-        delta: entry.delta.toString(),
-        counterparties: entry.others.slice(0, 4).map((other) => names.address(other.account)),
-      })),
+      items: entries.map((entry) => lineOf(simulation, entry)),
       next: next && `${next.height}.${next.skip}`,
       ...(!rewards && { total: world.txsOf.at[account]! }),
+    };
+  }
+
+  async addressTxsWith(address: string, other: string, query: PageQuery, signal?: AbortSignal): Promise<PairHistory> {
+    const simulation = await this.present(signal);
+    const [one, two] = [this.accountOf(simulation, address), this.accountOf(simulation, other)];
+    const shared = one === null || two === null || one === two ? [] : simulation.ledger.between(one, two);
+    // The cursor counts what is left: new transactions appear at the top and must not shift the next page.
+    const [left = shared.length] = readCursor(query.cursor);
+    const from = Math.max(0, shared.length - left);
+    const end = from + pageSize(query.limit, 25, 100);
+    const total = (part: "received" | "sent") => shared.reduce((sum, entry) => sum + entry[part], 0n).toString();
+    const seen = (entry?: HistoryEntry): SeenAt | null =>
+      entry ? { height: entry.height, time: simulation.chain.timeOf(entry.height) } : null;
+    return {
+      received: total("received"),
+      sent: total("sent"),
+      txCount: shared.length,
+      firstSeen: seen(shared.at(-1)),
+      lastSeen: seen(shared[0]),
+      items: shared.slice(from, end).map((entry) => ({
+        ...lineOf(simulation, entry),
+        received: entry.received.toString(),
+        sent: entry.sent.toString(),
+      })),
+      next: end < shared.length ? String(shared.length - end) : null,
     };
   }
 
@@ -466,6 +486,18 @@ export class DemoSource implements LocatedSource {
 }
 
 /** Cursors are whole numbers separated by dots. */
+/** A line in the history of an address. */
+function lineOf({ chain, names }: Simulation, { txid, height, move, delta, others }: HistoryEntry): AddressTx {
+  return {
+    txid,
+    height,
+    time: chain.timeOf(height),
+    kind: move === null ? "coinbase" : kindOf(move),
+    delta: delta.toString(),
+    counterparties: others.slice(0, 4).map(({ account }) => names.address(account)),
+  };
+}
+
 function readCursor(cursor: string | null | undefined): number[] {
   if (!cursor) return [];
   if (!/^\d{1,10}(\.\d{1,10})?$/.test(cursor)) throw new SourceError("invalid", "This page link is not valid.");

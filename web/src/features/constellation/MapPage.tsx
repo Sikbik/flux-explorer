@@ -1,6 +1,9 @@
 /** The full map: the sky edge to edge, with its instruments laid directly on it. */
+
 import { useNavigate } from "@tanstack/react-router";
+import { Search } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useBlockEvents } from "@/app/live";
 import { download, mapImage } from "@/constellation/image";
 import { shortAddress } from "@/constellation/look";
 import type { ReplayStatus } from "@/constellation/replay";
@@ -8,21 +11,27 @@ import { Scene } from "@/constellation/scene";
 import type { Session } from "@/constellation/session";
 import { Signal } from "@/constellation/signal";
 import type { Stage } from "@/constellation/stage";
-import { useElementSize, useMediaQuery } from "@/lib/hooks";
+import { useDocumentVisible, useElementSize, useMediaQuery } from "@/lib/hooks";
 import { addressLabel } from "@/lib/labels";
 import { formatDate, unixToDay } from "@/lib/time";
 import { Button, CopyButton, cx, isUnsupported } from "@/ui/primitives";
 import { Filters, Finder, Key, Provenance, ZoomScale } from "./Controls";
 import { Inspector } from "./Inspector";
 import { MapCanvas } from "./MapCanvas";
-import { Notice, Progress, ReplayDate, Totals } from "./Messages";
+import { Notice, Progress, QuestLine, ReplayDate, Totals } from "./Messages";
 import s from "./map.module.css";
 import { PaymentsTable } from "./PaymentsTable";
 import { ReachControl } from "./ReachControl";
 import { parseMapSearch } from "./search";
 import { Player, Timeline, usePlaying } from "./Timeline";
-import { useSession, useTraceInAddress } from "./useSession";
-import { amount, coverageLine, formatRange, nameOf, plural } from "./words";
+import { useMapInAddress, useSession } from "./useSession";
+import { amount, coverageLine, formatRange, nameOf, newsLine, plural } from "./words";
+
+/** Milliseconds the replay waits for the months in which the money moved. It can also do without. */
+const PATIENCE = 2500;
+/** And after a new block until the data source has surely added it to the histories. */
+const SOON = 1200;
+const pause = (time: number) => new Promise<void>((resolve) => setTimeout(resolve, time));
 
 export function MapPage({ address }: { address: string }) {
   const session = useSession(address);
@@ -47,9 +56,12 @@ function OpenMap({ session }: { session: Session }) {
   const [stage, setStage] = useState<Stage | null>(null);
   const [view, setView] = useState<"map" | "table">("map");
   const [undrawable, setUndrawable] = useState(false);
-  const [keyOpen, setKeyOpen] = useState(() => window.innerWidth >= 1180 && window.innerHeight >= 740);
+  /** null until somebody opens or closes it: then it is open where there is room */
+  const [keyChoice, setKeyChoice] = useState<boolean | null>(null);
   const [speed, setSpeed] = useState(1);
   const [saving, setSaving] = useState<"idle" | "busy" | "failed">("idle");
+  /** on a narrow screen there is only room for the finder while somebody needs it */
+  const [finding, setFinding] = useState(false);
   const [replay] = useState(() => new Signal<ReplayStatus | null>(null));
   const playing = usePlaying(replay);
   const map = useRef<HTMLDivElement>(null);
@@ -57,8 +69,8 @@ function OpenMap({ session }: { session: Session }) {
   const bottom = useRef<HTMLElement>(null);
   const side = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
-  /** a star to travel to, once the map has made room for its details */
-  const destination = useRef<string | null>(null);
+  /** a star to show with its trail, wherever the view is, once the map has made room for its details */
+  const wanted = useRef<string | null>(null);
   const topSize = useElementSize(top);
   const bottomSize = useElementSize(bottom);
   const sideSize = useElementSize(side);
@@ -66,11 +78,18 @@ function OpenMap({ session }: { session: Session }) {
   // The same limits as in map.module.css.
   const narrow = useMediaQuery("(max-width: 820px) and (min-height: 521px)");
   const roomy = useMediaQuery("(min-width: 1700px)");
+  const roomForKey = useMediaQuery("(min-width: 1180px) and (min-height: 740px)");
   const margin = useMediaQuery("(min-width: 1180px)");
   const low = useMediaQuery("(max-height: 520px)");
   const dateBeside = useMediaQuery("(min-width: 1440px) and (min-height: 521px)");
 
-  useTraceInAddress(session, snapshot.trace);
+  useMapInAddress(session, snapshot);
+
+  // A block that comes while history plays is caught up with by the next one.
+  const visible = useDocumentVisible();
+  useBlockEvents(() => {
+    if (visible && playing === "off") setTimeout(() => void session.follow(), SOON);
+  });
 
   const { focus, weights, whole, selection, expansions, span, filter, trace, walk } = snapshot;
   const label = addressLabel(focus);
@@ -83,7 +102,7 @@ function OpenMap({ session }: { session: Session }) {
   const halved = narrow && inspecting;
   const keyShown = view === "map" && playing === "off" && mapped && !halved;
   // The key folds away beside the inspector unless there is room for both.
-  const keyFull = keyOpen && (!inspecting || roomy);
+  const keyFull = (keyChoice ?? roomForKey) && (!inspecting || roomy);
   const insets = {
     top: playing !== "off" && dateBeside ? 132 : narrow ? topSize.height + 12 : 58,
     left: narrow ? 14 : keyShown && keyFull ? 118 : 44,
@@ -95,25 +114,37 @@ function OpenMap({ session }: { session: Session }) {
     session.pull(id);
     if (!session.getSnapshot().structure.indexOf.has(id)) return;
     setView("map");
-    destination.current = id;
+    wanted.current = id;
     session.select({ type: "star", id });
+  };
+  const connect = (id: string) => {
+    setView("map");
+    wanted.current = id;
+    void session.seek(id);
   };
   // How far and which way stays as it is, wherever the map goes.
   const start = (address: string) =>
     void navigate({
       to: "/constellation/$address",
       params: { address },
-      search: parseMapSearch,
+      search: (now: Record<string, unknown>) => ({ ...parseMapSearch(now), star: undefined }),
       viewTransition: false,
     });
   const makeCentre = (id: string) => {
     session.recentre(id);
     start(id);
   };
-  const togglePlay = () => {
+  const togglePlay = async () => {
     if (!stage || !span) return;
-    if (playing === "playing") stage.pauseReplay();
-    else stage.play(speed);
+    if (playing === "playing") {
+      stage.pauseReplay();
+      return;
+    }
+    if (playing === "off") {
+      await Promise.race([session.byMonth(), pause(PATIENCE)]);
+      stage.show(session.getSnapshot());
+    }
+    stage.play(speed);
   };
   const toggleView = () => {
     if (view === "map") stage?.stopReplay();
@@ -150,9 +181,8 @@ function OpenMap({ session }: { session: Session }) {
   // Selecting something hidden under a panel brings it into view.
   const reveal = useEffectEvent(() => {
     if (selection?.type !== "star") return;
-    if (destination.current === selection.id) stage?.goTo(selection.id);
-    else stage?.nudge(selection.id);
-    destination.current = null;
+    stage?.nudge(selection.id, wanted.current === selection.id || undefined);
+    wanted.current = null;
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the selection or the panel changes.
   useEffect(reveal, [selection, inspecting, sideSize.height, topSize.height]);
@@ -189,7 +219,7 @@ function OpenMap({ session }: { session: Session }) {
           onStage={setStage}
           onCentre={makeCentre}
           onOpenAddress={(id) => void navigate({ to: "/address/$address", params: { address: id } })}
-          onTogglePlay={togglePlay}
+          onTogglePlay={() => void togglePlay()}
           onFailed={() => {
             setUndrawable(true);
             setView("table");
@@ -212,8 +242,29 @@ function OpenMap({ session }: { session: Session }) {
             {label ?? shortAddress(focus)}
             <CopyButton value={focus} label="Copy address" />
           </h1>
+          {narrow && !isUnsupported(centre?.error) && (
+            <button
+              type="button"
+              className={s.findToggle}
+              aria-label="Find an address"
+              aria-expanded={finding}
+              onClick={() => setFinding(!finding)}
+            >
+              <Search size={17} />
+            </button>
+          )}
           <Totals snapshot={snapshot} />
-          {!isUnsupported(centre?.error) && <Finder snapshot={snapshot} onGoTo={goTo} onStart={start} />}
+          {!isUnsupported(centre?.error) && (!narrow || finding) && (
+            <Finder
+              snapshot={snapshot}
+              focused={finding}
+              onGoTo={goTo}
+              onConnect={session.source.capabilities?.graph ? connect : null}
+              onStart={start}
+              onClose={() => setFinding(false)}
+            />
+          )}
+          <QuestLine session={session} snapshot={snapshot} onStart={start} />
           {!barren && !narrow && <ReachControl session={session} snapshot={snapshot} brief={low} />}
         </div>
         <div className={s.tools} data-solid>
@@ -257,7 +308,7 @@ function OpenMap({ session }: { session: Session }) {
 
       {keyShown && (
         <div className={s.keyWrap} data-solid style={{ bottom: bottomSize.height + 10 }}>
-          <button type="button" className={s.keyToggle} aria-expanded={keyFull} onClick={() => setKeyOpen(!keyFull)}>
+          <button type="button" className={s.keyToggle} aria-expanded={keyFull} onClick={() => setKeyChoice(!keyFull)}>
             Key
           </button>
           {keyFull && <Key snapshot={snapshot} />}
@@ -283,6 +334,7 @@ function OpenMap({ session }: { session: Session }) {
                 replay={replay}
                 disabled={!span || view === "table"}
                 speed={speed}
+                onToggle={() => void togglePlay()}
                 onSpeed={(value) => {
                   setSpeed(value);
                   stage?.setSpeed(value);
@@ -310,6 +362,10 @@ function OpenMap({ session }: { session: Session }) {
                 </span>
               )}
               <Progress session={session} snapshot={snapshot} />
+              {/* On the map a comet with the amount says it. */}
+              <span className="sr-only" role="status">
+                {newsLine(snapshot)}
+              </span>
             </div>
           </>
         )}

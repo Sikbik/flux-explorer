@@ -30,11 +30,14 @@ import {
   type Height,
   type HistoryQuery,
   type LiveEvent,
+  type MonthSum,
   type NodeEntry,
   type NodeHistory,
   type NodeRef,
   type Page,
   type PageQuery,
+  type PairHistory,
+  type PairTx,
   type Payout,
   type ProducerStat,
   type Registry,
@@ -238,13 +241,24 @@ const addressShape = is.shape<AddressSummary>({
   rank: countOrNull,
 });
 
-const addressTxShape = is.shape<AddressTx>({
+const addressTx = {
   txid: is.hash,
   height: countOrNull,
   time: is.count,
   kind,
   delta: is.amount,
   counterparties: is.list(is.text),
+};
+const addressTxShape = is.shape<AddressTx>(addressTx);
+
+const pairHistoryShape = is.shape<PairHistory>({
+  received: is.amount,
+  sent: is.amount,
+  txCount: is.count,
+  firstSeen: is.nullable(seenAt),
+  lastSeen: is.nullable(seenAt),
+  items: is.list(is.shape<PairTx>({ ...addressTx, received: is.amount, sent: is.amount })),
+  next: textOrNull,
 });
 
 const counterpartiesShape = is.shape<Counterparties>({
@@ -283,6 +297,7 @@ const graphShape = is.shape<AddressGraph>({
       txCount: is.count,
       firstSeen: seenAt,
       lastSeen: seenAt,
+      months: is.optional(is.list(is.shape<MonthSum>({ month: is.text, value: is.amount, txCount: is.count }))),
     }),
   ),
   complete: is.flag,
@@ -556,6 +571,13 @@ export class RattleSource implements ChainSource {
     return this.page(`/address/${encodeURIComponent(address)}/txs`, query, addressTxShape, "history", signal);
   }
 
+  addressTxsWith(address: string, other: string, query: PageQuery, signal?: AbortSignal): Promise<PairHistory> {
+    const limit = query.limit && Math.min(100, query.limit);
+    const { cursor } = query;
+    const path = withQuery(`/address/${encodeURIComponent(address)}/txs`, { with: other, limit, cursor });
+    return this.read(path, pairHistoryShape, "history", signal);
+  }
+
   addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties> {
     const txs = query.txs && Math.min(1_000, query.txs);
     const limit = query.limit && Math.min(100, query.limit);
@@ -566,9 +588,15 @@ export class RattleSource implements ChainSource {
 
   addressGraph(address: string, query: GraphQuery, signal?: AbortSignal): Promise<AddressGraph> {
     const hops = query.hops && Math.min(4, query.hops);
-    const fanout = query.fanout && Math.min(50, query.fanout);
-    const { direction } = query;
-    const path = withQuery(`/address/${encodeURIComponent(address)}/graph`, { hops, fanout, direction });
+    const fanout = [query.fanout ?? []].flat().map((others) => Math.min(100, others));
+    const { direction, busy } = query;
+    const path = withQuery(`/address/${encodeURIComponent(address)}/graph`, {
+      hops,
+      fanout: fanout.join(","),
+      direction,
+      busy,
+      months: query.months ? "on" : undefined,
+    });
     return this.read(path, graphShape, "graph", signal);
   }
 

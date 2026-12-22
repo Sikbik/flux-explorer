@@ -17,15 +17,30 @@ import { cx, HexMark } from "@/ui/primitives";
 import s from "./map.module.css";
 import { coverageLine, nameOf } from "./words";
 
-/** Finds an address on the map, or starts a new map from one that is not on it. */
+interface Option {
+  key: string;
+  label: ReactNode;
+  note?: ReactNode;
+  go: () => void;
+}
+
+/** Finds an address on the map. For one that is not there, it finds out how it is connected, or starts a new map. */
 export function Finder({
   snapshot,
+  focused,
   onGoTo,
+  onConnect,
   onStart,
+  onClose,
 }: {
   snapshot: Snapshot;
+  /** it was just opened, so somebody is about to type */
+  focused: boolean;
   onGoTo: (id: string) => void;
+  /** null where the data source cannot follow the money by itself */
+  onConnect: ((address: string) => void) | null;
   onStart: (address: string) => void;
+  onClose: () => void;
 }) {
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
@@ -33,16 +48,30 @@ export function Finder({
   const list = useId();
   const needle = useDeferredValue(text.trim());
   const hits = needle ? findStars(snapshot, needle) : [];
-  const elsewhere = needle !== "" && transparentKind(needle) !== null && !hits.includes(needle);
-  const options = [
-    ...hits.map((id) => ({ id, go: () => onGoTo(id), note: snapshot.structure.foldOf.has(id) ? "Folded" : "" })),
-    ...(elsewhere ? [{ id: needle, go: () => onStart(needle), note: "Start a new map here" }] : []),
-  ];
+  const options = hits.map(
+    (id): Option => ({
+      key: id,
+      label: <span className="mono">{nameOf(snapshot, id)}</span>,
+      note: snapshot.structure.foldOf.has(id) && "Folded",
+      go: () => onGoTo(id),
+    }),
+  );
+  if (needle !== "" && transparentKind(needle) !== null && !hits.includes(needle)) {
+    const note = <span className="mono">{shortAddress(needle)}</span>;
+    if (onConnect)
+      options.push({ key: "connect", label: "See how it is connected", note, go: () => onConnect(needle) });
+    options.push({ key: "start", label: "Start a new map from it", note, go: () => onStart(needle) });
+  }
   const selected = Math.min(active, Math.max(0, options.length - 1));
-  const choose = (index: number) => {
-    options[index]?.go();
+  const close = () => {
     setText("");
     setOpen(false);
+    onClose();
+  };
+  const choose = (index: number) => {
+    if (!options[index]) return;
+    options[index].go();
+    close();
   };
   return (
     <div className={s.finder}>
@@ -57,6 +86,8 @@ export function Finder({
         placeholder="Find an address"
         spellCheck={false}
         autoComplete="off"
+        // biome-ignore lint/a11y/noAutofocus: it is only there because somebody just asked for it.
+        autoFocus={focused}
         value={text}
         onChange={(event) => {
           setText(event.target.value);
@@ -70,16 +101,19 @@ export function Finder({
           if (event.key === "ArrowDown") setActive((selected + 1) % n);
           else if (event.key === "ArrowUp") setActive((selected - 1 + n) % n);
           else if (event.key === "Enter") choose(selected);
-          else if (event.key === "Escape") setOpen(false);
+          else if (event.key === "Escape") close();
           else return;
           event.preventDefault();
         }}
       />
+      {open && !needle && onConnect && (
+        <p className={cx(s.finderList, s.finderNone)}>Paste any address to see how it is connected to this one.</p>
+      )}
       {open && needle && (
         <div id={list} role="listbox" aria-label="Matches" className={s.finderList}>
           {options.map((option, i) => (
             <button
-              key={option.id}
+              key={option.key}
               id={`${list}-${i}`}
               type="button"
               role="option"
@@ -90,13 +124,11 @@ export function Finder({
               onPointerMove={() => setActive(i)}
               onClick={() => choose(i)}
             >
-              <span className="mono">{addressLabel(option.id) ?? shortAddress(option.id)}</span>
+              <span>{option.label}</span>
               <span className={s.faint}>{option.note}</span>
             </button>
           ))}
-          {options.length === 0 && (
-            <p className={s.finderNone}>Not on this map. Paste a whole address to start from it.</p>
-          )}
+          {options.length === 0 && <p className={s.finderNone}>Not on this map. Paste the whole address to go on.</p>}
         </div>
       )}
     </div>
@@ -322,6 +354,7 @@ export function Provenance({ session, snapshot, brief }: { session: Session; sna
   const { hops } = snapshot.trace;
   const cut = snapshot.structure.stars.some(({ circle }) => circle?.newest);
   const { named = 0, total = 0 } = snapshot.structure.stars[0]?.circle ?? {};
+  const graph = session.source.capabilities?.graph ?? false;
   const registry = useRegistry();
   return (
     <div className={s.provenance}>
@@ -339,48 +372,55 @@ export function Provenance({ session, snapshot, brief }: { session: Session; sna
         }}
       >
         <summary>How this map is made</summary>
-        <div className={s.howText}>
+        <dl className={s.howText}>
           {hops > 1 && (
-            <p>
-              The map follows the money outwards, one orbit per hop, the strongest ties first: from whoever paid the
-              centre back to who had paid them, and from whoever it paid on to whom they paid. Payments whose dates do
-              not fit such a trail are left out. It does not go on from addresses that deal with more than {CROWD}{" "}
-              others, such as exchanges, because the money of many people mixes there. Ties among the others are faint.{" "}
-              {session.source.capabilities?.graph
-                ? "Some of them are missing at first: selecting a star loads the rest of its own."
-                : "Those between two stars on the outermost orbit are not known."}
-            </p>
+            <>
+              <dt>Hops</dt>
+              <dd>
+                Each orbit is one step further along the money, the largest payments first: back to those who paid the
+                payers, and on to those the payees paid. Payments whose dates do not fit are left out.{" "}
+                {graph
+                  ? "Selecting a star loads the rest of its ties."
+                  : "How those on the last orbit dealt with each other is not known."}
+              </dd>
+              <dt>Busy</dt>
+              <dd>
+                The map stops at addresses that deal with more than {CROWD} others, such as exchanges. The money of many
+                people mixes there.
+              </dd>
+            </>
           )}
-          {session.adds ? (
-            <p>
-              The data source adds up who paid whom over{" "}
-              {cut ? "up to 1,000 of the newest transactions" : "the whole history"} of each address. Where several
-              addresses share a transaction, it splits the amount in proportion.
-              {named < total &&
-                ` Of the ${formatCount(total)} addresses the centre dealt with, the map asks for the ${formatCount(BY_NAME)} largest.`}{" "}
-              The timeline and the replay need single transactions, and those are only read for the centre and for stars
-              you expand, newest first. Of all other ties the map knows the sum and the first and last date.
-            </p>
-          ) : (
-            <p>
-              Every address on the map is read from its own history, newest first, so older payments can be missing. The
-              data names at most {MAX_PARTIES} addresses on the other side of a transaction. When there are several, the
-              amount is split evenly between them.
-            </p>
-          )}
-          <p>
-            ≈ marks amounts with a transaction that several addresses shared. ≥ marks sums that may be larger, because
-            some payments have dates that were not read.
-          </p>
-          <p>
-            Shielded payments hide who is on the other side. Change that returns to the sender is left out. Bar heights
-            on the timeline follow the square root of the amount.
-          </p>
-          <p className={s.keys}>
+          <dt>Amounts</dt>
+          <dd>
+            {session.adds
+              ? `Sums over ${cut ? "up to 1,000 of the newest transactions" : "the whole history"} of each address. `
+              : "Read from the history of each address, newest first, so older payments can be missing. "}
+            {named < total &&
+              `Of the ${formatCount(total)} addresses the centre dealt with, only the ${formatCount(BY_NAME)} largest are named. `}
+            {session.adds
+              ? "A payment that several addresses share is split between them in proportion"
+              : `The data names at most ${MAX_PARTIES} addresses on the other side of a payment, and it is split evenly between them`}
+            , which ≈ marks as an estimate. ≥ marks what may be more, as some payments have dates that were not read.
+          </dd>
+          <dt>Time</dt>
+          <dd>
+            {graph
+              ? "The timeline and the replay go by month. "
+              : session.adds &&
+                "Single payments are only read for the centre and for stars you expand. Of the others the first and the last date are known. "}
+            Pale bars are averages over a longer time. Bars grow with the square root of the amount, so that small ones
+            can be seen.
+          </dd>
+          <dt>Private</dt>
+          <dd>
+            Shielded payments hide who is on the other side. Change that returns to the sender is left out everywhere.
+          </dd>
+          <dt className={s.keys}>Keys</dt>
+          <dd className={s.keys}>
             <kbd>← ↑ ↓ →</kbd> next star <kbd>T</kbd> along its trail <kbd>Enter</kbd> expand <kbd>C</kbd> make centre{" "}
             <kbd>1</kbd> to <kbd>4</kbd> hops <kbd>+ −</kbd> zoom <kbd>0</kbd> fit <kbd>Space</kbd> play
-          </p>
-        </div>
+          </dd>
+        </dl>
       </details>
     </div>
   );

@@ -21,7 +21,7 @@ async function ledgerOf(payments: Payment[], asked: string[]): Promise<Ledger> {
 function chartOf(payments: Payment[], hops: number, ...ways: Direction[]): Ledger {
   const ledger = new Ledger();
   for (const way of ways) {
-    ledger.chart(way, graphAround(payments, "A", { hops, direction: way === "sources" ? "in" : "out" }));
+    ledger.chart({ way, graph: graphAround(payments, "A", { hops, direction: way === "sources" ? "in" : "out" }) });
   }
   return ledger;
 }
@@ -32,7 +32,7 @@ const reachOf = (ledger: Ledger, plan: Partial<Plan> = {}, options: Partial<Reac
     plan: { ...PLAN, ...plan },
     opened: new Set(),
     closed: new Set(),
-    failed: new Set(),
+    skip: new Set(),
     keep: new Set(),
     isLandmark: () => false,
     rewards: false,
@@ -71,15 +71,11 @@ describe("explore", () => {
 
   it("names those to ask next, strongest first and one hop at a time", async () => {
     const ledger = await ledgerOf([...CHAIN, ["w", "A", 500, 200]], ["A"]);
-    expect(reachOf(ledger).wanted).toEqual({
-      hop: 1,
-      addresses: ["w", "x1", "y1"],
-      ways: ["sources", "destinations"],
-    });
-    expect(reachOf(ledger, { way: "sources" }).wanted).toMatchObject({ addresses: ["w", "x1"], ways: ["sources"] });
+    expect(reachOf(ledger).wanted).toEqual({ hop: 1, addresses: ["w", "x1", "y1"] });
+    expect(reachOf(ledger, { way: "sources" }).wanted.addresses).toEqual(["w", "x1"]);
     expect(reachOf(ledger, { hops: 1 }).wanted.addresses).toEqual([]);
     expect(reachOf(ledger, { asks: 2 }).wanted.addresses).toEqual(["w", "x1"]);
-    expect(reachOf(ledger, {}, { failed: new Set(["w"]) }).wanted.addresses).toEqual(["x1", "y1"]);
+    expect(reachOf(ledger, {}, { skip: new Set(["w"]) }).wanted.addresses).toEqual(["x1", "y1"]);
     expect(reachOf(ledger, {}, { closed: new Set(["w"]) }).wanted.addresses).toEqual(["x1", "y1"]);
   });
 
@@ -156,7 +152,7 @@ describe("explore", () => {
   it("does not go on from an address that deals with crowds, unless it was opened by hand", async () => {
     const payments: Payment[] = [
       ["exchange", "A", 50, 1000],
-      ...Array.from({ length: 210 }, (_, i): Payment => [`c${i}`, "exchange", 300 - i, 500]),
+      ...Array.from({ length: 510 }, (_, i): Payment => [`c${i}`, "exchange", 600 - i, 500]),
     ];
     const ledger = await ledgerOf(payments, ["A", "exchange"]);
     const closed = reachOf(ledger);
@@ -186,6 +182,26 @@ describe("explore", () => {
     expect(reachOf(ledger, { fanout: [10] }).found.get("A")!.rest).toEqual([]);
     const kept = reachOf(ledger, { fanout: [6] }, { keep: new Set(["p10"]), isLandmark: (a) => a === "p11" });
     expect(kept.found.get("A")!.rest).toEqual(["p6", "p7", "p8", "p9"]);
+  });
+
+  it("keeps a trail that somebody asked for together, from whichever end it is seen", async () => {
+    const ledger = await ledgerOf(CHAIN, ["A", "x1", "y1"]);
+    const trails = new Map([
+      ["A", new Set(["x1"])],
+      ["x1", new Set(["A", "s"])],
+      ["s", new Set(["x1"])],
+    ]);
+    // Neither far enough nor in the direction of the map, and s only got money from a payer.
+    const { found } = reachOf(ledger, { hops: 1, way: "destinations" }, { trails });
+    expect(["x1", "s"].map((id) => found.get(id))).toMatchObject([
+      { hop: 1, home: "A" },
+      { hop: 2, home: "x1", linked: false, followed: false },
+    ]);
+    const back = reachOf(ledger, { hops: 1 }, { focus: "s", trails }).found;
+    expect(["x1", "A"].map((id) => back.get(id))).toMatchObject([
+      { hop: 1, home: "s" },
+      { hop: 2, home: "x1" },
+    ]);
   });
 
   it("puts an address the centre passed over where it is closest, once it matters further out", async () => {

@@ -12,6 +12,11 @@ import { useFleets } from "./useSession";
 import { amount, nameOf, plural } from "./words";
 
 const ROOM: Room = { fanout: [10], opened: 0, asks: 0, stars: 12 };
+/** The words sit on the left of the map when there is room, and below when there is not. */
+const LAYOUTS = {
+  beside: { form: { axis: "x", shape: 2.6 }, insets: { top: 16, bottom: 34, left: 262, right: 30 } },
+  below: { form: { axis: "x", shape: 1.5 }, insets: { top: 14, bottom: 108, left: 16, right: 16 } },
+} as const;
 /** Where the data source does not add up counterparties: enough for the main ties, in one or two requests. */
 const GLANCE = { enough: 80, atMost: 200 };
 
@@ -46,7 +51,7 @@ function Miniature({ address, onLead }: { address: string; onLead: (text: string
   const [session, setSession] = useState<Session | null>(null);
   useEffect(() => {
     const history = source.capabilities?.counterparties ? null : GLANCE;
-    const created = new Session({ source, focus: address, axis: "x", room: ROOM, history, shape: 2.6 });
+    const created = new Session({ source, focus: address, room: ROOM, history, ...LAYOUTS.beside.form });
     setSession(created);
     void created.open(address);
     return () => created.dispose();
@@ -87,12 +92,9 @@ function Drawn({ session, onLead }: { session: Session; onLead: (text: string) =
   useEffect(() => stage?.show(snapshot), [stage, snapshot]);
   useEffect(() => stage?.setStill(reduced), [stage, reduced]);
   useEffect(() => stage?.setPaused(!onScreen || !visible), [stage, onScreen, visible]);
-  useEffect(() => {
-    // The words sit on the left when there is room, below when there is not.
-    stage?.setInsets(
-      width > 560 ? { top: 16, bottom: 34, left: 262, right: 30 } : { top: 14, bottom: 108, left: 16, right: 16 },
-    );
-  }, [stage, width]);
+  const layout = LAYOUTS[width > 560 ? "beside" : "below"];
+  useEffect(() => session.reshape(layout.form), [session, layout]);
+  useEffect(() => stage?.setInsets(layout.insets), [stage, layout]);
 
   return <span ref={host} className={s.host} aria-hidden="true" />;
 }

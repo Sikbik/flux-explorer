@@ -7,18 +7,18 @@
  *   When both sides of a transfer have been read, the side that names a single party wins, so estimates turn
  *   into exact amounts as the map grows.
  * - When a tie was told more than once, the sum over most of its transactions wins. Sums are never added to
- *   each other, unless one is about what went there and the other about what came back.
+ *   each other.
  * - A transaction that was read is part of the sum that covers it. What is left of the sum is a lump: money that
- *   moved between two dates, without anyone having looked when.
+ *   moved between two dates, without anyone having looked when. Where sums are known by month there is one for each.
  *
  * Block rewards come from nobody and can outnumber everything else by thousands, so they are usually read
  * apart from the history: the latest of them, beside the pages of everything else.
  */
 import { fluxNumber, zat } from "@/chain/units";
-import type { AddressGraph, AddressTx, GraphEdge, Page, SeenAt, TxKind } from "@/data/contract";
+import type { AddressTx, GraphEdge, Page, SeenAt, TxKind } from "@/data/contract";
 import { entry } from "./entry";
 import type { Way } from "./reach";
-import type { Testimony } from "./walk";
+import type { Charted, Testimony } from "./walk";
 
 /** Where block rewards come from: new coins, paid by the protocol rather than by an address. */
 export const PROTOCOL = "protocol";
@@ -42,7 +42,10 @@ export interface Transfer {
   estimated: boolean;
 }
 
-/** Payments between two addresses of which only the sum is known, because nobody read the transactions. */
+/**
+ * Payments between two addresses of which only the sum is known, because nobody read the transactions: all there
+ * were, or those of a month.
+ */
 export interface Lump {
   /** what the tie's `a` paid to its `b`, and got back */
   paid: bigint;
@@ -61,8 +64,8 @@ export interface Tie {
   b: string;
   /** the transactions that were read, oldest first */
   transfers: readonly Transfer[];
-  /** and the rest */
-  lump: Lump | null;
+  /** and the rest, oldest first */
+  lumps: readonly Lump[];
   /** FLUX that went from a to b and back, as floats, for ranking and geometry */
   paid: number;
   back: number;
@@ -93,9 +96,8 @@ export interface Coverage {
   complete: boolean;
   /** where to go on reading */
   cursor: string | null;
-  /** time of the oldest and newest transaction read */
+  /** Time of the oldest transaction read. Everything since then is known, except rewards that were read apart. */
   oldest: number | null;
-  newest: number | null;
   rewards: Tally;
   /** money with no visible other side, such as an address paying itself */
   unattributed: Tally;
@@ -207,24 +209,22 @@ function resolve(views: ReadonlyMap<string, View>): Transfer[] {
 export const byTime = (x: Transfer, y: Transfer) =>
   x.time - y.time || x.height - y.height || (x.txid < y.txid ? -1 : x.txid > y.txid ? 1 : 0);
 
-interface Sum {
-  value: bigint;
-  /** transactions */
+/** What somebody said about a tie as a whole. */
+interface Told {
+  first: SeenAt;
+  last: SeenAt;
+  /** what went between the two, all of it at once or month by month */
+  periods: Lump[];
+  monthly: boolean;
+  /** transactions, in all of it */
   count: number;
 }
 
-/** What somebody said about a tie as a whole. */
-interface Told {
-  /** what the tie's `a` paid to its `b`, and got back; null when nothing was said about it */
-  paid: Sum | null;
-  back: Sum | null;
-  first: SeenAt;
-  last: SeenAt;
+/** The first second of a month such as "2026-12", and its last. */
+function boundsOf(month: string): [first: number, last: number] {
+  const [year, number] = month.split("-").map(Number) as [number, number];
+  return [Date.UTC(year, number - 1) / 1000, Date.UTC(year, number) / 1000 - 1];
 }
-
-const countOf = ({ paid, back }: Told) => (paid?.count ?? 0) + (back?.count ?? 0);
-/** Of two that know of the same number of transactions, one that speaks about both directions says more. */
-const worthOf = (told: Told) => countOf(told) + (told.paid && told.back ? 0.5 : 0);
 
 interface Pair {
   a: string;
@@ -235,83 +235,129 @@ interface Pair {
   moves: Map<string, Transfer[]>;
 }
 
+/** Reads the sums of both directions between two addresses, of which this is the first. */
+function toldBy(edges: readonly GraphEdge[], a: string): Told {
+  let { firstSeen: first, lastSeen: last } = edges[0]!;
+  for (const { firstSeen, lastSeen } of edges) {
+    if (firstSeen.height < first.height) first = firstSeen;
+    if (lastSeen.height > last.height) last = lastSeen;
+  }
+  const monthly = edges.every(({ months }) => months !== undefined);
+  const periods = new Map<string, Lump>();
+  for (const { from, value, txCount, months } of edges) {
+    for (const sum of monthly ? months! : [{ month: "", value, txCount }]) {
+      const period = entry(periods, sum.month, () => {
+        const [start, end] = sum.month ? boundsOf(sum.month) : [first.time, last.time];
+        const bounds = { first: Math.max(start, first.time), last: Math.min(end, last.time) };
+        return { paid: 0n, back: 0n, count: 0, ...bounds };
+      });
+      period[from === a ? "paid" : "back"] += zat(sum.value);
+      period.count += sum.txCount;
+    }
+  }
+  const inOrder = [...periods.values()].sort((x, y) => x.first - y.first);
+  return { first, last, monthly, periods: inOrder, count: inOrder.reduce((sum, { count }) => sum + count, 0) };
+}
+
 /**
  * Makes one tie of all records about a pair. A sum covers the transactions of the two without a gap, from the
  * first one it names to the last, so one that was read is part of it in between, and comes on top of it outside.
  */
 function reconcile(pair: Pair): Tie {
   let transfers = [...pair.moves.values()].flat().sort(byTime);
+  // Whoever counted more transactions knows more, and of two who counted the same the one who knows the months.
   let told: Told | null = null;
-  for (const one of pair.told.values()) if (!told || worthOf(one) > worthOf(told)) told = one;
-
-  let lump: Lump | null = null;
+  for (const one of pair.told.values()) {
+    if (!told || one.count > told.count || (one.count === told.count && one.monthly && !told.monthly)) told = one;
+  }
+  const lumps: Lump[] = [];
   if (told) {
-    const { paid: there, back: here, first, last } = told;
-    // A sum of what went one way says nothing about transactions that went the other.
-    const covers = ({ height, from }: Transfer) =>
-      height >= first.height && height <= last.height && (from === pair.a ? there : here) !== null;
-    const covered = transfers.filter(covers);
-    const read = new Set(covered.map((t) => t.txid)).size;
-    const all = countOf(told);
-    const missing = Math.max(0, all - read);
-    /** Fits the transactions of one direction into the sum, and returns what is left of it. */
-    const restOf = (from: string, said: Sum | null): bigint => {
-      if (!said) return 0n;
-      const sum = said.value;
-      let exact = 0n;
-      let guessed = 0n;
-      for (const t of covered) {
-        if (t.from !== from) continue;
-        if (t.estimated) guessed += t.value;
-        else exact += t.value;
-      }
-      /** Makes either the exact or the guessed amounts add up to this, to the last zatoshi. */
-      const scale = (estimated: boolean, now: bigint, goal: bigint) => {
-        let before = 0n;
-        transfers = transfers.map((t) => {
-          if (t.estimated !== estimated || t.from !== from || !covers(t)) return t;
-          const start = (before * goal) / now;
-          before += t.value;
-          const value = (before * goal) / now - start;
-          return { ...t, value, flux: fluxNumber(value) };
-        });
-      };
-      // What the sender has on record includes the fee. When all of a sum was read, it shows how much that was.
-      if (exact > sum && read === all) scale(false, exact, sum);
-      const room = sum > exact ? sum - exact : 0n;
-      // The sum knows who paid how much of a shared transaction. An even split does not, so it gives way.
-      if (guessed > 0n && (guessed > room || missing === 0)) {
-        scale(true, guessed, room);
-        return 0n;
-      }
-      return room - guessed;
-    };
-    const paid = restOf(pair.a, there);
-    const back = restOf(pair.b, here);
-    if (missing > 0) lump = { paid, back, count: missing, first: first.time, last: last.time };
+    const { first, last, periods } = told;
+    const read = periods.map((): Transfer[] => []);
+    let at = 0;
+    for (const t of transfers) {
+      if (t.height < first.height || t.height > last.height) continue;
+      while (at < periods.length - 1 && t.time > periods[at]!.last) at++;
+      read[at]!.push(t);
+    }
+    const better = new Map<Transfer, Transfer>();
+    periods.forEach((period, i) => {
+      const { fitted, rest } = fitInto(period, read[i]!, pair.a);
+      for (const [k, t] of fitted.entries()) if (t !== read[i]![k]) better.set(read[i]![k]!, t);
+      if (rest) lumps.push(rest);
+    });
+    if (better.size > 0) transfers = transfers.map((t) => better.get(t) ?? t);
   }
 
   const tie: Tie = {
     a: pair.a,
     b: pair.b,
     transfers,
-    lump,
-    paid: lump ? fluxNumber(lump.paid) : 0,
-    back: lump ? fluxNumber(lump.back) : 0,
-    count: lump?.count ?? 0,
-    first: lump?.first ?? Number.POSITIVE_INFINITY,
-    last: lump?.last ?? 0,
+    lumps,
+    paid: 0,
+    back: 0,
+    count: 0,
+    first: Number.POSITIVE_INFINITY,
+    last: 0,
   };
+  const reachOut = (first: number, last: number) => {
+    tie.first = Math.min(tie.first, first);
+    tie.last = Math.max(tie.last, last);
+  };
+  for (const { paid, back, count, first, last } of lumps) {
+    tie.paid += fluxNumber(paid);
+    tie.back += fluxNumber(back);
+    tie.count += count;
+    reachOut(first, last);
+  }
   let before = "";
   for (const t of transfers) {
     if (t.from === pair.a) tie.paid += t.flux;
     else tie.back += t.flux;
     if (t.txid !== before) tie.count++;
     before = t.txid;
-    tie.first = Math.min(tie.first, t.time);
-    tie.last = Math.max(tie.last, t.time);
+    reachOut(t.time, t.time);
   }
   return tie;
+}
+
+/** Fits the transactions that were read into the sum they are part of. What is left of the sum is its rest. */
+function fitInto(sum: Lump, read: readonly Transfer[], a: string): { fitted: Transfer[]; rest: Lump | null } {
+  let fitted = [...read];
+  const count = new Set(read.map((t) => t.txid)).size;
+  const missing = Math.max(0, sum.count - count);
+  const restOf = (all: bigint, isMine: (t: Transfer) => boolean): bigint => {
+    let exact = 0n;
+    let guessed = 0n;
+    for (const t of fitted) {
+      if (!isMine(t)) continue;
+      if (t.estimated) guessed += t.value;
+      else exact += t.value;
+    }
+    /** Makes either the exact or the guessed amounts add up to this, to the last zatoshi. */
+    const scale = (estimated: boolean, now: bigint, goal: bigint) => {
+      let before = 0n;
+      fitted = fitted.map((t) => {
+        if (t.estimated !== estimated || !isMine(t)) return t;
+        const start = (before * goal) / now;
+        before += t.value;
+        const value = (before * goal) / now - start;
+        return { ...t, value, flux: fluxNumber(value) };
+      });
+    };
+    // What the sender has on record includes the fee. When all of a sum was read, it shows how much that was.
+    if (exact > all && count === sum.count) scale(false, exact, all);
+    const room = all > exact ? all - exact : 0n;
+    // The sum knows who paid how much of a shared transaction. An even split does not, so it gives way.
+    if (guessed > 0n && (guessed > room || missing === 0)) {
+      scale(true, guessed, room);
+      return 0n;
+    }
+    return room - guessed;
+  };
+  const paid = restOf(sum.paid, (t) => t.from === a);
+  const back = restOf(sum.back, (t) => t.from !== a);
+  return { fitted, rest: missing > 0 ? { ...sum, paid, back, count: missing } : null };
 }
 
 interface History {
@@ -335,8 +381,9 @@ function* everything(history: History): Generator<AddressTx> {
 
 const NOBODY: ReadonlyMap<string, Tie> = new Map();
 
-/** Who says what a graph says. */
+/** Who says what a graph says, and what one says that knows the months. */
 const GRAPH = "graph";
+const CALENDAR = "calendar";
 
 export class Ledger {
   private readonly histories = new Map<string, History>();
@@ -367,6 +414,25 @@ export class Ledger {
     this.note(address, page.items);
   }
 
+  /** Adds transactions that came after those that were read, and returns them. Older ones go on where they were. */
+  addNewer(address: string, items: readonly AddressTx[]): AddressTx[] {
+    const history = this.history(address);
+    const newest = this.newest(address);
+    const fresh = items.filter(({ height }) => height !== null && height > newest);
+    for (const tx of fresh) history.txs.set(tx.txid, tx);
+    if (history.total !== null) history.total += fresh.length;
+    history.coverage = null;
+    this.note(address, fresh);
+    return fresh;
+  }
+
+  /** Height of the newest transaction that was read of an address, 0 without any. */
+  newest(address: string): number {
+    let newest = 0;
+    for (const { height } of this.histories.get(address)?.txs.values() ?? []) newest = Math.max(newest, height ?? 0);
+    return newest;
+  }
+
   /** Adds the latest block rewards, read apart from the history's pages. */
   addRewards(address: string, items: readonly AddressTx[], all: boolean): void {
     const history = this.history(address);
@@ -381,39 +447,29 @@ export class Ledger {
   learn({ address, counterparties, newest, edges, next }: Testimony): void {
     this.asked.set(address, next);
     this.circles.set(address, { total: counterparties, newest });
-    // A direction it does not mention is one in which nothing went.
-    this.tell(address, edges, { value: 0n, count: 0 });
+    this.tell(address, edges);
   }
 
-  /** Adds a graph that the data source made by following the money this way. */
-  chart(way: Way, { nodes, edges }: AddressGraph): void {
+  /** Adds a graph that the data source made by following the money. */
+  chart({ way, graph: { nodes, edges } }: Charted): void {
     for (const { address, counterparties, balance, expanded } of nodes) {
       this.circles.set(address, { total: counterparties });
       this.balances.set(address, zat(balance));
+      if (!expanded || way === null) continue;
       const before = this.walked.get(address);
-      if (expanded) this.walked.set(address, before === undefined || before === way ? way : "both");
+      this.walked.set(address, before === undefined || before === way ? way : "both");
     }
-    // It has what went along the way it followed, and leaves open whether anything went back.
-    this.tell(GRAPH, edges, null);
+    // One that also knows the months is not replaced by one that does not.
+    this.tell(edges[0]?.months ? CALENDAR : GRAPH, edges);
   }
 
-  /** Notes sums by who says so. `silent` is what it means when a direction is not mentioned. */
-  private tell(teller: string, edges: readonly GraphEdge[], silent: Sum | null): void {
-    const news = new Map<Pair, Told>();
-    for (const { from, to, value, txCount, firstSeen: first, lastSeen: last } of edges) {
-      if (from === to) continue;
-      const pair = this.pair(from, to);
-      const told = entry(news, pair, () => ({ paid: silent, back: silent, first, last }));
-      told[from === pair.a ? "paid" : "back"] = { value: zat(value), count: txCount };
-      if (first.height < told.first.height) told.first = first;
-      if (last.height > told.last.height) told.last = last;
+  /** Notes sums by who says so. A direction that is not mentioned is one in which nothing went. */
+  private tell(teller: string, edges: readonly GraphEdge[]): void {
+    const news = new Map<Pair, GraphEdge[]>();
+    for (const edge of edges) {
+      if (edge.from !== edge.to) entry(news, this.pair(edge.from, edge.to), () => [] as GraphEdge[]).push(edge);
     }
-    for (const [pair, told] of news) {
-      const before = pair.told.get(teller);
-      told.paid ??= before?.paid ?? null;
-      told.back ??= before?.back ?? null;
-      pair.told.set(teller, told);
-    }
+    for (const [pair, both] of news) pair.told.set(teller, toldBy(both, pair.a));
   }
 
   /** Whether the largest ties of an address are known: those to its payers or payees, or any at all. */
@@ -423,7 +479,7 @@ export class Ledger {
     return walked !== undefined && (way === undefined || walked === "both" || walked === way);
   }
 
-  /** Whether an address was asked itself. In a graph it only has a few of its ties. */
+  /** Whether an address was asked itself. In a graph it only has its ties with the others there. */
   heard(address: string): boolean {
     return this.asked.has(address);
   }
@@ -513,12 +569,12 @@ function summarise(address: string, history: History): Coverage {
   const rewards: Tally = { count: 0, value: 0n };
   const unattributed: Tally = { count: 0, value: 0n };
   let oldest: number | null = null;
-  let newest: number | null = null;
   let others = 0;
-  for (const tx of history.txs.values()) if (tx.kind !== "coinbase") others++;
+  for (const { time, kind } of history.txs.values()) {
+    if (oldest === null || time < oldest) oldest = time;
+    if (kind !== "coinbase") others++;
+  }
   for (const tx of everything(history)) {
-    if (oldest === null || tx.time < oldest) oldest = tx.time;
-    if (newest === null || tx.time > newest) newest = tx.time;
     const delta = zat(tx.delta);
     if (delta === 0n) continue;
     const tally = tx.kind === "coinbase" ? rewards : partiesOf(address, tx).length === 0 ? unattributed : null;
@@ -536,7 +592,6 @@ function summarise(address: string, history: History): Coverage {
     complete: history.complete,
     cursor: history.cursor,
     oldest,
-    newest,
     rewards,
     unattributed,
   };

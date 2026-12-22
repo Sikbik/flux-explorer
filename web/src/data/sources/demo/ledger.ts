@@ -442,6 +442,22 @@ export class Ledger {
     return { changes, complete: at === null };
   }
 
+  /** Every transaction in which one of two accounts gave to the other, newest first, as the first one sees it. */
+  between(account: number, other: number): (HistoryEntry & Pick<Partner, "received" | "sent">)[] {
+    const shared: (HistoryEntry & Pick<Partner, "received" | "sent">)[] = [];
+    let at: Place | null = { height: this.world.tip, skip: 0 };
+    while (at) {
+      const page = this.history(account, at, 1_000, "none");
+      for (const entry of page.entries) {
+        const value = entry.others.find((one) => one.account === other)?.value;
+        if (value === undefined) continue;
+        shared.push({ ...entry, received: entry.delta < 0n ? 0n : value, sent: entry.delta < 0n ? value : 0n });
+      }
+      at = page.next;
+    }
+    return shared;
+  }
+
   /** With whom an account dealt in its newest transactions, those with the largest sums first. */
   partners(account: number, txs: number): { partners: Partner[]; txs: number; complete: boolean } {
     const partners = new Map<number, Partner>();

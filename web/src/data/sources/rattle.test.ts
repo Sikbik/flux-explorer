@@ -293,9 +293,22 @@ describe("recorded answers", () => {
     expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/counterparties?txs=1000&limit=100`);
   });
 
+  it("say what went between two addresses", async () => {
+    const other = new URLSearchParams(recorded.pair.path.split("?")[1]).get("with")!;
+    const pair = await source.addressTxsWith(named(recorded.pair), other, { limit: 2 });
+    expect(pair).toEqual(recorded.pair.answer);
+    expect(pair.items).toHaveLength(2);
+    expect(pair.txCount).toBeGreaterThan(2);
+    expect(pair.next).not.toBeNull();
+    for (const { received, sent } of pair.items) expect([received, sent]).toContain("0");
+    await source.addressTxsWith(FUND, other, { limit: 500, cursor: "7.0" }).catch(() => {});
+    expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/txs?with=${other}&limit=100&cursor=7.0`);
+  });
+
   it("show the addresses around one, several steps at once", async () => {
     const middle = named(recorded.graph);
-    const graph = await source.addressGraph(middle, { hops: 2, fanout: 2, direction: "both" });
+    const query = { hops: 2, fanout: [2, 1], direction: "in", busy: 500, months: true } as const;
+    const graph = await source.addressGraph(middle, query);
     expect(graph).toEqual(recorded.graph.answer);
     expect(graph.nodes.map(({ hop, counterparties, expanded }) => [hop, counterparties, expanded])).toEqual([
       [0, 13, true],
@@ -303,10 +316,13 @@ describe("recorded answers", () => {
       // An exchange, which would bring everybody
       [1, 24_406, false],
     ]);
-    // Two that dealt both ways have an edge for each.
+    // Two that dealt both ways have an edge for each, though the search only went one way.
     expect(graph.edges.filter(({ from, to }) => [from, to].includes(graph.nodes[1]!.address))).toHaveLength(2);
+    for (const { value, months } of graph.edges) {
+      expect(months!.reduce((sum, month) => sum + BigInt(month.value), 0n)).toBe(BigInt(value));
+    }
     await source.addressGraph(FUND, { hops: 9, fanout: 500 }).catch(() => {});
-    expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/graph?hops=4&fanout=50`);
+    expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/graph?hops=4&fanout=100`);
   });
 });
 

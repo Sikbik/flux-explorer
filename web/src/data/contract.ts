@@ -257,13 +257,42 @@ export interface Counterparties {
   next?: string | null;
 }
 
+/** A transaction in which one of two addresses gave something to the other. */
+export interface PairTx extends AddressTx {
+  /** what the first of the two got from the other one in it, and what it gave to it; one of them is 0 */
+  received: Zat;
+  sent: Zat;
+}
+
+/** What went between two addresses: the sums over all of history, and a page of the transactions, newest first. */
+export interface PairHistory {
+  /** what the first of the two ever got from the other one, and gave to it */
+  received: Zat;
+  sent: Zat;
+  /** transactions, on all pages together */
+  txCount: number;
+  /** null when they never dealt with each other */
+  firstSeen: SeenAt | null;
+  lastSeen: SeenAt | null;
+  items: PairTx[];
+  /** the cursor of the next page; null when this is the last */
+  next: string | null;
+}
+
 export interface GraphQuery {
   /** how many steps to go, 1 to 4 (default 2) */
   hops?: number;
-  /** how many others each address brings along, those with the largest sums, 1 to 50 (default 10) */
-  fanout?: number;
+  /**
+   * How many others each address brings along, those with the largest sums, 1 to 100 (default 10). A list has a
+   * number for each step, and its last one holds for the steps after it.
+   */
+  fanout?: number | readonly number[];
   /** "in" follows what came in, back to where it came from, "out" what went out (default "both") */
   direction?: "in" | "out" | "both";
+  /** whoever has more counterparties than this brings nobody along, except the one asked about (default 500) */
+  busy?: number;
+  /** also say what went along each edge in every month, which takes longer (default false) */
+  months?: boolean;
 }
 
 export interface GraphNode {
@@ -274,8 +303,16 @@ export interface GraphNode {
   txCount: number;
   /** with how many others it ever dealt, in the graph or not */
   counterparties: number;
-  /** it brought others along; one with very many does not, nor do those at the last step */
+  /** it brought others along; a busy one does not, nor do those at the last step or those there was no room for */
   expanded: boolean;
+}
+
+/** What one address gave another in a month. */
+export interface MonthSum {
+  /** such as "2026-12", in UTC */
+  month: string;
+  value: Zat;
+  txCount: number;
 }
 
 /** Everything one address ever gave another. */
@@ -287,15 +324,17 @@ export interface GraphEdge {
   /** of all transactions between the two, whichever way they went */
   firstSeen: SeenAt;
   lastSeen: SeenAt;
+  /** The same by month, the oldest first, when asked for. Months without any are left out. */
+  months?: MonthSum[];
 }
 
 /** The addresses around one of them: with whom it dealt, with whom those dealt, and so on. */
 export interface AddressGraph {
   /** the nearest first */
   nodes: GraphNode[];
-  /** what the search went along; with "in" or "out", what went the other way is not among them */
+  /** all that ever went between any two of them, both ways, whichever way the search went */
   edges: GraphEdge[];
-  /** false when the search ended early for lack of room */
+  /** false when there was no room for everybody's others */
   complete: boolean;
 }
 
@@ -419,6 +458,8 @@ export interface Capabilities {
   counterparties: boolean;
   /** the addresses around one of them, several steps in one answer */
   graph: boolean;
+  /** the transactions between two addresses */
+  pairHistory: boolean;
   /** what an address held over time */
   balanceHistory: boolean;
   /** outputs know whether they are spent */
@@ -442,6 +483,7 @@ export interface ChainSource {
   tx(txid: Hash, signal?: AbortSignal): Promise<Transaction>;
   address(address: string, signal?: AbortSignal): Promise<AddressSummary>;
   addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
+  addressTxsWith(address: string, other: string, query: PageQuery, signal?: AbortSignal): Promise<PairHistory>;
   addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties>;
   addressGraph(address: string, query: GraphQuery, signal?: AbortSignal): Promise<AddressGraph>;
   addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory>;

@@ -2,9 +2,9 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { useAddress } from "@/app/queries";
+import { useAddress, useCapabilities } from "@/app/queries";
 import { TIER_INFO } from "@/chain/protocol";
-import { formatCount, formatFlux } from "@/chain/units";
+import { formatCount, formatFlux, zat } from "@/chain/units";
 import { PROTOCOL, SHIELDED, type Transfer } from "@/constellation/ledger";
 import { fleetSize, ORBITS, shortAddress } from "@/constellation/look";
 import { type Session, type Snapshot, UNFOLD_STEP } from "@/constellation/session";
@@ -14,7 +14,8 @@ import { formatDate } from "@/lib/time";
 import { Amount, Button, buttonClass, CopyButton, cx, HexMark, Skeleton, TimeAgo, tierColor } from "@/ui/primitives";
 import { reasonOf } from "./Messages";
 import s from "./map.module.css";
-import { busyLine, circleLine, formatRange, nameOf, narrowest, plural, starOf } from "./words";
+import { usePairHistory } from "./usePairHistory";
+import { busyLine, circleLine, formatRange, nameOf, plural, starOf, trailNotes } from "./words";
 
 interface InspectorProps {
   session: Session;
@@ -269,7 +270,6 @@ function Trail({ session, snapshot, star, onGoTo }: Omit<InspectorProps, "onCent
   if (legs.length === 0) return null;
   const inward = legs.at(-1)!.inward;
   const steps = inward ? legs : legs.toReversed();
-  const least = narrowest(legs);
   const stop = (id: string) => (
     <li key={id} className={cx(s.stop, id === focus && s.stopCentre)}>
       {id === star.id ? (
@@ -298,11 +298,11 @@ function Trail({ session, snapshot, star, onGoTo }: Omit<InspectorProps, "onCent
           stop(inward ? leg.inner : leg.outer),
         ])}
       </ol>
-      {least !== null && least > 0n && (
-        <p className={s.note}>
-          The narrowest step lets at most <Amount value={least} decimals={2} /> through.
+      {trailNotes(snapshot, legs).map((note) => (
+        <p key={note} className={s.note}>
+          {note}
         </p>
-      )}
+      ))}
     </section>
   );
 }
@@ -413,7 +413,7 @@ function ReadSoFar({ session, snapshot, star }: Pick<InspectorProps, "session" |
       <p className={s.note}>
         {complete
           ? `All ${plural(coverage.read, "transaction")} read.`
-          : `Read the latest ${formatCount(coverage.read)}${total && !apart ? ` of ${formatCount(total)}` : ""} transactions, back to ${oldest ? formatDate(oldest) : "the start"}.`}{" "}
+          : `Read the latest ${formatCount(coverage.read)}${total && !apart ? ` of ${formatCount(total)}` : ""} transactions${oldest ? `, back to ${formatDate(oldest)}` : ""}.`}{" "}
         {rewards.count > 0 &&
           `${apart && !allRewards ? "Latest " : ""}${plural(rewards.count, "block reward")} (${formatFlux(rewards.value)} FLUX). `}
         {unattributed.count > 0 &&
@@ -428,13 +428,16 @@ function LinkDetails({ snapshot, a, b, onGoTo }: InspectorProps & { a: string; b
   const { structure, weights } = snapshot;
   const dealing = dealingWith(structure, weights, a, b);
   const listed = transfersOf(structure, weights.passes, a, b).length;
+  const { pairHistory } = useCapabilities();
+  /** the data source can look for what went between two addresses */
+  const pairs = pairHistory && [a, b].every((id) => starOf(snapshot, id)?.kind === "address");
   return (
     <>
-      <div className={s.pair}>
-        {[a, b].map((id) => (
-          <StarLink key={id} snapshot={snapshot} id={id} onGoTo={onGoTo} />
-        ))}
-      </div>
+      <h2 className={s.pair}>
+        <StarLink snapshot={snapshot} id={a} onGoTo={onGoTo} />
+        <span className="sr-only"> and </span>
+        <StarLink snapshot={snapshot} id={b} onGoTo={onGoTo} />
+      </h2>
       <div className={s.scroll}>
         <dl className={s.facts}>
           <Fact name label={`${nameOf(snapshot, a)} paid`}>
@@ -455,10 +458,15 @@ function LinkDetails({ snapshot, a, b, onGoTo }: InspectorProps & { a: string; b
           {dealing.count === 0
             ? "Nothing between them in this time window."
             : `${plural(dealing.count, "transfer")}, ${formatRange(dealing.first, dealing.last)}.`}
-          {dealing.count > listed &&
+          {!pairs &&
+            dealing.count > listed &&
             ` ${listed === 0 ? "They are" : `${formatCount(dealing.count - listed)} of them are`} known only as a sum. Expand one of the two to read its transactions.`}
         </p>
-        <Transfers {...{ snapshot, onGoTo }} from={a} with={b} />
+        {pairs ? (
+          <PairTransfers snapshot={snapshot} a={a} b={b} />
+        ) : (
+          <Transfers {...{ snapshot, onGoTo }} from={a} with={b} />
+        )}
       </div>
     </>
   );
@@ -534,6 +542,77 @@ export function Mark({ open, estimated }: { open?: boolean; estimated: boolean }
   );
 }
 
+/** One payment: which way it went, how much, something about it, and when. */
+function TransferRow({
+  txid,
+  time,
+  value,
+  estimated,
+  out,
+  what,
+  children,
+}: Pick<Transfer, "txid" | "time" | "value" | "estimated"> & { out: boolean; what: string; children: ReactNode }) {
+  return (
+    <li>
+      <span className={out ? s.out : s.in} title={what}>
+        {out ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
+        <span className="sr-only">{what}</span>
+      </span>
+      <span className={cx("num", s.moved)}>
+        <Mark estimated={estimated} />
+        {formatFlux(value)}
+      </span>
+      {children}
+      <Link to="/tx/$txid" params={{ txid }} className={s.when} title="Open the transaction">
+        <TimeAgo time={time} />
+      </Link>
+    </li>
+  );
+}
+
+/** Every payment between two addresses, asked for page by page, whether the map has read them or not. */
+function PairTransfers({ snapshot, a, b }: { snapshot: Snapshot; a: string; b: string }) {
+  const history = usePairHistory(a, b);
+  const { window } = snapshot.filter;
+  const all = history.data?.pages.flatMap((page) => page.items) ?? [];
+  const list = window ? all.filter(({ time }) => time >= window.from && time <= window.to) : all;
+  // They come newest first, so once there is one from before the window, the rest is older still.
+  const more = history.hasNextPage && !(window && all.at(-1)!.time < window.from);
+  if (history.isPending) return <p className={s.note}>Reading what went between them</p>;
+  return (
+    <section className={s.part}>
+      <h3 className={s.caption}>Transfers</h3>
+      <ul className={s.transfers}>
+        {list.map(({ txid, time, sent, received }) => {
+          const out = sent !== "0";
+          const what = `${nameOf(snapshot, out ? a : b)} paid`;
+          const value = zat(out ? sent : received);
+          return (
+            <TransferRow key={txid} {...{ txid, time, value, out, what }} estimated={false}>
+              <span className={s.faint}>{formatDate(time)}</span>
+            </TransferRow>
+          );
+        })}
+      </ul>
+      {history.isError && (
+        <p className={s.problem} role="alert">
+          Could not read what went between them: {reasonOf(history.error)}
+        </p>
+      )}
+      {(more || history.isError) && (
+        <button
+          type="button"
+          className={s.inline}
+          disabled={history.isFetching}
+          onClick={() => void (all.length > 0 ? history.fetchNextPage() : history.refetch())}
+        >
+          {history.isFetching ? "Reading" : history.isError ? "Try again" : "Show older ones"}
+        </button>
+      )}
+    </section>
+  );
+}
+
 const FIRST_ROWS = 30;
 
 /** The single transactions of a star, or between two, as far as they were read. */
@@ -557,15 +636,7 @@ function Transfers({
     const out = (structure.foldOf.get(t.from) ?? t.from) === from;
     const partner = out ? t.to : t.from;
     return (
-      <li key={`${t.txid}${t.from}${t.to}`}>
-        <span className={out ? s.out : s.in} title={out ? "Sent" : "Received"}>
-          {out ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
-          <span className="sr-only">{out ? "Sent" : "Received"}</span>
-        </span>
-        <span className={cx("num", s.moved)}>
-          <Mark estimated={t.estimated} />
-          {formatFlux(t.value)}
-        </span>
+      <TransferRow key={`${t.txid}${t.from}${t.to}`} {...t} out={out} what={out ? "Sent" : "Received"}>
         {partner === PROTOCOL || partner === SHIELDED ? (
           <span className={s.faint}>{nameOf(snapshot, partner)}</span>
         ) : (
@@ -573,10 +644,7 @@ function Transfers({
             {addressLabel(partner) ?? shortAddress(partner)}
           </button>
         )}
-        <Link to="/tx/$txid" params={{ txid: t.txid }} className={s.when} title="Open the transaction">
-          <TimeAgo time={t.time} />
-        </Link>
-      </li>
+      </TransferRow>
     );
   };
   return (

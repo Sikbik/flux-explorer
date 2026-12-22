@@ -2,7 +2,8 @@
 import { formatCount, formatFlux } from "@/chain/units";
 import { fleetSize, starName } from "@/constellation/look";
 import type { Snapshot } from "@/constellation/session";
-import { type Leg, legsOf, type Star } from "@/constellation/structure";
+import { isInOrder, kindOf, type Leg, legsOf, type Star } from "@/constellation/structure";
+import { isBusy } from "@/constellation/walk";
 import { formatDate } from "@/lib/time";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${formatCount(n)} ${n === 1 ? one : many}`;
@@ -17,11 +18,14 @@ export function nameOf(snapshot: Snapshot, id: string): string {
     const count = snapshot.weights.stars[snapshot.structure.indexOf.get(id)!]!.members || star.members.length;
     return `${formatCount(count)} smaller ${star.id.startsWith("fold:in") ? "senders" : "receivers"}`;
   }
-  return starName(id);
+  return snapshot.names.get(id) ?? starName(id);
 }
 
 export const formatRange = (from: number, to: number) =>
   formatDate(from) === formatDate(to) ? formatDate(from) : `${formatDate(from)} to ${formatDate(to)}`;
+
+const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+export const formatMonth = (unix: number) => month.format(unix * 1000);
 
 export const amount = (value: bigint, compact = true) => `${formatFlux(value, { compact, decimals: 2 })} FLUX`;
 
@@ -72,24 +76,59 @@ export function describeStar(snapshot: Snapshot, id: string): string[] {
   return lines;
 }
 
+const partOf = (snapshot: Snapshot, id: string) => (id === snapshot.focus ? "the centre" : nameOf(snapshot, id));
+
 /** The trail between a star and the centre in one sentence; null for the centre and its neighbours. */
 export function trailLine(snapshot: Snapshot, id: string): string | null {
   const legs = legsOf(snapshot.structure, snapshot.weights, id);
   if (legs.length < 2) return null;
   const steps = legs.map((leg) => {
     const [from, to] = leg.inward ? [leg.outer, leg.inner] : [leg.inner, leg.outer];
-    const name = (one: string) => (one === snapshot.focus ? "the centre" : nameOf(snapshot, one));
-    return `${name(from)} paid ${name(to)} ${amount(leg.value)}`;
+    return `${partOf(snapshot, from)} paid ${partOf(snapshot, to)} ${amount(leg.value)}`;
   });
   return `Trail to the centre: ${steps.join(", ")}`;
 }
 
-/** The most that can have gone all the way between a star and the centre, if the money ran one way throughout. */
-export function narrowest(legs: readonly Leg[]): bigint | null {
-  if (legs.length < 2 || legs.some((leg) => leg.inward !== legs[0]!.inward)) return null;
-  let least = legs[0]!.value;
-  for (const { value } of legs) if (value < least) least = value;
-  return least;
+/** What the newest block with payments for the centre brought. */
+export function newsLine(snapshot: Snapshot): string {
+  const payments = snapshot.news?.payments ?? [];
+  const [one] = payments;
+  if (!one) return "";
+  const who = (id: string) => (kindOf(id) === "fold" ? "a smaller address" : partOf(snapshot, id));
+  if (payments.length === 1) return `Just now ${who(one.from)} paid ${who(one.to)} ${amount(one.value)}`;
+  const sum = payments.reduce((all, { value }) => all + value, 0n);
+  return `Just now ${plural(payments.length, "transfer")} moved ${amount(sum)}`;
+}
+
+/** What a trail of several steps says about its two ends, and what it does not. */
+export function trailNotes(snapshot: Snapshot, legs: readonly Leg[]): string[] {
+  if (legs.length < 2 || legs.some(({ count }) => count === 0)) return [];
+  const notes: string[] = [];
+  const between = legs.slice(0, -1).map(({ inner }) => inner);
+  if (legs.some(({ inward }) => inward !== legs[0]!.inward)) {
+    const name = nameOf(snapshot, between[0]!);
+    if (between.length > 1) notes.push("The direction changes on the way, so none of this money went all the way.");
+    else notes.push(legs[0]!.inward ? `Both paid ${name}.` : `Both were paid by ${name}.`);
+  } else if (!isInOrder(legs[0]!.inward ? legs : legs.toReversed())) {
+    notes.push("The money was passed on before it came, so none of it went all the way.");
+  } else if (!legs.some(({ open }) => open)) {
+    let least = legs[0]!.value;
+    for (const { value } of legs) if (value < least) least = value;
+    if (least > 0n) notes.push(`At most ${amount(least)} can have gone all the way.`);
+  }
+  const crowds = between.filter((id) => {
+    const circle = starOf(snapshot, id)?.circle;
+    return circle && isBusy(circle.total, circle.newest);
+  });
+  if (crowds.length > 0) {
+    const [one] = crowds;
+    const who =
+      crowds.length === 1
+        ? `${nameOf(snapshot, one!)} deals with ${formatCount(starOf(snapshot, one!)!.circle!.total)} others`
+        : `${crowds.length} of the addresses in between deal with very many others`;
+    notes.push(`${who}. The money of many people mixes there, so the two may have nothing to do with each other.`);
+  }
+  return notes;
 }
 
 /** What the map is built from, in one sentence. `brief` for where only a few words fit. */
@@ -128,15 +167,21 @@ export function coverageLine(snapshot: Snapshot, brief = false): string {
 
 /** What the walk is doing, or how it ended. `quiet` leaves out what changes with every answer. */
 export function walkLine({ walk, structure, trace }: Snapshot, quiet = false): string {
+  const { hop, reached } = walk;
   if (walk.state === "walking") {
-    return quiet || walk.hop === 0
-      ? `Finding hop ${Math.max(2, walk.hop)}`
-      : `Finding hop ${walk.hop}, asked ${formatCount(walk.done)} of ${formatCount(walk.of)}`;
+    if (hop === 0) {
+      return reached < trace.hops
+        ? `Following the money ${plural(trace.hops, "hop")}`
+        : "Finding out when the money moved";
+    }
+    // Where the data source follows the money itself, all hops are there and only gaps are left.
+    const what = hop <= reached ? `Completing hop ${hop}` : `Finding hop ${hop}`;
+    return quiet ? what : `${what}, asked ${formatCount(walk.done)} of ${formatCount(walk.of)}`;
   }
-  if (walk.state === "stopped") return `Stopped while finding hop ${walk.hop}`;
+  if (walk.state === "stopped") return hop === 0 ? "Stopped" : `Stopped at hop ${hop}`;
   if (walk.state === "failed") return "The data source stopped answering";
   if (walk.failed > 0) return `${plural(walk.failed, "address", "addresses")} did not answer`;
-  const stars = structure.stars.filter((star) => star.kind === "address" && star.hop > 0);
+  const stars = structure.stars.filter(({ kind, hop }) => kind === "address" && hop > 0 && hop <= trace.hops);
   if (trace.hops === 1 || stars.length === 0) return "";
   const busy = stars.filter((star) => star.busy).length;
   const found = `${plural(stars.length, "address", "addresses")} within ${plural(trace.hops, "hop")}`;

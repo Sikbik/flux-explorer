@@ -1,59 +1,122 @@
 /** Activity over time: the histogram under the map, its dates, and the pacing of the replay. */
 import { scaleUtc } from "d3-scale";
+import { fluxNumber } from "@/chain/units";
 import { formatClock, formatDate, formatShortDate } from "@/lib/time";
-import type { Transfer } from "./ledger";
+import { LUMP, type Structure, type Weights } from "./structure";
 
 export interface Span {
   from: number;
   to: number;
 }
 
-export interface Bin extends Span {
-  /** FLUX the reference star received and sent */
+/** What a star received and sent, in FLUX, and in how many transfers. */
+export interface Moved {
   received: number;
   sent: number;
-  /** FLUX moved between other stars */
-  other: number;
-  /** transfers, of any star */
   count: number;
-  /** ties that begin here, of which only the sum is known */
-  formed: number;
+}
+
+/** A bar of the histogram. */
+export interface Bin extends Span, Moved {
+  /** the part of it that is an average over a longer time, because the single payments are not known */
+  averaged: Moved;
+}
+
+/** Money that moved at some point in this time, seen from one star. */
+export interface Piece extends Span, Moved {}
+
+/**
+ * What a star received and sent, or exchanged with one other star: single transactions, and the sums of which
+ * nobody knows more.
+ */
+export function piecesOf(structure: Structure, { passes, lumps }: Weights, star: number, other?: number): Piece[] {
+  const { flows, strands, transfers, flowOf, lumpOf } = structure;
+  const pieces: Piece[] = [];
+  const add = (from: number, to: number, count: number, ...parts: [flow: number, flux: number][]) => {
+    let received = 0;
+    let sent = 0;
+    for (const [at, flux] of parts) {
+      const { from, to } = flows[at] ?? {};
+      if (to === star && (other === undefined || from === other)) received += flux;
+      else if (from === star && (other === undefined || to === other)) sent += flux;
+    }
+    if (received + sent > 0) pieces.push({ from, to, received, sent, count });
+  };
+  transfers.forEach(({ time, flux }, i) => {
+    if (passes[i]) add(time, time, 1, [flowOf[i]!, flux]);
+  });
+  structure.lumps.forEach(({ first, last, paid, back, count }, i) => {
+    if (lumps[i] === LUMP.out) return;
+    const strand = strands[lumpOf[i]!]!;
+    add(first, last, count, [strand.paid, fluxNumber(paid)], [strand.back, fluxNumber(back)]);
+  });
+  return pieces;
+}
+
+const DAY = 86_400;
+/** With fewer months than this on the axis, their bars would be too coarse. */
+const MONTHS = 30;
+/** Pixels a bar takes, with its gap: at least, and as a rule. */
+const NARROW = 2.6;
+const USUAL = 6.5;
+
+/** Where bars begin and end, from the first one's beginning to the last one's end. */
+export interface Slices {
+  edges: readonly number[];
+  /** each of them is a month, or the part of it that is on the axis */
+  months: boolean;
+}
+
+/** Cuts an axis this wide into bars: one a month, or for less than a few years equal ones. */
+export function slicesOf(span: Span, width: number): Slices {
+  const start = new Date(span.from * 1000);
+  const monthAt = (i: number) => Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i) / 1000;
+  const months = Math.ceil((span.to - span.from) / (30.4 * DAY));
+  const edges = [span.from];
+  if (months < MONTHS) {
+    const count = Math.max(24, Math.min(230, Math.floor(width / USUAL)));
+    for (let i = 1; i < count; i++) edges.push(span.from + ((span.to - span.from) * i) / count);
+    return { edges: [...edges, span.to], months: false };
+  }
+  const each = Math.max(1, Math.ceil((months * NARROW) / width));
+  for (let i = each; monthAt(i) < span.to; i += each) edges.push(monthAt(i));
+  return { edges: [...edges, span.to], months: each === 1 };
+}
+
+/** The slice a moment is in. */
+export function sliceAt(edges: readonly number[], time: number): number {
+  let [low, high] = [0, edges.length - 2];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (time < edges[middle + 1]!) high = middle;
+    else low = middle + 1;
+  }
+  return low;
 }
 
 /**
- * Sorts transfers into equal slices of time. `side` says what a transfer means to the star the
- * histogram is about: 1 it received, -1 it sent, 0 it was not involved, null leave it out. `beginnings` are the
- * first dates of ties whose transactions nobody read.
+ * Sorts money into slices of time that begin and end at these moments. What moved at some point within a slice
+ * counts there. What may have moved in several is spread evenly over them.
  */
-export function histogram(
-  transfers: readonly Transfer[],
-  span: Span,
-  bins: number,
-  side: (index: number) => 1 | 0 | -1 | null,
-  beginnings: readonly number[] = [],
-): Bin[] {
-  const width = (span.to - span.from) / bins;
-  const out: Bin[] = Array.from({ length: bins }, (_, i) => ({
-    from: span.from + i * width,
-    to: span.from + (i + 1) * width,
-    received: 0,
-    sent: 0,
-    other: 0,
-    count: 0,
-    formed: 0,
-  }));
-  const at = (time: number) => out[Math.min(bins - 1, Math.floor((time - span.from) / width))]!;
-  transfers.forEach((t, i) => {
-    const which = side(i);
-    if (which === null || t.time < span.from || t.time > span.to) return;
-    const bin = at(t.time);
-    if (which === 1) bin.received += t.flux;
-    else if (which === -1) bin.sent += t.flux;
-    else bin.other += t.flux;
-    bin.count++;
-  });
-  for (const time of beginnings) if (time >= span.from && time <= span.to) at(time).formed++;
-  return out;
+export function histogram(pieces: readonly Piece[], edges: readonly number[]): Bin[] {
+  const nothing = (): Moved => ({ received: 0, sent: 0, count: 0 });
+  const bins = edges.slice(1).map((to, i): Bin => ({ from: edges[i]!, to, ...nothing(), averaged: nothing() }));
+  const put = (into: Moved, { received, sent, count }: Moved, share: number) => {
+    into.received += received * share;
+    into.sent += sent * share;
+    into.count += count * share;
+  };
+  for (const piece of pieces) {
+    const [first, last] = [sliceAt(edges, piece.from), sliceAt(edges, piece.to)];
+    if (first === last) put(bins[first]!, piece, 1);
+    else
+      for (const bin of bins.slice(first, last + 1)) {
+        const share = (Math.min(piece.to, bin.to) - Math.max(piece.from, bin.from)) / (piece.to - piece.from);
+        put(bin, piece, share);
+        put(bin.averaged, piece, share);
+      }
+  }
+  return bins;
 }
 
 export interface Mark {
@@ -66,7 +129,6 @@ export interface Mark {
   middle: number;
 }
 
-const DAY = 86_400;
 /** Width of a character of the axis, which is set in a monospaced font. */
 const CHARACTER = 6;
 const APART = 12;
@@ -107,12 +169,16 @@ function markLabel(time: number, step: number, before: number | null): string {
 
 /** How much of the replay's pace follows the clock; the rest gives every transaction its moment. */
 const CLOCK_SHARE = 0.34;
+/** How many times faster what is beside the point goes by. */
+const HASTE = 4;
 
 /** Something that happens in the replay. What shares a beat happens together. */
 export interface Happening {
   time: number;
   /** the transaction, or whatever else it belongs to */
   beat: string;
+  /** what the replay is about had no part in it */
+  aside?: boolean;
 }
 
 /**
@@ -124,28 +190,31 @@ export class Pace {
   readonly span: Span;
   /** progress at which each happening plays, in the order given */
   readonly cues: Float64Array;
-  /** how many there are one after the other, which sets the length of the replay */
+  /** how many there are one after the other, less for those beside the point; it sets the length of the replay */
   readonly beats: number;
   private readonly knots: { at: number; time: number }[];
 
-  constructor(happenings: readonly Happening[], span: Span) {
+  /** Before `start`, when what the replay is about first took part, the clock runs faster too. */
+  constructor(happenings: readonly Happening[], span: Span, start = span.from) {
     this.span = span;
     this.cues = new Float64Array(happenings.length);
-    const length = span.to - span.from;
-    let beats = 0;
-    happenings.forEach((t, i) => {
-      if (i === 0 || t.beat !== happenings[i - 1]!.beat) beats++;
-    });
+    const clock = (time: number) => (Math.min(time, start) - span.from) / HASTE + Math.max(0, time - start);
+    const isFresh = (i: number) => i === 0 || happenings[i]!.beat !== happenings[i - 1]!.beat;
+    const weightOf = ({ aside }: Happening) => (aside ? 1 / HASTE : 1);
+    const beats = happenings.reduce((sum, t, i) => sum + (isFresh(i) ? weightOf(t) : 0), 0);
     this.beats = beats;
     this.knots = [{ at: 0, time: span.from }];
-    let beat = -1;
+    let before = 0;
+    let at = 0;
     happenings.forEach((t, i) => {
-      const fresh = i === 0 || t.beat !== happenings[i - 1]!.beat;
-      if (fresh) beat++;
-      const at =
-        (CLOCK_SHARE * (t.time - span.from)) / length + ((1 - CLOCK_SHARE) * (beat + 0.5)) / Math.max(1, beats);
+      if (isFresh(i)) {
+        const weight = weightOf(t);
+        const beat = (before + weight / 2) / beats;
+        before += weight;
+        at = (CLOCK_SHARE * clock(t.time)) / clock(span.to) + (1 - CLOCK_SHARE) * beat;
+        this.knots.push({ at, time: t.time });
+      }
       this.cues[i] = at;
-      if (fresh) this.knots.push({ at, time: t.time });
     });
     this.knots.push({ at: 1, time: span.to });
   }

@@ -32,9 +32,13 @@ const STREAM_SPEED = 34;
 /** How quickly stars take their places: the higher, the sooner. New ones take their time. */
 const HASTE = 6.4;
 const BLOOM = 4.6;
+/** Seconds between the stars of one hop and those of the next, when both are new. */
+const WAVE = 0.32;
 /** A flow further out is fainter. */
 const FADE = [1, 1, 0.86, 0.72, 0.6];
 const fadeAt = (hop: number) => FADE[Math.min(hop, FADE.length - 1)]!;
+/** Up to this many cross ties of a star are drawn as they are. In a larger crowd each one is fainter. */
+const FEW = 8;
 
 type MoonOrbit = ReturnType<typeof orbitRadii>[number];
 const NO_MOONS: readonly MoonOrbit[] = [];
@@ -68,8 +72,9 @@ export interface StarActor extends StarLook {
   vx: number;
   vy: number;
   haste: number;
-  /** seconds until it sets off */
+  /** seconds until it sets off, and the star it comes out of */
   wait: number;
+  origin: StarActor | null;
   /** where it belongs */
   to: Point;
   flash: number;
@@ -184,6 +189,8 @@ export class Scene {
   private readonly neutral: Rgb;
   private most = 1;
   private mostFlow = 1;
+  /** how many cross ties each star has, by index */
+  private crowds = new Uint16Array();
   /** seconds, and when the tables were last written: streams go on from there */
   private clock = 0;
   private written = 0;
@@ -224,6 +231,12 @@ export class Scene {
     if (rebuilt) {
       this.most = largest(snapshot.structure, snapshot.whole);
       this.mostFlow = largestFlow(snapshot.structure, snapshot.whole);
+      this.crowds = new Uint16Array(snapshot.structure.stars.length);
+      for (const { from, to, role } of snapshot.structure.flows) {
+        if (role !== "cross") continue;
+        this.crowds[from]!++;
+        this.crowds[to]!++;
+      }
       this.rebuild(before, snapshot, arrivals);
     }
     for (const actor of this.stars.values()) {
@@ -236,7 +249,7 @@ export class Scene {
     }
     if (rebuilt || before?.layout !== snapshot.layout) {
       this.bend(snapshot);
-      this.rule(snapshot, before === null);
+      this.rule(snapshot, before === null, before !== null && before.layout.axis !== snapshot.layout.axis);
     }
     if (!this.replaying) this.aim();
     this.highlight();
@@ -261,15 +274,24 @@ export class Scene {
 
   private rebuild(before: Snapshot | null, snapshot: Snapshot, arrivals: StarActor[]): void {
     const { structure, layout } = snapshot;
-    // New stars come out of the star they belong to, or out of the fold they were in, one after another.
-    let order = 0;
+    // New stars come out of the star they belong to, or out of the fold they were in: hop by hop, as the money
+    // went, and within a hop one after another.
+    let first: number | null = null;
+    const queue: number[] = [];
     structure.stars.forEach((star, index) => {
       const place = layout.places.get(star.id) ?? { x: 0, y: 0 };
       let actor = this.stars.get(star.id);
       if (!actor || actor.index < 0) {
         const fold = before?.structure.foldOf.get(star.id);
         const origin = this.stars.get(fold ?? star.home ?? "") ?? this.stars.get(star.home ?? "");
-        actor = this.newStar(star, index, place, origin, origin ? Math.min(0.8, order++ * 0.012) : 0);
+        let wait = 0;
+        if (origin) {
+          first ??= star.hop;
+          const before = queue[star.hop] ?? 0;
+          queue[star.hop] = before + 1;
+          wait = Math.max(0, star.hop - first) * WAVE + Math.min(WAVE, before * 0.012);
+        }
+        actor = this.newStar(star, index, place, origin, wait);
         this.stars.set(star.id, actor);
         arrivals.push(actor);
       }
@@ -331,6 +353,7 @@ export class Scene {
       vy: 0,
       haste: BLOOM * (0.88 + 0.24 * hash01(star.id, 5)),
       wait,
+      origin: origin ?? null,
       to: place,
       radius: 0.5,
       presence: 0,
@@ -408,11 +431,13 @@ export class Scene {
   }
 
   /** Draws the orbits the layout has, and takes back those it no longer has. */
-  private rule({ layout }: Snapshot, first: boolean): void {
+  private rule({ layout }: Snapshot, first: boolean, turned: boolean): void {
     if (first) {
       this.middle = { ...layout.middle };
       this.stretch = { ...layout.stretch };
     }
+    // An orbit that turns by a quarter is drawn anew.
+    if (turned) this.orbits.length = 0;
     for (const orbit of this.orbits) orbit.goal.light = 0;
     for (const { hop, radius, arcs } of layout.orbits) {
       const whole = arcs[0] !== null && arcs[1] !== null;
@@ -466,7 +491,8 @@ export class Scene {
           ? (0.46 + 0.3 * fresh) * fadeAt(hop)
           : role === "back"
             ? 0.14
-            : 0.06 + 0.24 * share;
+            : (0.06 + 0.24 * share) *
+              Math.min(1, FEW / Math.max(this.crowds[actor.from.index]!, this.crowds[actor.to.index]!));
       if (weight.count === 0) goal.alpha *= weight.open ? 0.45 : 0;
     }
   }
@@ -642,6 +668,10 @@ export class Scene {
       const waiting = a.wait > 0 && !still;
       if (waiting) {
         a.wait -= dt;
+        // The star it comes out of may be on its way itself.
+        a.x = a.origin?.x ?? a.x;
+        a.y = a.origin?.y ?? a.y;
+        if (a.wait <= 0) a.origin = null;
         restless = true;
       } else if (a.x !== a.to.x || a.y !== a.to.y) {
         if (still) {

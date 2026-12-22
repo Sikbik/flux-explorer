@@ -35,7 +35,7 @@ const build = (ledger: Ledger, { room = 24, hops = 1, way = "both", ...rest }: O
       plan: { hops, way, fanout: [room, 8, 8, 8], opened: room, asks: 50, stars: 500 },
       opened: new Set(),
       closed: new Set(),
-      failed: new Set(),
+      skip: new Set(),
       keep: new Set(),
       isLandmark: () => false,
       rewards: false,
@@ -257,5 +257,35 @@ describe("legsOf", () => {
     ]);
     // v paid y, who was paid by A: the two never dealt with each other.
     expect(legsOf(s, w, "v").map((leg) => leg.inward)).toEqual([true, false]);
+  });
+
+  it("follows a trail that somebody asked for, though nobody on it was asked and it runs against its side", () => {
+    // Most came from x, so it is among the payers. But A paid it as well, and that went on to y and z.
+    const ledger = told({ A: [sum("x", "A", 90, 1, 1, 1), sum("A", "x", 7, 1, 2, 2)] });
+    const edges = [sum("x", "y", 6, 1, 3, 3), sum("y", "z", 5, 1, 4, 4), sum("y", "elsewhere", 9, 1, 4, 4)];
+    ledger.chart({ way: null, graph: { nodes: [], edges, complete: true } });
+    const steps = ["A", "x", "y", "z"];
+    const trails = new Map(steps.map((id, i) => [id, new Set(steps.filter((_, j) => Math.abs(i - j) === 1))]));
+    const s = build(ledger, { trails });
+    expect(ids(s)).toEqual(steps);
+    expect(flowsOf(s)).toEqual({ "x>A": "trail", "A>x": "trail", "x>y": "trail", "y>z": "trail" });
+    expect(legsOf(s, weigh(s, all), "z")).toMatchObject([
+      { outer: "z", inner: "y", inward: false, value: zats(5) },
+      { outer: "y", inner: "x", inward: false, value: zats(6) },
+      { outer: "x", inner: "A", inward: false, value: zats(7), back: zats(90) },
+    ]);
+  });
+
+  it("shows where most of the money went when none can have gone all the way", () => {
+    // A paid x, and x paid z, but z got it before A had paid. So the larger sum counts, which x paid A.
+    const ledger = told({
+      A: [sum("x", "A", 90, 1, 5, 5), sum("A", "x", 7, 1, 5, 5)],
+      x: [sum("x", "z", 6, 1, 2, 2)],
+    });
+    const s = build(ledger, { hops: 1, trails: new Map([["x", new Set(["z"])]]) });
+    expect(legsOf(s, weigh(s, all), "z")).toMatchObject([
+      { outer: "z", inward: false, value: zats(6) },
+      { outer: "x", inward: true, value: zats(90), back: zats(7) },
+    ]);
   });
 });

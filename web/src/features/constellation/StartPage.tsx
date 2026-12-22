@@ -60,14 +60,17 @@ export function StartPage() {
   const [problem, setProblem] = useState<string | null>(null);
   const { list, pending } = useSuggestions();
   const indexMissing = useIndexMissing();
-  const open = (address: string) => void navigate({ to: "/constellation/$address", params: { address } });
+  const { graph } = useCapabilities();
+  const open = (address: string, star?: string) =>
+    void navigate({ to: "/constellation/$address", params: { address }, search: { star } });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const address = text.trim();
-    if (transparentKind(address)) open(address);
-    else if (isShieldedAddress(address)) setProblem("Shielded addresses are private, so there is nothing to map.");
-    else if (address) setProblem("That is not a Flux address. They start with t1 or t3.");
+    // Two that were pasted together can have lost what was between them.
+    const [address, other] = [...text.matchAll(/t[13]\w{33}/g)].map(([one]) => one).filter(transparentKind);
+    if (address) open(address, other);
+    else if (isShieldedAddress(text.trim())) setProblem("Shielded addresses are private, so there is nothing to map.");
+    else if (text.trim()) setProblem("That is not a Flux address. They start with t1 or t3.");
   };
 
   return (
@@ -105,10 +108,12 @@ export function StartPage() {
                 <ArrowRight size={20} />
               </button>
             </form>
-            {problem && (
-              <p id="start-problem" className={s.problem} role="alert">
+            {problem ? (
+              <p id="start-problem" className={cx(s.startHint, s.problem)} role="alert">
                 {problem}
               </p>
+            ) : (
+              graph && <p className={s.startHint}>Enter two addresses to see how they are connected.</p>
             )}
             <h2 className={cx(s.caption, s.startCaption)}>Good places to start</h2>
             <ol className={s.catalogue}>

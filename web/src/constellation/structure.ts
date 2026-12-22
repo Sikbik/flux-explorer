@@ -7,7 +7,7 @@
  * stars keep their places while filters and the replay change the weights.
  */
 import { entry } from "./entry";
-import { byTime, type Circle, type Ledger, PROTOCOL, SHIELDED, type Tie, type Transfer } from "./ledger";
+import { byTime, type Circle, type Ledger, type Lump, PROTOCOL, SHIELDED, type Tie, type Transfer } from "./ledger";
 import { comeTo, goneFrom, type Reach, type Side } from "./reach";
 
 export type StarKind = "address" | "protocol" | "shielded" | "fold";
@@ -73,6 +73,9 @@ export interface Structure {
   /** per transfer, the flow and the strand it is part of */
   flowOf: Int32Array;
   strandOf: Int32Array;
+  /** and the sums whose transactions nobody read, with the strand of each */
+  lumps: readonly Lump[];
+  lumpOf: Int32Array;
   /** the flows of star i are touching[starts[i]] up to touching[starts[i + 1]] */
   starts: Int32Array;
   touching: Int32Array;
@@ -142,21 +145,30 @@ export function buildStructure(ledger: Pick<Ledger, "knows" | "book" | "circle" 
   const flows: Flow[] = [];
   const flowKeys = new Map<number, number>();
   const strands: Strand[] = [];
-  const flowOf = (from: number, to: number) =>
+  const flowOf = (from: number, to: number, alone: boolean) =>
     entry(flowKeys, from * stars.length + to, () => {
       const one = stars[from]!;
       const other = stars[to]!;
       const inward = one.hop > other.hop;
       const [outer, inner] = inward ? [one, other] : [other, one];
-      // Around opened stars both directions count, elsewhere only the one that is followed.
-      const both = inner.hub && (inner.hop > 0 || reach.way === "both");
+      // Around opened stars both directions count, elsewhere only the one that is followed, unless there is no other.
+      const both = alone || (inner.hub && (inner.hop > 0 || reach.way === "both"));
       const against = !both && inward !== outer.side < 0;
       const role = outer.home !== inner.id ? "cross" : against ? "back" : "trail";
       return flows.push({ from, to, role, inward }) - 1;
     });
-  for (const { id } of found.values()) {
-    if (!ledger.knows(id)) continue;
+  const link = (tie: Tie, from: number, to: number) => {
+    const [paid, back] = [tie.paid > 0, tie.back > 0];
+    strands.push({ tie, paid: paid ? flowOf(from, to, !back) : -1, back: back ? flowOf(to, from, !paid) : -1 });
+  };
+  for (const { id, home } of found.values()) {
     const index = indexOf.get(id)!;
+    if (!ledger.knows(id)) {
+      // Ties of someone who was not asked would tell half the story. The one that brought it here is always there.
+      const tie = home !== null && !ledger.knows(home) ? ledger.book(id).get(home) : undefined;
+      if (tie) link(tie, indexOf.get(tie.a)!, indexOf.get(tie.b)!);
+      continue;
+    }
     let here = 0;
     for (const [other, tie] of ledger.book(id)) {
       const fold = foldOf.get(other);
@@ -166,8 +178,8 @@ export function buildStructure(ledger: Pick<Ledger, "knows" | "book" | "circle" 
       if (kindOf(other) === "address") here++;
       // Both may name the tie. It is one all the same.
       if (found.has(other) && ledger.knows(other) && other < id) continue;
-      const [a, b] = tie.a === id ? [index, at] : [at, index];
-      strands.push({ tie, paid: tie.paid > 0 ? flowOf(a, b) : -1, back: tie.back > 0 ? flowOf(b, a) : -1 });
+      if (tie.a === id) link(tie, index, at);
+      else link(tie, at, index);
     }
     stars[index]!.more = Math.max(0, (stars[index]!.circle?.total ?? 0) - here);
   }
@@ -180,6 +192,8 @@ export function buildStructure(ledger: Pick<Ledger, "knows" | "book" | "circle" 
     }
   });
   listed.sort((x, y) => byTime(x.transfer, y.transfer));
+
+  const lumps = strands.flatMap(({ tie }, strand) => tie.lumps.map((lump) => ({ lump, strand })));
 
   const starts = new Int32Array(stars.length + 1);
   for (const { from, to } of flows) {
@@ -204,6 +218,8 @@ export function buildStructure(ledger: Pick<Ledger, "knows" | "book" | "circle" 
     transfers: listed.map(({ transfer }) => transfer),
     flowOf: Int32Array.from(listed, ({ flow }) => flow),
     strandOf: Int32Array.from(listed, ({ strand }) => strand),
+    lumps: lumps.map(({ lump }) => lump),
+    lumpOf: Int32Array.from(lumps, ({ strand }) => strand),
     starts,
     touching,
   };
@@ -250,7 +266,7 @@ export interface Weights {
   stars: StarWeight[];
   /** per transfer, 1 when it passes the filter */
   passes: Uint8Array;
-  /** per strand: whether its lump lies in the window. Partly means that nobody knows how much of it does. */
+  /** per lump: whether it lies in the window. Partly means that nobody knows how much of it does. */
   lumps: Uint8Array;
   totals: { value: bigint; transfers: number; relationships: number; open: number };
 }
@@ -265,10 +281,10 @@ const reachOut = (weight: Weight, first: number, last: number) => {
 };
 
 export function weigh(structure: Structure, filter: Filter): Weights {
-  const { transfers, flowOf, strandOf, strands } = structure;
+  const { transfers, flowOf, strandOf, strands, lumpOf } = structure;
   const { window, min } = filter;
   const passes = new Uint8Array(transfers.length);
-  const lumps = new Uint8Array(strands.length);
+  const lumps = new Uint8Array(structure.lumps.length);
   const sums: bigint[] = new Array(strands.length).fill(0n);
 
   // First what each relationship moved in the window, to compare it with the minimum.
@@ -280,11 +296,12 @@ export function weigh(structure: Structure, filter: Filter): Weights {
     sums[strand]! += t.value;
     shown[strand] = 1;
   });
-  strands.forEach(({ tie: { lump } }, i) => {
-    if (!lump || (window && (lump.last < window.from || lump.first > window.to))) return;
+  structure.lumps.forEach((lump, i) => {
+    if (window && (lump.last < window.from || lump.first > window.to)) return;
     lumps[i] = !window || (lump.first >= window.from && lump.last <= window.to) ? LUMP.in : LUMP.partly;
-    sums[i]! += lump.paid + lump.back;
-    shown[i] = 1;
+    const strand = lumpOf[i]!;
+    sums[strand]! += lump.paid + lump.back;
+    shown[strand] = 1;
   });
   if (min > 0n) for (let i = 0; i < strands.length; i++) if (sums[i]! < min) shown[i] = 0;
 
@@ -304,17 +321,21 @@ export function weigh(structure: Structure, filter: Filter): Weights {
     flow.first ||= t.time;
     flow.last = t.time;
   });
-  strands.forEach(({ tie, paid, back }, i) => {
-    if (!shown[i]) {
-      lumps[i] = LUMP.out;
-      return;
-    }
+  strands.forEach(({ tie }, i) => {
+    if (!shown[i]) return;
     totals.relationships++;
     for (const end of [structure.indexOf.get(tie.a), structure.indexOf.get(tie.b)]) if (end === undefined) folded(i);
-    const { lump } = tie;
-    if (!lump || lumps[i] === LUMP.out) return;
+  });
+  let open = -1;
+  structure.lumps.forEach((lump, i) => {
+    const strand = lumpOf[i]!;
+    if (!shown[strand]) lumps[i] = LUMP.out;
+    if (lumps[i] === LUMP.out) return;
+    const { paid, back } = strands[strand]!;
     const whole = lumps[i] === LUMP.in;
-    if (!whole) totals.open++;
+    // Those of one strand follow each other, and a strand counts once.
+    if (!whole && open !== strand) totals.open++;
+    if (!whole) open = strand;
     for (const [at, value] of [
       [paid, lump.paid],
       [back, lump.back],
@@ -369,27 +390,28 @@ export interface Payment extends Weight {
 /** Who paid whom, folded addresses included, largest first. */
 export function payments(structure: Structure, weights: Weights): Payment[] {
   const { strands, transfers, strandOf, flows, stars } = structure;
-  const both = strands.map(({ tie, paid, back }, i): (Payment | null)[] => {
-    const lump = weights.lumps[i] === LUMP.out ? null : tie.lump;
-    const whole = weights.lumps[i] === LUMP.in;
-    return ([paid, back] as const).map((at, way) => {
+  const both = strands.map(({ tie, paid, back }): (Payment | null)[] =>
+    ([paid, back] as const).map((at, way) => {
       if (at < 0) return null;
       const { from, to } = flows[at]!;
-      const value = lump ? (way === 0 ? lump.paid : lump.back) : 0n;
-      const counts = whole && value > 0n;
-      return {
-        from: way === 0 ? tie.a : tie.b,
-        to: way === 0 ? tie.b : tie.a,
-        hop: Math.max(stars[from]!.hop, stars[to]!.hop),
-        value: counts ? value : 0n,
-        flux: counts ? Number(value) / 1e8 : 0,
-        count: counts ? lump!.count : 0,
-        first: counts ? lump!.first : 0,
-        last: counts ? lump!.last : 0,
-        estimated: false,
-        open: value > 0n && !whole,
-      };
-    });
+      const [payer, payee] = way === 0 ? [tie.a, tie.b] : [tie.b, tie.a];
+      return { ...nothing(), from: payer, to: payee, hop: Math.max(stars[from]!.hop, stars[to]!.hop), value: 0n };
+    }),
+  );
+  structure.lumps.forEach((lump, i) => {
+    if (weights.lumps[i] === LUMP.out) return;
+    for (const [way, value] of [lump.paid, lump.back].entries()) {
+      const p = both[structure.lumpOf[i]!]![way];
+      if (!p || value === 0n) continue;
+      if (weights.lumps[i] === LUMP.partly) {
+        p.open = true;
+        continue;
+      }
+      p.value += value;
+      p.flux += Number(value) / 1e8;
+      p.count += lump.count;
+      reachOut(p, lump.first, lump.last);
+    }
   });
   transfers.forEach((t, i) => {
     if (!weights.passes[i]) return;
@@ -494,18 +516,40 @@ export interface Leg extends Weight {
   back: bigint;
 }
 
+/** Whether money can have come before it went on, all along these, which are in the order it went. */
+export function isInOrder(steps: readonly Pick<Weight, "count" | "first" | "last">[]): boolean {
+  let there = Number.NEGATIVE_INFINITY;
+  for (const { count, first, last } of steps) {
+    if (count === 0) continue;
+    if (last < there) return false;
+    there = Math.max(there, first);
+  }
+  return true;
+}
+
 /** The steps from a star to the centre, starting at the star. */
 export function legsOf(structure: Structure, weights: Weights, id: string): Leg[] {
   const trail = trailOf(structure, id);
-  return trail.slice(1).map((inner, i): Leg => {
-    const outer = trail[i]!;
-    const between = flowsBetween(structure, outer, inner);
-    const { side } = structure.stars[structure.indexOf.get(outer)!]!;
-    // On the side of the payers money comes in, on the other it goes out, unless nothing went that way.
-    const inward = side < 0 ? between[0] >= 0 : between[1] < 0;
-    const [main, other] = inward ? between : [between[1], between[0]];
+  const steps = trail.slice(1).map((inner, i) => ({
+    outer: trail[i]!,
+    inner,
+    between: flowsBetween(structure, trail[i]!, inner),
+  }));
+  // On the side of the payers money comes in, on the other it goes out. A trail that somebody asked for can run
+  // against that, or change its direction on the way. Then each step goes where more of the money went.
+  const runs = (way: 0 | 1) => {
+    const flows = steps.flatMap(({ between }) => weights.flows[between[way]] ?? []);
+    return flows.length === steps.length && isInOrder(way === 0 ? flows : flows.toReversed());
+  };
+  const [usual, other] =
+    structure.stars[structure.indexOf.get(id) ?? -1]?.side === -1 ? ([0, 1] as const) : ([1, 0] as const);
+  const way = runs(usual) ? usual : runs(other) ? other : null;
+  return steps.map(({ outer, inner, between }): Leg => {
+    const went = (at: 0 | 1) => weights.flows[between[at]]?.value ?? -1n;
+    const inward = (way ?? (went(usual) >= went(other) ? usual : other)) === 0;
+    const [main, back] = inward ? between : [between[1], between[0]];
     const { shared: _, ...weight } = weights.flows[main] ?? { ...nothing(), value: 0n, shared: 0 };
-    return { ...weight, outer, inner, inward, back: weights.flows[other]?.value ?? 0n };
+    return { ...weight, outer, inner, inward, back: weights.flows[back]?.value ?? 0n };
   });
 }
 

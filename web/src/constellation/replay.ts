@@ -2,12 +2,13 @@
  * Plays the map's history. Transactions launch in order as comets from sender to receiver; the first one
  * between two stars draws their filament, and a star lights up when it first takes part.
  *
- * Of many ties only the sum is known, with the dates of the first and the last transaction. Such a tie forms on
- * the first date, as a thin line without a comet, and takes its full width on the last, when all of it had moved.
+ * What went between two stars in a month is one comet, somewhere in that month. Of other ties only the whole sum is
+ * known, with the dates of the first and the last transaction. Such a tie forms on the first date, as a thin line
+ * without a comet, and takes its full width on the last, when all of it had moved.
  */
 
-import type { Point } from "./layout";
-import type { Transfer } from "./ledger";
+import { fluxNumber } from "@/chain/units";
+import { hash01, type Point } from "./layout";
 import { flowWidth, recency, sizeAt } from "./look";
 import { type Comets, type FlowActor, pointOnFlow, type Scene } from "./scene";
 import { largestFlow, type Snapshot } from "./session";
@@ -18,21 +19,24 @@ import { type Happening, Pace, type Span } from "./timeline";
 const FLIGHT = 0.95;
 const MOST_COMETS = 140;
 
-/** A transaction, or the first or last day of a tie that is only known as a sum. */
+/** Money that moves, or a tie that forms without anyone knowing how much had moved by then. */
 interface Event extends Happening {
-  transfer: Transfer | null;
-  /** flow index, for a transaction */
+  /** flow index */
   flow: number;
-  /** strand index, for the others */
-  strand: number;
-  /** the sum has moved by now */
-  settles: boolean;
+  value: bigint;
+  flux: number;
+  /** transactions; those of a sum that ran both ways count for one of its two events */
+  count: number;
+  /** it travels as a comet */
+  flies: boolean;
 }
+
+/** A sum over no more than this many seconds travels as one comet. */
+const MONTH = 31 * 86_400;
 
 interface Flying {
   flow: FlowActor;
-  /** null for a tie that forms without anyone knowing how much moved */
-  transfer: Transfer | null;
+  event: Event;
   elapsed: number;
   seconds: number;
   size: number;
@@ -53,7 +57,7 @@ export interface ReplayStatus {
 /** A large payment on its way, with its amount beside it. */
 export interface Announcement {
   at: Point;
-  transfer: Transfer;
+  value: bigint;
   /** 0..1 along its flow */
   progress: number;
 }
@@ -76,36 +80,49 @@ export class Replay {
   private readonly flowActors: (FlowActor | undefined)[];
   private readonly mostFlow: number;
   private readonly large: number;
-  private readonly landed: (at: FlowActor, transfer: Transfer) => void;
+  private readonly landed: (at: FlowActor, flux: number) => void;
   private flying: Flying[] = [];
   private readonly arriving = new Set<number>();
   private played = 0;
   private transfers = 0;
   private value = 0n;
 
-  constructor(scene: Scene, snapshot: Snapshot, onLand: (at: FlowActor, transfer: Transfer) => void) {
+  constructor(scene: Scene, snapshot: Snapshot, onLand: (at: FlowActor, flux: number) => void) {
     this.scene = scene;
     this.snapshot = snapshot;
     this.landed = onLand;
     const { structure, weights, filter, span, whole } = snapshot;
+    // The story is that of the centre, which is the first star. What others did among themselves is its background.
+    const aside = structure.flows.map(({ from, to }) => from > 0 && to > 0);
     const sizes: number[] = [];
-    structure.transfers.forEach((transfer, i) => {
+    structure.transfers.forEach(({ time, txid: beat, value, flux }, i) => {
       if (!weights.passes[i]) return;
-      const { time, txid: beat } = transfer;
-      this.events.push({ time, beat, transfer, flow: structure.flowOf[i]!, strand: -1, settles: false });
-      sizes.push(transfer.flux);
+      const flow = structure.flowOf[i]!;
+      this.events.push({ time, beat, flow, value, flux, count: 1, flies: true, aside: aside[flow]! });
+      sizes.push(flux);
     });
-    structure.strands.forEach(({ tie: { lump } }, strand) => {
+    structure.lumps.forEach(({ first, last, paid, back, count }, i) => {
       // Of a sum that lies partly outside the time window nobody knows what moved inside.
-      if (!lump || weights.lumps[strand] !== LUMP.in) return;
-      const event = { transfer: null, flow: -1, strand };
-      this.events.push({ ...event, time: lump.first, beat: `${strand}+`, settles: false });
-      this.events.push({ ...event, time: lump.last, beat: `${strand}-`, settles: true });
+      if (weights.lumps[i] !== LUMP.in) return;
+      const strand = structure.strands[structure.lumpOf[i]!]!;
+      const flies = last - first <= MONTH;
+      // Nobody knows the day, so each has its own, or a whole month would move at once.
+      const time = flies ? first + (last - first) * hash01(`${i}`) : last;
+      let counted = count;
+      for (const [flow, value] of [[strand.paid, paid] as const, [strand.back, back] as const]) {
+        if (flow < 0 || value === 0n) continue;
+        const event = { flow, value, flux: fluxNumber(value), count: counted, flies, aside: aside[flow]! };
+        if (!flies) this.events.push({ ...event, time: first, beat: `${i}+`, value: 0n, flux: 0, count: 0 });
+        else sizes.push(event.flux);
+        this.events.push({ ...event, time, beat: `${i}` });
+        counted = 0;
+      }
     });
     this.events.sort((x, y) => x.time - y.time);
     const from = this.events[0]?.time ?? 0;
     const to = this.events.at(-1)?.time ?? 1;
-    this.pace = new Pace(this.events, filter.window ?? span ?? { from, to: Math.max(to, from + 1) });
+    const start = this.events.find((event) => !event.aside)?.time;
+    this.pace = new Pace(this.events, filter.window ?? span ?? { from, to: Math.max(to, from + 1) }, start);
     this.starFlux = new Float64Array(structure.stars.length);
     this.starLast = new Float64Array(structure.stars.length);
     this.flowFlux = new Float64Array(structure.flows.length);
@@ -160,23 +177,9 @@ export class Replay {
     for (const actor of this.flowActors) if (actor) actor.reveal = this.formed[actor.index]!;
   }
 
-  private count({ transfer, flow, strand, settles, time }: Event): void {
-    if (transfer) {
-      this.move(flow, transfer.flux, time);
-      this.value += transfer.value;
-      this.transfers++;
-      return;
-    }
-    const { tie, paid, back } = this.snapshot.structure.strands[strand]!;
-    const lump = tie.lump!;
-    if (paid >= 0 && lump.paid > 0n) this.move(paid, settles ? Number(lump.paid) / 1e8 : 0, time);
-    if (back >= 0 && lump.back > 0n) this.move(back, settles ? Number(lump.back) / 1e8 : 0, time);
-    if (!settles) return;
-    this.value += lump.paid + lump.back;
-    this.transfers += lump.count;
-  }
-
-  private move(flow: number, flux: number, time: number): void {
+  private count({ flow, flux, value, count, time }: Event): void {
+    this.value += value;
+    this.transfers += count;
     const { from, to } = this.snapshot.structure.flows[flow]!;
     this.starFlux[from]! += flux;
     this.starFlux[to]! += flux;
@@ -237,7 +240,7 @@ export class Replay {
   }
 
   /** Moves one on its way. Returns whether it still is. */
-  private fly({ flow, transfer, elapsed, seconds, size }: Flying, zoom: number, comets: Comets): boolean {
+  private fly({ flow, event, elapsed, seconds, size }: Flying, zoom: number, comets: Comets): boolean {
     const { from, to } = flow;
     const centre = this.snapshot.focus;
     const t = Math.min(1, elapsed / seconds);
@@ -248,39 +251,30 @@ export class Replay {
       // The centre takes most of the payments, so it answers each one more quietly.
       const answer = Math.min(1, 0.18 + size * 0.14) * (to.id === centre ? 0.4 : 1);
       to.flash = Math.max(to.flash, answer);
-      if (transfer) this.landed(flow, transfer);
+      if (event.flies) this.landed(flow, event.flux);
       return false;
     }
     if (to.presence < 0.05 && to.id !== centre) this.arriving.add(to.index);
-    if (transfer) {
+    if (event.flies) {
       comets.add(flow, eased, size, Math.hypot(to.x - from.x, to.y - from.y) * zoom);
-      if (transfer.flux >= this.large) {
-        this.announcements.push({ at: pointOnFlow(flow, eased), transfer, progress: eased });
+      if (event.flux >= this.large) {
+        this.announcements.push({ at: pointOnFlow(flow, eased), value: event.value, progress: eased });
       }
     }
     return true;
   }
 
-  private launch({ transfer, flow, strand, settles }: Event, still: boolean): void {
-    if (transfer) {
-      const size = 2 + 3.4 * Math.min(1, transfer.flux / Math.max(this.mostFlow, 1e-9)) ** 0.34;
-      this.send(flow, transfer, size, still);
-      return;
-    }
-    if (settles) return;
-    const { paid, back } = this.snapshot.structure.strands[strand]!;
-    for (const at of [paid, back]) if (at >= 0 && !this.formed[at]) this.send(at, null, 0, still);
-  }
-
-  private send(index: number, transfer: Transfer | null, size: number, still: boolean): void {
-    const flow = this.flowActors[index];
-    if (!flow) return;
+  private launch(event: Event, still: boolean): void {
+    const flow = this.flowActors[event.flow];
+    // Where a sum is complete without a comet, there is nothing to see but the line that is there already.
+    if (!flow || (!event.flies && this.formed[event.flow])) return;
     if (flow.from.presence < 0.05) flow.from.flash = 0.7;
-    if (still || (transfer && this.flying.length >= MOST_COMETS)) {
+    if (still || (event.flies && this.flying.length >= MOST_COMETS)) {
       flow.reveal = 1;
       return;
     }
-    this.flying.push({ flow, transfer, elapsed: 0, seconds: FLIGHT, size });
+    const size = event.flies ? 2 + 3.4 * Math.min(1, event.flux / Math.max(this.mostFlow, 1e-9)) ** 0.34 : 0;
+    this.flying.push({ flow, event, elapsed: 0, seconds: FLIGHT, size });
   }
 
   /** Hands the map back to the filter. */

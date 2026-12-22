@@ -1,6 +1,7 @@
 /** What the map says about itself in words: its totals, what is being read, and why it is empty. */
 import { type ReactNode, useEffect, useRef } from "react";
 import { formatCount, formatFlux } from "@/chain/units";
+import { starName } from "@/constellation/look";
 import type { ReplayStatus } from "@/constellation/replay";
 import type { Session, Snapshot } from "@/constellation/session";
 import type { Signal } from "@/constellation/signal";
@@ -110,6 +111,47 @@ function Message({
       <p className={s.messageText}>{text}</p>
       {children}
     </div>
+  );
+}
+
+/** How the search for an address and its trail is going. It is told where the address was asked for. */
+export function QuestLine({
+  session,
+  snapshot: { quest },
+  onStart,
+}: {
+  session: Session;
+  snapshot: Snapshot;
+  onStart: (address: string) => void;
+}) {
+  const name = quest && <span className="mono">{starName(quest.address)}</span>;
+  const canLook = session.source.capabilities?.graph;
+  return (
+    <p className={cx(s.quest, quest?.state === "looking" && s.questing)} role="status">
+      {quest?.state === "looking" && <span>Looking for a trail to {name}</span>}
+      {quest?.state === "none" && (
+        <span>
+          {canLook ? "No trail leads to" : "This map does not have"} {name}
+        </span>
+      )}
+      {quest?.state === "failed" && <span className={s.failed}>Could not look for a trail to {name}</span>}
+      {quest && quest.state !== "looking" && (
+        <>
+          {quest.state === "failed" ? (
+            <button type="button" className={s.inline} onClick={() => void session.seek(quest.address)}>
+              Try again
+            </button>
+          ) : (
+            <button type="button" className={s.inline} onClick={() => onStart(quest.address)}>
+              Start a map from it
+            </button>
+          )}
+          <button type="button" className={s.inline} onClick={() => session.giveUp()}>
+            Dismiss
+          </button>
+        </>
+      )}
+    </p>
   );
 }
 

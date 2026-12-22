@@ -2,7 +2,7 @@
 
 import { hash01, type Point } from "./layout";
 import type { Fleet } from "./look";
-import type { Snapshot } from "./session";
+import { AT_REST, type Snapshot } from "./session";
 import type { Star, StarWeight, Weights } from "./structure";
 
 export interface SkyStar {
@@ -72,6 +72,8 @@ export function skySnapshot(entries: readonly SkyStar[], fleets: ReadonlyMap<str
       transfers: [],
       flowOf: new Int32Array(),
       strandOf: new Int32Array(),
+      lumps: [],
+      lumpOf: new Int32Array(),
       starts: new Int32Array(stars.length + 1),
       touching: new Int32Array(),
     },
@@ -85,12 +87,15 @@ export function skySnapshot(entries: readonly SkyStar[], fleets: ReadonlyMap<str
       axis: "x",
     },
     letters: new Map(),
+    names: new Map(),
     span: { from: 0, to: 1 },
     filter: { window: null, min: 0n },
     rewards: false,
     selection: null,
+    quest: null,
+    news: null,
     expansions: new Map(),
-    walk: { state: "resting", hop: 0, done: 0, of: 0, failed: 0, full: false },
+    walk: AT_REST,
     fleets,
   };
 }

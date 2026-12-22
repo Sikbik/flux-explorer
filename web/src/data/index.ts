@@ -124,6 +124,8 @@ function deferred(id: SourceId, load: () => Promise<ChainSource>): ChainSource {
     tx: async (txid, signal) => (await ready()).tx(txid, signal),
     address: async (address, signal) => (await ready()).address(address, signal),
     addressTxs: async (address, query, signal) => (await ready()).addressTxs(address, query, signal),
+    addressTxsWith: async (address, other, query, signal) =>
+      (await ready()).addressTxsWith(address, other, query, signal),
     addressCounterparties: async (address, query, signal) =>
       (await ready()).addressCounterparties(address, query, signal),
     addressGraph: async (address, query, signal) => (await ready()).addressGraph(address, query, signal),

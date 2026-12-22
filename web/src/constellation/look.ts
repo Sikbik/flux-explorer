@@ -56,6 +56,10 @@ export function footprint(radius: number, fleet: Fleet | undefined, size = 1): n
   return orbits > 0 ? radius + (8.5 + (orbits - 1) * 6.5 + 3) * size : radius;
 }
 
+/** How far from a star the frame of a landmark is, and the dots around a busy one, which go around its moons. */
+export const FRAME = 3.6;
+export const DOTS = 4.4;
+
 /** 1 for the newest activity on the map, falling towards 0 for the oldest. */
 export function recency(last: number, span: { from: number; to: number } | null): number {
   if (!span || last <= 0) return 0;
@@ -70,6 +74,17 @@ export function recency(last: number, span: { from: number; to: number } | null)
 export const LETTERS = [..."αβγδεζηθικλμνξοπρστυφχψω"];
 
 export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
+
+/** What to call those of these addresses that share their role with another one: the start tells them apart. */
+export function namesakes(addresses: Iterable<string>): Map<string, string> {
+  const byRole = new Map<string, string[]>();
+  for (const address of addresses) {
+    const role = addressLabel(address);
+    if (role) entry(byRole, role, () => [] as string[]).push(address);
+  }
+  const shared = [...byRole].filter(([, group]) => group.length > 1);
+  return new Map(shared.flatMap(([role, group]) => group.map((id) => [id, `${role} (${id.slice(0, 5)}…)`])));
+}
 
 /** What a star is called: its role when it has one, otherwise its shortened address. */
 export function starName(id: string, members = 0): string {

@@ -596,10 +596,17 @@ describe("addresses", () => {
 
 describe("what the public APIs cannot answer", () => {
   it("is refused, and the capabilities say so", async () => {
-    const lacking = { nodeHistory: false, producerStats: false, counterparties: false, graph: false };
+    const lacking = {
+      nodeHistory: false,
+      producerStats: false,
+      counterparties: false,
+      graph: false,
+      pairHistory: false,
+    };
     expect(source.capabilities).toMatchObject({ ...lacking, distribution: true });
     await expect(source.addressCounterparties()).rejects.toMatchObject({ kind: "unsupported" });
     await expect(source.addressGraph()).rejects.toMatchObject({ kind: "unsupported" });
+    await expect(source.addressTxsWith()).rejects.toMatchObject({ kind: "unsupported" });
     await expect(source.nodeHistory()).rejects.toMatchObject({ kind: "unsupported" });
     await expect(source.producerStats()).rejects.toMatchObject({ kind: "unsupported" });
     await expect(source.addressUtxos(DEV_FUND_ADDRESS, {})).rejects.toMatchObject({ kind: "unsupported" });

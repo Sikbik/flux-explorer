@@ -29,8 +29,6 @@ export function ReachControl({
   const { trace, walk, structure } = snapshot;
   const group = useId();
   const found = HOPS.map((hop) => structure.stars.filter((star) => star.hop === hop && star.kind === "address").length);
-  // Until the walk has been there, a hop is only wanted.
-  const reached = walk.state === "resting" ? trace.hops : Math.max(1, walk.hop - 1);
   return (
     <div className={s.reach} data-solid-parts>
       <fieldset className={s.hops}>
@@ -44,7 +42,8 @@ export function ReachControl({
               key={hop}
               className={cx(
                 s.hop,
-                hop <= reached ? s.hopOn : hop <= trace.hops && s.hopDue,
+                // Until the walk has been there, a hop is only wanted.
+                hop <= walk.reached ? s.hopOn : hop <= trace.hops && s.hopDue,
                 share !== null && s.hopFilling,
               )}
               style={share === null ? undefined : ({ "--done": share } as CSSProperties)}

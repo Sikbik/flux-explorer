@@ -51,6 +51,20 @@ describe("Scene", () => {
     expect(scene.version).toBe(version);
   });
 
+  it("unfolds hop by hop when several arrive at once, each star out of the one before it", async () => {
+    const { session, scene } = await start(2);
+    const [b, e] = ["b", "e"].map((id) => scene.stars.get(id)!);
+    run(scene, 0.25);
+    // The first is on its way, and the second still waits where it is.
+    expect(b!.presence).toBeGreaterThan(0.1);
+    expect(e!.presence).toBe(0);
+    expect(Math.hypot(b!.x, b!.y)).toBeGreaterThan(20);
+    expect(Math.hypot(b!.x - e!.x, b!.y - e!.y)).toBeLessThan(20);
+    run(scene, 4);
+    const { x, y } = session.getSnapshot().layout.places.get("e")!;
+    expect([e!.x, e!.y, e!.origin]).toEqual([x, y, null]);
+  });
+
   it("gives an operator its moons when the node registry arrives after the map", async () => {
     const { session, scene, moons } = await start();
     expect(moons()).toBe(0);

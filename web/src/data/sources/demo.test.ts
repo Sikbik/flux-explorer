@@ -398,6 +398,38 @@ describe("what an address did", () => {
     expect(usual).toMatchObject({ txs: 200, complete: false, items: { length: 25 } });
     expect(usual.total).toBeGreaterThan(25);
   });
+
+  it("tells what went between two addresses, page by page", async () => {
+    const operator = (await source.nodes()).nodes[0]!.address!;
+    const { items: dealt, complete } = await source.addressCounterparties(operator, { txs: 1_000 });
+    expect(complete).toBe(true);
+    for (const { address: other, received, sent, txCount, firstSeen, lastSeen } of dealt.slice(0, 4)) {
+      const sums = { received, sent, txCount, firstSeen, lastSeen };
+      const pages = [await source.addressTxsWith(operator, other, { limit: 3 })];
+      while (pages.at(-1)!.next) {
+        pages.push(await source.addressTxsWith(operator, other, { limit: 3, cursor: pages.at(-1)!.next }));
+      }
+      for (const page of pages) expect(page).toMatchObject(sums);
+      const items = pages.flatMap((page) => page.items);
+      expect(items).toHaveLength(txCount);
+      expect(sum(items.map((item) => item.received))).toBe(BigInt(received));
+      expect(sum(items.map((item) => item.sent))).toBe(BigInt(sent));
+      const all = await every(operator, "none");
+      expect(items.map(({ received: _, sent: __, ...line }) => line)).toEqual(
+        all.filter(({ txid }) => items.some((item) => item.txid === txid)),
+      );
+      // The other one sees the same from its side.
+      const back = await source.addressTxsWith(other, operator, { limit: 1 });
+      expect(back).toMatchObject({ received: sent, sent: received, txCount });
+    }
+  });
+
+  it("has nothing between strangers", async () => {
+    const operator = (await source.nodes()).nodes[0]!.address!;
+    const nothing = { received: "0", sent: "0", txCount: 0, firstSeen: null, lastSeen: null, items: [], next: null };
+    expect(await source.addressTxsWith(operator, "t1aqAUkQPxUmT6Hwjw49tUdgou3F5cUdh4H", {})).toEqual(nothing);
+    expect(await source.addressTxsWith(operator, operator, {})).toEqual(nothing);
+  });
 });
 
 describe("the simulated ledger", () => {

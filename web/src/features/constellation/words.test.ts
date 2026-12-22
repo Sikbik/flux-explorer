@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 import { Session, type SessionOptions } from "@/constellation/session";
 import { legsOf } from "@/constellation/structure";
 import { type Payment, sourceOf } from "@/constellation/testkit";
-import { busyLine, circleLine, coverageLine, describeStar, narrowest, starOf, trailLine, walkLine } from "./words";
+import {
+  busyLine,
+  circleLine,
+  coverageLine,
+  describeStar,
+  newsLine,
+  starOf,
+  trailLine,
+  trailNotes,
+  walkLine,
+} from "./words";
 
 const A = "t1AAAAcentre";
 const B = "t1BBBBfirst";
@@ -27,31 +37,46 @@ describe("the words of the map", () => {
     expect(trailLine(snapshot, C)).toBe(
       "Trail to the centre: t1CCCC…cond paid t1BBBB…irst 30 FLUX, t1BBBB…irst paid the centre 50 FLUX",
     );
-    expect(narrowest(legsOf(snapshot.structure, snapshot.weights, C))).toBe(3_000_000_000n);
+    expect(trailNotes(snapshot, legsOf(snapshot.structure, snapshot.weights, C))).toEqual([
+      "At most 30 FLUX can have gone all the way.",
+    ]);
     // One step is no trail.
     expect(trailLine(snapshot, B)).toBeNull();
     expect(trailLine(snapshot, A)).toBeNull();
   });
 
-  it("claim no amount for a trail on which the money turned around", async () => {
-    const legs = legsOf(...(await legsArguments()));
-    expect(legs.map((leg) => leg.inward)).toEqual([true, false]);
-    expect(narrowest(legs)).toBeNull();
-
-    async function legsArguments() {
-      const source = sourceOf(
-        [
-          [A, B, 50, 2],
-          ["t1DDDDother", B, 9, 3],
-        ],
-        { adds: true },
-      );
-      const session = new Session({ source, focus: A, axis: "x" });
+  it("claim no amount for a trail on which the money turned around, or was passed on too early", async () => {
+    const D = "t1DDDDother";
+    const notesOn = async (...payments: Payment[]) => {
+      const session = new Session({ source: sourceOf(payments, { adds: true }), focus: A, axis: "x" });
       await session.open(A);
       await session.open(B);
-      const { structure, weights } = session.getSnapshot();
-      return [structure, weights, "t1DDDDother"] as const;
-    }
+      const snapshot = session.getSnapshot();
+      return trailNotes(snapshot, legsOf(snapshot.structure, snapshot.weights, D));
+    };
+    expect(await notesOn([A, B, 50, 2], [D, B, 9, 3])).toEqual(["Both paid t1BBBB…irst."]);
+    expect(await notesOn([B, A, 50, 2], [B, D, 9, 3])).toEqual(["Both were paid by t1BBBB…irst."]);
+    expect(await notesOn([D, B, 9, 3], [B, A, 50, 2])).toEqual([
+      "The money was passed on before it came, so none of it went all the way.",
+    ]);
+    expect(await notesOn([D, B, 9, 2], [B, A, 50, 3])).toEqual(["At most 9 FLUX can have gone all the way."]);
+  });
+
+  it("tell what a new block brought", async () => {
+    const payments = [...TRAIL, ...Array.from({ length: 9 }, (_, i): Payment => [`t1small${i}`, A, 10 - i, 500 + i])];
+    const source = sourceOf(payments, { adds: true });
+    const room = { fanout: [2], opened: 2, asks: 9, stars: 99 };
+    const session = new Session({ source, focus: A, axis: "x", room });
+    await session.open(A);
+    const next = async (...block: Payment[]) => {
+      payments.push(...block);
+      await session.follow();
+      return newsLine(session.getSnapshot());
+    };
+    expect(newsLine(session.getSnapshot())).toBe("");
+    expect(await next([B, A, 7, 200_000])).toBe("Just now t1BBBB…irst paid the centre 7 FLUX");
+    expect(await next(["t1small8", A, 0.5, 200_001])).toBe("Just now a smaller address paid the centre 0.5 FLUX");
+    expect(await next([A, B, 3, 200_002], [B, A, 4, 200_003])).toBe("Just now 2 transfers moved 7 FLUX");
   });
 
   it("say what the map is built from", async () => {
@@ -96,11 +121,11 @@ describe("the words of the map", () => {
 
   it("say how far the walk got, and what it left out", async () => {
     expect(walkLine(await mapOf(TRAIL))).toBe("2 addresses within 2 hops");
-    const crowd = Array.from({ length: 230 }, (_, i): Payment => [`t1c${i}`, B, 1, 1000 + i]);
+    const crowd = Array.from({ length: 530 }, (_, i): Payment => [`t1c${i}`, B, 1, 1000 + i]);
     const snapshot = await mapOf([...crowd, [B, A, 50, 9000]]);
     expect(walkLine(snapshot)).toBe("1 address within 2 hops, one is too busy to follow");
     const star = starOf(snapshot, B)!;
-    expect(busyLine(star)).toBe("Deals with 231 others");
-    expect(circleLine(star)).toBe("Dealt with 231 others in all, 1 of them on this map");
+    expect(busyLine(star)).toBe("Deals with 531 others");
+    expect(circleLine(star)).toBe("Dealt with 531 others in all, 1 of them on this map");
   });
 });

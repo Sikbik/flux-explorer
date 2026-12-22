@@ -32,6 +32,7 @@ import {
   type NodeRef,
   type Page,
   type PageQuery,
+  type PairHistory,
   type ProducerStat,
   type Registry,
   type RichEntry,
@@ -638,6 +639,10 @@ export class PublicSource implements ChainSource {
     const load = async (s: AbortSignal) =>
       mapAddressTx(await this.insight<InsightTx>(`/tx/${txid}`, { signal: s }), address);
     return this.lineCache.get(`${address}:${txid}`, 60 * MINUTE, load, signal);
+  }
+
+  async addressTxsWith(): Promise<PairHistory> {
+    throw new SourceError("unsupported", "The public APIs cannot look for the transactions between two addresses.");
   }
 
   async addressCounterparties(): Promise<Counterparties> {

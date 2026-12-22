@@ -7,7 +7,7 @@
  * address that was paid only after it had paid on cannot have passed that money along, so it is left out.
  */
 import { type Ledger, PROTOCOL, SHIELDED, type Tie } from "./ledger";
-import { type Direction, isBusy, type Wanted } from "./walk";
+import { isBusy, type Wanted } from "./walk";
 import { MOST_HOPS, type Way } from "./way";
 
 export { MOST_HOPS, type Way };
@@ -72,12 +72,14 @@ export interface ReachOptions {
   opened: ReadonlySet<string>;
   /** closed by hand: the walk does not go on from them */
   closed: ReadonlySet<string>;
-  /** could not be read, so not to be asked again */
-  failed: Has;
+  /** not to be asked: it could not be read, or it is being read already */
+  skip: Has;
   /** stays on the map as long as there is a way to it */
   keep: Has;
   /** addresses with a known role, always worth showing */
   isLandmark: (address: string) => boolean;
+  /** neighbours on a trail that somebody asked for: where one of them is, the others are as well */
+  trails?: ReadonlyMap<string, ReadonlySet<string>>;
   /** include block rewards */
   rewards: boolean;
 }
@@ -151,11 +153,11 @@ function step(star: Found, { id, tie, came, went }: Candidate, way: Way): Found 
 }
 
 export function explore(ledger: Pick<Ledger, "knows" | "book" | "circle">, options: ReachOptions): Reach {
-  const { focus, plan, opened, closed, failed, keep, isLandmark, rewards } = options;
+  const { focus, plan, opened, closed, skip, keep, isLandmark, trails, rewards } = options;
   const found = new Map<string, Found>();
   /** Passed over as too small by the star closest to the centre that deals with it. */
   const passed = new Map<string, Found>();
-  const wanted: { addresses: string[]; ways: Set<Direction> }[] = [];
+  const wanted: string[][] = [];
   let full = false;
   const always = (id: string) => isSpecial(id) || keep.has(id) || isLandmark(id);
 
@@ -181,6 +183,14 @@ export function explore(ledger: Pick<Ledger, "knows" | "book" | "circle">, optio
     // The ring can grow while it is gone through, see below.
     for (const star of ring) {
       if (isSpecial(star.id)) continue;
+      for (const id of trails?.get(star.id) ?? []) {
+        const tie = ledger.book(star.id).get(id);
+        if (!tie || found.has(id)) continue;
+        const [came, went] = [comeTo(tie, star.id), goneFrom(tie, star.id)];
+        const one = step(star, { id, tie, came, went, worth: came + went }, star.hop === 0 ? plan.way : "both");
+        found.set(id, one);
+        next.push(one);
+      }
       star.byHand = star.hop === 0 || opened.has(star.id);
       const due = star.linked && star.hop < plan.hops && !closed.has(star.id) && asks < plan.asks;
       if (star.hop > 0 && due) asks++;
@@ -189,10 +199,9 @@ export function explore(ledger: Pick<Ledger, "knows" | "book" | "circle">, optio
       const way = star.hop === 0 ? plan.way : star.byHand ? "both" : star.side < 0 ? "sources" : "destinations";
       // Whoever was opened shows what is known so far. It is asked for the rest at the same time.
       if (!ledger.knows(star.id, star.byHand ? undefined : way)) {
-        if (star.hop > 0 && due && !star.busy && !failed.has(star.id)) {
-          wanted[star.hop] ??= { addresses: [], ways: new Set() };
-          wanted[star.hop]!.addresses.push(star.id);
-          if (way !== "both") wanted[star.hop]!.ways.add(way);
+        if (star.hop > 0 && due && !star.busy && !skip.has(star.id)) {
+          wanted[star.hop] ??= [];
+          wanted[star.hop]!.push(star.id);
         }
         continue;
       }
@@ -230,6 +239,5 @@ export function explore(ledger: Pick<Ledger, "knows" | "book" | "circle">, optio
 
   for (const star of found.values()) star.rest = star.rest.filter((id) => !found.has(id));
   const hop = wanted.findIndex((round) => round !== undefined);
-  const { addresses, ways } = wanted[hop] ?? { addresses: [], ways: [] };
-  return { way: plan.way, found, wanted: { hop: Math.max(0, hop), addresses, ways: [...ways] }, full };
+  return { way: plan.way, found, wanted: { hop: Math.max(0, hop), addresses: wanted[hop] ?? [] }, full };
 }

@@ -4,17 +4,18 @@
  * something changes or money is streaming, and never while hidden.
  */
 
+import { type Arrival, Arrivals } from "./arrivals";
 import { type Box, Camera, type Insets, type View } from "./camera";
 import { drawFrame, type FrameMarks } from "./frame";
 import { bodyScale, type Frame, Renderer, RING_FLOATS } from "./gl/renderer";
 import { attachInput } from "./input";
 import { Labels, type Rect } from "./labels";
 import type { Point } from "./layout";
-import { footprint } from "./look";
+import { DOTS, FRAME, footprint } from "./look";
 import { type Palette, type Rgb, readPalette } from "./palette";
-import { type Announcement, Replay, type ReplayStatus } from "./replay";
+import { Replay, type ReplayStatus } from "./replay";
 import { Comets, type FlowActor, Scene, type StarActor, same, type Target } from "./scene";
-import type { Snapshot } from "./session";
+import { largestFlow, type Snapshot } from "./session";
 import { trailOf } from "./structure";
 
 export interface StageEvents {
@@ -53,10 +54,24 @@ const WAVE_LIFE = 2.4;
 const INTENT = { star: 45, link: 120, nothing: 110 };
 /** How many stars under text are as bad as a map of no size at all. */
 const SMALLER = 40;
+/** As many of them count for one that is highlighted: that is what somebody wants to see. */
+const LIT = 12;
 /** And how many pixels the map may move aside to free one, so it does not sway while it grows. */
 const ASTRAY = 30;
 /** CSS pixels a chosen star keeps from the edge of the view, for its label. */
 const ROOM = 48;
+/** What it keeps when it has to make way for text, and where it can go: down and to the right first. */
+const EDGE = 20;
+const ASIDE = [
+  [0, 1],
+  [1, 0],
+  [1, 1],
+  [0, -1],
+  [-1, 0],
+  [-1, 1],
+  [1, -1],
+  [-1, -1],
+] as const;
 /** Pieces of a flow's curve when looking for the one under the pointer. */
 const PIECES = 14;
 const NO_INSETS: Insets = { top: 24, right: 24, bottom: 24, left: 24 };
@@ -72,8 +87,6 @@ export interface Picture {
 /** What the ring shader can draw around a star. */
 const Shape = { ellipse: 0, hexagon: 1, corners: 2, dial: 3, dots: 4 } as const;
 type Shape = (typeof Shape)[keyof typeof Shape];
-
-const NONE: readonly Announcement[] = [];
 
 interface Wave {
   x: number;
@@ -111,6 +124,8 @@ export class Stage {
   /** the frame handed to the renderer */
   private readonly shot: Frame;
   private replay: Replay | null = null;
+  /** payments that were made just now */
+  private readonly arrivals = new Arrivals();
   /** seconds since the replay played to its end; null while it has not */
   private ended: number | null = null;
   private frame = 0;
@@ -209,13 +224,14 @@ export class Stage {
   /** Shows a new state of the map. */
   show(snapshot: Snapshot): void {
     const before = this.scene.snapshot;
-    if (before === snapshot) return;
+    if (before === snapshot || this.disposed) return;
     // A running replay belongs to the map it started from.
     if (this.replay && (before?.structure !== snapshot.structure || before.weights !== snapshot.weights)) {
       this.stopReplay();
     }
     const arrivals = this.scene.apply(snapshot);
     if (before?.selection !== snapshot.selection) this.selectedFor = 0;
+    if (before && snapshot.news && before.news !== snapshot.news) this.announce(snapshot);
     this.labels.refresh();
 
     const placesChanged = before?.layout !== snapshot.layout;
@@ -241,6 +257,18 @@ export class Stage {
       }
     }
     this.wake();
+  }
+
+  /** Sends a comet along for every payment that was made just now. */
+  private announce({ news, structure, whole }: Snapshot): void {
+    if (this.still || this.replay || this.paused) return;
+    const most = largestFlow(structure, whole);
+    this.arrivals.launch(
+      news!.payments.flatMap(({ from, to, value, flux }): Arrival[] => {
+        const flow = this.scene.flows.get(`${from}>${to}`);
+        return flow ? [{ flow, value, share: Math.min(1, flux / Math.max(most, 1e-9)) }] : [];
+      }),
+    );
   }
 
   /** The stars that just arrived send a wave out from where they came from. */
@@ -316,7 +344,11 @@ export class Stage {
     this.camera.held = false;
     if (!box) return;
     this.fitted = true;
-    this.camera.fly(this.clearView(box, before), this.still ? 0 : seconds);
+    const view = this.clearView(box, before);
+    // What somebody looks at has to be clear of text, even if the far end of the map then lies under a panel.
+    const { selection } = this.scene.snapshot ?? {};
+    const chosen = selection?.type === "star" ? this.trailFrom(selection.id) : [];
+    this.camera.fly(this.stepAside(chosen, view) ?? view, this.still ? 0 : seconds);
     this.labels.refresh();
     this.wake();
   }
@@ -347,18 +379,18 @@ export class Stage {
     return best;
   }
 
-  /** How many stars lie under text in a view. */
-  private covered({ x, y, zoom }: View): number {
+  /** How many of these stars lie under text in a view. Those that are highlighted count for several. */
+  private covered({ x, y, zoom }: View, stars: Iterable<StarActor> = this.scene.stars.values()): number {
     const { width, height } = this.camera;
     let count = 0;
-    for (const { index, quiet, to, goal } of this.scene.stars.values()) {
+    for (const { index, quiet, to, goal, fleet, size } of stars) {
       if (index < 0 || quiet) continue;
       const left = (to.x - x) * zoom + width / 2;
       const top = (to.y - y) * zoom + height / 2;
-      const r = 3 + goal.radius * bodyScale(zoom);
+      const r = 3 + footprint(goal.radius, fleet, size) * bodyScale(zoom);
       for (const { x0, y0, x1, y1 } of this.taken) {
         if (left <= x0 - r || left >= x1 + r || top <= y0 - r || top >= y1 + r) continue;
-        count++;
+        count += goal.emphasis > 0 ? LIT : 1;
         break;
       }
     }
@@ -370,30 +402,45 @@ export class Stage {
     this.wake();
   }
 
-  /** Brings a star into view without changing the zoom more than needed. */
-  goTo(id: string): void {
-    const actor = this.scene.stars.get(id);
-    if (!actor) return;
-    this.camera.held = true;
-    this.camera.flyTo(actor.to, Math.max(this.camera.zoom, 1), 0.85);
+  /**
+   * Moves the view only when a star is hidden or under a panel. Its trail to the centre has to be in view as well,
+   * unless the view was moved by hand: then it stays as close as it is, if nobody asked for the trail.
+   */
+  nudge(id: string, trail = !this.camera.held): void {
+    const { camera } = this;
+    const stars = trail ? this.trailFrom(id) : [this.scene.stars.get(id)].filter((star) => star !== undefined);
+    if (stars.length === 0) return;
+    camera.reveal(placesOf(stars), { seconds: 0.6, margin: ROOM });
+    const aside = this.stepAside(stars, camera.heading);
+    if (aside) camera.fly(aside, 0.6);
     this.wake();
   }
 
-  /**
-   * Moves the view only when a star is hidden or under a panel. Its trail to the centre has to be in view as well,
-   * unless the view was moved by hand: then it stays as close as it is.
-   */
-  nudge(id: string): void {
-    const { scene, camera } = this;
-    const steps = scene.snapshot && !camera.held ? trailOf(scene.snapshot.structure, id) : [id];
-    const places = steps.flatMap((step) => scene.stars.get(step)?.to ?? []);
-    if (places.length === 0) return;
-    const [xs, ys] = [places.map(({ x }) => x), places.map(({ y }) => y)];
-    camera.reveal(
-      { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) },
-      { seconds: 0.6, margin: ROOM },
-    );
-    this.wake();
+  /** A star and those on its way to the centre. */
+  private trailFrom(id: string): StarActor[] {
+    const { stars, snapshot } = this.scene;
+    return snapshot ? trailOf(snapshot.structure, id).flatMap((step) => stars.get(step) ?? []) : [];
+  }
+
+  /** The nearest view in which none of these stars is under text; null when that is so already, or cannot be. */
+  private stepAside(stars: readonly StarActor[], from: View): View | null {
+    if (this.covered(from, stars) === 0) return null;
+    const { width, height, insets } = this.camera;
+    const { minX, minY, maxX, maxY } = placesOf(stars);
+    for (let far = 20; far <= 260; far += 20) {
+      for (const [x, y] of ASIDE) {
+        const view = { ...from, x: from.x - (x * far) / from.zoom, y: from.y - (y * far) / from.zoom };
+        const left = (minX - view.x) * view.zoom + width / 2;
+        const right = (maxX - view.x) * view.zoom + width / 2;
+        const top = (minY - view.y) * view.zoom + height / 2;
+        const bottom = (maxY - view.y) * view.zoom + height / 2;
+        const isInside =
+          Math.min(left - insets.left, top - insets.top) >= EDGE &&
+          Math.min(width - insets.right - right, height - insets.bottom - bottom) >= EDGE;
+        if (isInside && this.covered(view, stars) === 0) return view;
+      }
+    }
+    return null;
   }
 
   /** The next star in a direction, for the arrow keys. */
@@ -422,9 +469,10 @@ export class Stage {
 
   play(speed = 1): void {
     const { snapshot } = this.scene;
-    if (!snapshot) return;
+    if (!snapshot || this.disposed) return;
     if (!this.replay || this.replay.done) {
-      this.replay = new Replay(this.scene, snapshot, (flow, transfer) => this.land(flow, transfer.flux));
+      this.arrivals.clear();
+      this.replay = new Replay(this.scene, snapshot, (flow, flux) => this.land(flow, flux));
     }
     this.replay.playing = true;
     this.replay.speed = speed;
@@ -450,7 +498,8 @@ export class Stage {
     const { snapshot } = this.scene;
     if (!snapshot) return;
     if (!this.replay) {
-      this.replay = new Replay(this.scene, snapshot, (flow, transfer) => this.land(flow, transfer.flux));
+      this.arrivals.clear();
+      this.replay = new Replay(this.scene, snapshot, (flow, flux) => this.land(flow, flux));
       this.replay.playing = false;
     }
     this.replay.seek(this.replay.progressAt(time));
@@ -667,7 +716,15 @@ export class Stage {
     const { stirred } = this;
     this.stirred = false;
 
-    this.replay?.update(dt, this.camera.zoom, this.comets, this.still);
+    if (this.replay) this.replay.update(dt, this.camera.zoom, this.comets, this.still);
+    else if (this.arrivals.any) {
+      this.arrivals.update(dt, this.camera.zoom, this.comets, ({ flow, share }) => {
+        flow.to.flash = Math.max(flow.to.flash, 0.7);
+        this.ripple(flow.to, 0.5 + share);
+        this.scene.stir();
+      });
+      this.stirred = true;
+    }
     const moving = !this.scene.settled;
     this.scene.update(dt);
     this.camera.update(dt);
@@ -725,7 +782,7 @@ export class Stage {
       dt,
       limit: this.labelLimit,
       taken: this.taken,
-      announcements: this.replay?.announcements ?? NONE,
+      announcements: this.replay?.announcements ?? this.arrivals.announcements,
     });
   }
 
@@ -787,7 +844,7 @@ export class Stage {
     shot.orbits = scene.orbitTable;
     shot.orbitCount = this.framed ? scene.orbitCount : 0;
     shot.comets = this.comets.table;
-    shot.cometCount = this.replay ? this.comets.count : 0;
+    shot.cometCount = this.replay || this.arrivals.any ? this.comets.count : 0;
     shot.rings = this.rings;
     shot.ringCount = this.ringCount;
     shot.heart.x = focus ? (focus.x - camera.x) * camera.zoom + camera.width / 2 : camera.width / 2;
@@ -846,9 +903,9 @@ export class Stage {
           const alpha = (0.24 + 0.2 * actor.emphasis) * quiet;
           this.ring(actor, radius, 0, 0.8, palette[tier], alpha, Shape.ellipse, 0, actor.squash, actor.tilt);
         }
-        if (actor.landmark) this.ring(actor, 3.6 * size, 0, 1.1, palette.blue200, 0.62 * quiet, Shape.hexagon);
+        if (actor.landmark) this.ring(actor, FRAME * size, 0, 1.1, palette.blue200, 0.62 * quiet, Shape.hexagon);
         if (actor.star.busy) {
-          const beyond = footprint(0, actor.fleet, size) + 4.4 * size;
+          const beyond = footprint(0, actor.fleet, size) + DOTS * size;
           this.ring(actor, beyond, 1, 2, palette.blue200, 0.66 * quiet, Shape.dots, still ? 0 : time * 0.012);
         }
       }
@@ -886,6 +943,12 @@ export class Stage {
     const orbits = footprint(0, actor.fleet, actor.size);
     this.ring(actor, orbits, 8 + (1 - closing) * 26, 1.7, this.palette.text1, closing, Shape.corners);
   }
+}
+
+/** The box around the places where stars belong. */
+function placesOf(stars: readonly StarActor[]): Box {
+  const [xs, ys] = [stars.map(({ to }) => to.x), stars.map(({ to }) => to.y)];
+  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
 }
 
 /** Distance from a point to a straight piece of line, all in plain numbers. */

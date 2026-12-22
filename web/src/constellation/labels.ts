@@ -1,9 +1,9 @@
 /** Names on the map, drawn on a second canvas so text stays crisp. Labels never overlap: the important ones go first. */
-import { formatFlux } from "@/chain/units";
+import { formatFlux, ZAT_PER_FLUX } from "@/chain/units";
 import type { Camera } from "./camera";
 import { bodyScale } from "./gl/renderer";
 import { onOrbit, type Point } from "./layout";
-import { fleetSize, footprint, LETTERS, starName } from "./look";
+import { DOTS, FRAME, fleetSize, footprint, LETTERS, starName } from "./look";
 import { css, type Palette, type Rgb } from "./palette";
 import type { Announcement } from "./replay";
 import type { Scene, StarActor } from "./scene";
@@ -51,6 +51,8 @@ export interface Rect {
 const hits = (a: Rect, b: Rect) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 /** How far apart two rectangles are along the axis that separates them, 0 or less when they touch. */
 const distance = (a: Rect, b: Rect) => Math.max(a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1);
+/** Below this an amount that travels with a comet has decimals. */
+const EXACT = 1_000n * ZAT_PER_FLUX;
 /** Pixels from other text at which the name of an orbit starts to fade. */
 const FADE = 12;
 
@@ -210,7 +212,7 @@ export class Labels {
       const y = (actor.to.y - camera.y) * zoom + camera.height / 2;
       if (x < -60 || y < -40 || x > camera.width + 60 || y > camera.height + 40) continue;
       const { goal } = actor;
-      const r = footprint(goal.radius, actor.fleet, actor.size) * scale;
+      const r = extentOf(actor, goal.radius, scale);
       const solid = r * 0.8;
       const disc = { x0: x - solid, y0: y - solid, x1: x + solid, y1: y + solid };
       discs.add(disc);
@@ -231,7 +233,7 @@ export class Labels {
       const { actor, rank } = c;
       const { star, id } = actor;
       const weight = snapshot.weights.stars[actor.index]!;
-      const name = starName(id, weight.members || star.members.length);
+      const name = snapshot.names.get(id) ?? starName(id, weight.members || star.members.length);
       const letter = snapshot.letters.get(id) ?? "";
       const font = this.font(actor);
       const lead = letter ? this.width(ctx, this.letterFont, letter) + LETTER_GAP : 0;
@@ -243,28 +245,31 @@ export class Labels {
         return { font, letter, lead, name, detail, nameWidth, detailWidth, width, height };
       };
       const known = this.shown.get(id);
-      const outward: Side =
-        star.side === 0 || kindIsAxial(actor) ? "below" : OUTWARD[down ? 1 : 0][star.side < 0 ? 0 : 1];
-      // Stay on the side it is on, so labels do not hop around. The centre always has its name below.
-      const sides = known && star.hop > 0 ? [known.side, ...PLACES[outward]] : PLACES[outward];
+      const outward: Side = kindIsAxial(actor) ? "below" : OUTWARD[down ? 1 : 0][star.side < 0 ? 0 : 1];
+      // Stay on the side it is on, so labels do not hop around. Those of the centre are tried in two rounds.
+      const rounds: readonly (readonly Side[])[] =
+        star.hop === 0 ? CENTRE[down ? 1 : 0] : [known ? [known.side, ...PLACES[outward]] : PLACES[outward]];
       const matters = rank >= IMPORTANT || among(letter) < LARGEST;
       const sideFor = ({ width, height }: Text): Side | null => {
-        let side: Side | null = null;
-        let least = Number.POSITIVE_INFINITY;
-        for (const at of sides) {
-          const box = boxOf(at, c.x, c.y, c.r, width, height);
-          if (box.x0 < 6 || box.x1 > camera.width - 6 || taken.touches(box)) continue;
-          const hidden = discs.covers(box, c.disc);
-          // The names that matter most may lie over lesser stars when there is no clear place, but over as little
-          // of them as possible. Moving there has to be worth it.
-          const cost = at === known?.side ? hidden * 0.7 : hidden;
-          if (cost < least && (hidden === 0 || matters)) {
-            side = at;
-            least = cost;
+        for (const sides of rounds) {
+          let side: Side | null = null;
+          let least = Number.POSITIVE_INFINITY;
+          for (const at of sides) {
+            const box = boxOf(at, c.x, c.y, c.r, width, height);
+            if (box.x0 < 6 || box.x1 > camera.width - 6 || taken.touches(box)) continue;
+            const hidden = discs.covers(box, c.disc);
+            // The names that matter most may lie over lesser stars when there is no clear place, but over as little
+            // of them as possible. Moving there has to be worth it.
+            const cost = at === known?.side ? hidden * 0.7 : hidden;
+            if (cost < least && (hidden === 0 || matters)) {
+              side = at;
+              least = cost;
+            }
+            if (hidden === 0) break;
           }
-          if (hidden === 0) break;
+          if (side) return side;
         }
-        return side;
+        return null;
       };
       const full = matters || star.hop <= 1 || zoom > 1.6;
       let text = textWith(full ? this.detailOf(actor, weight.received + weight.sent, scene.replaying) : "");
@@ -320,7 +325,7 @@ export class Labels {
     const { palette } = this;
     const { side, text } = label;
     const p = camera.toScreen(actor);
-    const r = footprint(actor.radius, actor.fleet, actor.size) * bodyScale(camera.zoom);
+    const r = extentOf(actor, actor.radius, bodyScale(camera.zoom));
     const box = boxOf(side, p.x, p.y, r, text.width, text.height);
     const start = (length: number) =>
       side === "right" ? box.x0 : side === "left" ? box.x1 - length : (box.x0 + box.x1 - length) / 2;
@@ -363,9 +368,9 @@ export class Labels {
     ctx.strokeStyle = css(this.palette.void, 0.85);
     ctx.fillStyle = css(this.palette.text1);
     const taken: Rect[] = [];
-    for (const { at, transfer, progress } of announcements) {
+    for (const { at, value, progress } of announcements) {
       const p = camera.toScreen(at);
-      const text = `${formatFlux(transfer.value, { compact: true, decimals: 0 })} FLUX`;
+      const text = `${formatFlux(value, { compact: true, decimals: value < EXACT ? 2 : 0 })} FLUX`;
       const half = this.width(ctx, ctx.font, text) / 2 + 3;
       const box = { x0: p.x - half, x1: p.x + half, y0: p.y - 26, y1: p.y - 10 };
       if (taken.some((t) => hits(box, t))) continue;
@@ -379,6 +384,13 @@ export class Labels {
   }
 }
 
+/** Pixels from the middle of a star to the outside of whatever is drawn around it. */
+function extentOf({ star, fleet, size, landmark }: StarActor, radius: number, scale: number): number {
+  const body = footprint(radius, fleet, size);
+  if (star.busy) return (body + DOTS * size) * scale + 2;
+  return Math.max(body, landmark ? radius + FRAME * size : 0) * scale;
+}
+
 function boxOf(side: Side, x: number, y: number, r: number, width: number, height: number): Rect {
   const gap = 5;
   if (side === "below") return { x0: x - width / 2, x1: x + width / 2, y0: y + r + gap, y1: y + r + gap + height };
@@ -390,7 +402,8 @@ function boxOf(side: Side, x: number, y: number, r: number, width: number, heigh
 
 /** From here on a name is worth covering something else for. */
 const IMPORTANT = 400;
-/** This many of those the centre dealt with most are named before everyone else without a role. */
+/** Of those the centre dealt with most, this many are named before everyone else, and these before all without a role. */
+const FIRST = 2;
 const LARGEST = 6;
 /** Where a letter stands in that order. */
 const among = (letter = "") => (letter ? LETTERS.indexOf(letter) : LETTERS.length);
@@ -400,6 +413,7 @@ function importance({ star, kind, goal, fleet, landmark }: StarActor, letter?: s
   // Whatever is highlighted goes before everything else, and then the trail that leads to it.
   const lit = (goal.emphasis >= 1 ? 4000 : goal.emphasis > 0 ? 2000 : 0) - goal.dim * 300;
   if (star.hop === 0) return lit + 1000;
+  if (among(letter) < FIRST) return lit + 950 - among(letter);
   if (landmark || kind === "protocol" || kind === "shielded") return lit + 900 + goal.radius;
   if (among(letter) < LARGEST) return lit + 800 - among(letter);
   const extras = (star.hub ? 400 : 0) + (kind === "fold" ? 60 : 0) + (fleetSize(fleet) > 0 ? 30 : 0);
@@ -410,6 +424,17 @@ const OUTWARD = [
   ["left", "right"],
   ["above", "below"],
 ] as const satisfies readonly (readonly Side[])[];
+/** Money runs into the centre from one side and out on the other, so its name is where neither is, if there is room. */
+const CENTRE = [
+  [
+    ["below", "above"],
+    ["right", "left"],
+  ],
+  [
+    ["right", "left"],
+    ["below", "above"],
+  ],
+] as const satisfies readonly (readonly (readonly Side[])[])[];
 /** The special stars lie on the line between the two halves. */
 const kindIsAxial = ({ kind }: StarActor) => kind === "protocol" || kind === "shielded";
 

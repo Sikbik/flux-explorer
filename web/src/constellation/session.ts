@@ -5,14 +5,16 @@
  */
 import { type ChainSource, SourceError } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
+import { entry } from "./entry";
 import { readHistory } from "./history";
-import { type Axis, arrange, type Body, type Layout, type Point } from "./layout";
+import { type Axis, arrange, type Body, type Layout, type Point, USUAL_SHAPE } from "./layout";
 import { type Coverage, Ledger, PROTOCOL, SHIELDED } from "./ledger";
-import { type Fleet, footprint, LETTERS, sizeAt, starRadius } from "./look";
+import { type Fleet, footprint, LETTERS, namesakes, sizeAt, starRadius } from "./look";
+import { findTrail, type Trail } from "./quest";
 import { explore, MOST_HOPS, type Plan, type Reach, type Way } from "./reach";
-import { buildStructure, type Filter, kindOf, type Structure, trailOf, type Weights, weigh } from "./structure";
+import { buildStructure, type Filter, kindOf, type Structure, type Weights, weigh } from "./structure";
 import type { Span } from "./timeline";
-import { ALL_AT_ONCE, ask, type Step, walk } from "./walk";
+import { ALL_AT_ONCE, ask, askMonths, isWalked, type Route, type Start, type Step, walk } from "./walk";
 
 /** How far the map goes from its centre, and which way it follows the money. */
 export interface Trace {
@@ -31,7 +33,9 @@ export interface Expansion {
 export interface Walk {
   /** "resting": there is nobody left to ask */
   state: "resting" | "walking" | "stopped" | "failed";
-  /** the hop that is being found, and how many of the addresses before it have answered */
+  /** how many hops the map has by now */
+  reached: number;
+  /** the hop that is being found or completed, and how many of the addresses before it have answered */
   hop: number;
   done: number;
   of: number;
@@ -43,6 +47,18 @@ export interface Walk {
 
 export type Selection = { type: "star"; id: string } | { type: "link"; a: string; b: string };
 
+/** Somebody wants to know how an address is connected to the centre. */
+export interface Quest {
+  address: string;
+  /** "none": there is no trail between the two, or none that the data source knows */
+  state: "looking" | "none" | "failed";
+}
+
+/** What the newest block changed on the map: payments between two stars, or with a fold. */
+export interface News {
+  payments: readonly { from: string; to: string; value: bigint; flux: number }[];
+}
+
 export interface Snapshot {
   focus: string;
   trace: Trace;
@@ -53,11 +69,15 @@ export interface Snapshot {
   layout: Layout;
   /** Greek letters for the addresses that dealt most with the centre */
   letters: ReadonlyMap<string, string>;
+  /** what to call those that share their role with another star */
+  names: ReadonlyMap<string, string>;
   /** the time everything on the map covers */
   span: Span | null;
   filter: Filter;
   rewards: boolean;
   selection: Selection | null;
+  quest: Quest | null;
+  news: News | null;
   expansions: ReadonlyMap<string, Expansion>;
   walk: Walk;
   fleets: ReadonlyMap<string, Fleet>;
@@ -71,17 +91,20 @@ export const COMPACT: Room = { fanout: [16, 6, 3, 2], opened: 9, asks: 60, stars
 /** Where every question takes a second or two, the walk asks fewer. */
 const PATIENT: Pick<Room, "asks"> = { asks: 24 };
 
-export interface SessionOptions {
+/** The form of the map: the direction money runs, and how much longer than wide it may be along that. */
+export interface Form {
+  axis: Axis;
+  shape?: number;
+}
+
+export interface SessionOptions extends Form {
   source: ChainSource;
   focus: string;
-  axis: Axis;
   trace?: Trace;
   room?: Room;
   fleets?: ReadonlyMap<string, Fleet>;
   /** Transactions to read of an opened address. Without any, the map is made of sums alone where there are some. */
   history?: { enough: number; atMost: number } | null;
-  /** how much longer than wide the map may be, along the direction of money */
-  shape?: number;
 }
 
 /** The transactions behind the sums of the centre: as many as its counterparties are added up from. */
@@ -99,7 +122,7 @@ const REST = 160;
 const REST_PER_WORK = 7;
 
 const NO_FILTER: Filter = { window: null, min: 0n };
-const AT_REST: Walk = { state: "resting", hop: 0, done: 0, of: 0, failed: 0, full: false };
+export const AT_REST: Walk = { state: "resting", reached: 1, hop: 0, done: 0, of: 0, failed: 0, full: false };
 /** Where the special stars are: rewards come from above, the shielded pool lies below. */
 const BEARINGS: Record<string, number> = { [PROTOCOL]: -Math.PI / 2, [SHIELDED]: Math.PI / 2 };
 
@@ -107,6 +130,7 @@ export class Session {
   readonly source: ChainSource;
   private readonly options: SessionOptions;
   private readonly room: Room;
+  private form: Form;
   private focus: string;
   private trace: Trace;
   private readonly ledger = new Ledger();
@@ -117,22 +141,37 @@ export class Session {
   private picked = new Set<string>();
   private shown = new Set<string>();
   private failed = new Map<string, unknown>();
+  /** who is next to whom on the trails that somebody asked for */
+  private trails = new Map<string, Set<string>>();
   private places = new Map<string, Point>();
   private middle: Point = { x: 0, y: 0 };
   private rewards = false;
   private filter: Filter = NO_FILTER;
   private selection: Selection | null = null;
+  private quest: Quest | null = null;
+  private news: News | null = null;
+  private seeker: AbortController | null = null;
   private fleets: ReadonlyMap<string, Fleet>;
   private expansions = new Map<string, Expansion>();
   private progress: Walk = AT_REST;
   private walker: AbortController | null = null;
-  /** the graphs the source was asked for around the present centre */
-  private readonly graphs = new Set<string>();
-  /** asks those somebody looks at for the rest of their ties */
+  /** the graphs the source was asked for */
+  private readonly charted = new Set<string>();
+  /** how many hops the map has */
+  private reached = 1;
+  /** somebody wants to know in which months the money on the map moved */
+  private monthly = false;
+  /** those of whom it is known already */
+  private readonly dated = new Set<string>();
+  /** asks whoever somebody looks at for the rest of their ties */
   private closer: AbortController | null = null;
   private readonly reading = new Map<string, AbortController>();
+  /** ends with the map */
+  private readonly life = new AbortController();
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** when the last map was made, and how long until the next */
+  private made = Number.NEGATIVE_INFINITY;
   private rest = REST;
   private snapshot: Snapshot;
   /** settles when the present walk has ended, for whoever wants to wait for it */
@@ -140,6 +179,7 @@ export class Session {
 
   constructor(options: SessionOptions) {
     this.options = options;
+    this.form = { axis: options.axis, shape: options.shape };
     this.source = options.source;
     this.focus = options.focus;
     this.trace = options.trace ?? { hops: 1, way: "both" };
@@ -175,7 +215,10 @@ export class Session {
     this.closed.delete(address);
     this.failed.delete(address);
     if (this.ledger.knows(address)) this.rebuild();
-    await this.read(address);
+    const read = this.read(address);
+    // Graphs around it do not have to wait for what it says itself.
+    this.goOn();
+    await read;
   }
 
   /** Reads the next stretch of an address's transactions, or the first. */
@@ -224,11 +267,69 @@ export class Session {
     return indexOf.has(address) || foldOf.has(address);
   }
 
+  /**
+   * Selects an address as soon as it is on the map. When it is not there once all hops are, a trail of payments
+   * between it and the centre is looked for, and becomes part of the map.
+   */
+  async seek(address: string): Promise<void> {
+    this.giveUp();
+    const { selection } = this;
+    if (address === this.focus || (selection?.type === "star" && selection.id === address)) return;
+    this.seeker = new AbortController();
+    const { signal } = this.seeker;
+    this.quest = { address, state: "looking" };
+    this.publish({ quest: this.quest });
+    await this.until(() => this.has(address) || this.isMapped());
+    if (signal.aborted) return;
+    let state: Quest["state"] = "none";
+    if (!this.has(address) && this.source.capabilities?.graph) {
+      const trail = await findTrail(this.source, this.focus, address, this.ledger, signal).catch(() => {
+        state = "failed";
+        return null;
+      });
+      if (signal.aborted) return;
+      if (trail) this.lay(trail);
+    }
+    if (!this.has(address)) {
+      this.quest = { address, state };
+      this.publish({ quest: this.quest });
+      return;
+    }
+    this.quest = null;
+    this.picked.add(address);
+    this.selection = { type: "star", id: address };
+    this.rebuild();
+    this.lookCloser();
+    this.goOn();
+  }
+
+  /** Stops looking for an address, or no longer says that there is no trail to it. */
+  giveUp(): void {
+    this.seeker?.abort();
+    this.seeker = null;
+    if (!this.quest) return;
+    this.quest = null;
+    this.publish({ quest: null });
+  }
+
+  /** Makes a trail part of the map, for good: wherever the centre is, one end leads to the other. */
+  private lay({ steps, graph }: Trail): void {
+    this.ledger.chart({ way: null, graph });
+    steps.slice(1).forEach((id, i) => {
+      const before = steps[i]!;
+      entry(this.trails, before, () => new Set<string>()).add(id);
+      entry(this.trails, id, () => new Set<string>()).add(before);
+    });
+    this.rebuild();
+    void this.dateTrails();
+  }
+
   /** Goes further, less far, or another way. Whatever is known already shows at once, the rest is asked. */
   setTrace(change: Partial<Trace>): void {
     const { way, ...rest } = { ...this.trace, ...change };
     const hops = Math.max(1, Math.min(MOST_HOPS, Math.round(rest.hops)));
     if (hops === this.trace.hops && way === this.trace.way) return;
+    this.reached = way === this.trace.way ? Math.min(this.reached, hops) : 1;
     this.trace = { hops, way };
     this.shown.clear();
     this.halt("resting");
@@ -245,7 +346,7 @@ export class Session {
   /** Goes on after a stop or a failure. */
   resume(): void {
     this.failed.clear();
-    this.graphs.clear();
+    this.charted.clear();
     this.progress = AT_REST;
     this.goOn();
   }
@@ -253,13 +354,15 @@ export class Session {
   /** Makes another star the centre: the orbits form around it, where it is. */
   recentre(address: string): void {
     if (address === this.focus) return;
+    this.giveUp();
     this.halt("resting");
     this.picked.add(this.focus);
     this.middle = this.places.get(address) ?? this.middle;
     this.focus = address;
+    this.news = null;
+    this.reached = 1;
     this.opened.delete(address);
     this.closed.delete(address);
-    this.graphs.clear();
     this.shown.clear();
     this.selection = null;
     this.rebuild();
@@ -270,10 +373,12 @@ export class Session {
   /** Starts over from the centre. Nothing has to be read again. */
   reset(): void {
     for (const [address, abort] of this.reading) if (address !== this.focus) abort.abort();
+    this.giveUp();
     this.halt("resting");
     this.trace = this.options.trace ?? { hops: 1, way: "both" };
     this.expansions = new Map([...this.expansions].filter(([address]) => address === this.focus));
-    for (const set of [this.opened, this.closed, this.picked, this.shown, this.failed, this.places]) set.clear();
+    const { opened, closed, picked, shown, failed, trails, places } = this;
+    for (const memory of [opened, closed, picked, shown, failed, trails, places]) memory.clear();
     this.filter = NO_FILTER;
     this.rewards = this.onlyRewards();
     this.selection = null;
@@ -283,12 +388,26 @@ export class Session {
   }
 
   select(selection: Selection | null): void {
+    this.giveUp();
     this.selection = selection;
     this.publish({ selection });
     this.lookCloser();
   }
 
+  /** Finds out in which months all the money on the map moved. A time window and the replay need to know. */
+  async byMonth(): Promise<void> {
+    this.monthly = true;
+    this.goOn();
+    await Promise.all([this.arrived, this.dateTrails()]);
+  }
+
+  /** Trails lead beyond the graphs that say so for everybody else. */
+  private async dateTrails(): Promise<void> {
+    if (this.monthly) await Promise.all([...this.trails.keys()].map((id) => this.date(id, this.life.signal)));
+  }
+
   setFilter(filter: Partial<Filter>): void {
+    if (filter.window) void this.byMonth();
     this.filter = { ...this.filter, ...filter };
     this.publish({ filter: this.filter, weights: weigh(this.snapshot.structure, this.filter) });
   }
@@ -308,10 +427,30 @@ export class Session {
     this.publish(grown ? { fleets, layout: this.place(structure, whole) } : { fleets });
   }
 
+  /** Gives the map another form, for a window that has changed. Neighbours stay neighbours. */
+  reshape(form: Form): void {
+    const { axis, shape = USUAL_SHAPE } = this.form;
+    const wanted = form.shape ?? USUAL_SHAPE;
+    if (form.axis === axis && Math.abs(wanted - shape) < 0.05) return;
+    this.form = form;
+    // Where everyone would be if the map had always had this form, which keeps them in their order.
+    const { x: midX, y: midY } = this.middle;
+    for (const [id, { x, y }] of this.places) {
+      const [along, across] = axis === "x" ? [x - midX, y - midY] : [y - midY, x - midX];
+      const longer = (along / shape) * wanted;
+      const [toX, toY] = form.axis === "x" ? [longer, across] : [across, longer];
+      this.places.set(id, { x: midX + toX, y: midY + toY });
+    }
+    const { structure, whole } = this.snapshot;
+    this.publish({ layout: this.place(structure, whole) });
+  }
+
   dispose(): void {
+    this.life.abort();
     for (const abort of this.reading.values()) abort.abort();
     this.walker?.abort();
     this.closer?.abort();
+    this.seeker?.abort();
     clearTimeout(this.timer);
     this.reading.clear();
     this.listeners.clear();
@@ -332,6 +471,7 @@ export class Session {
     this.publish({ expansions: this.expansions });
     try {
       const { history = address === this.focus && this.adds ? DEEP : {} } = this.options;
+      if (history) void this.date(address, signal);
       if (this.adds && !this.ledger.heard(address)) {
         const step = await ask(this.source, address, signal);
         signal.throwIfAborted();
@@ -372,6 +512,43 @@ export class Session {
     this.goOn();
   }
 
+  /** Looks for transactions of the centre that are newer than those it has, for when there is a new block. */
+  async follow(): Promise<void> {
+    const { focus } = this;
+    const { signal } = this.life;
+    // A map of sums alone stays as it is, and one that is being read gets them anyway.
+    if (!this.ledger.coverage(focus) || this.reading.has(focus)) return;
+    const newest = this.ledger.newest(focus);
+    const query = { limit: ALL_AT_ONCE, rewards: "none" } as const;
+    const page = await this.source.addressTxs(focus, query, signal).catch(() => null);
+    if (!page || signal.aborted || focus !== this.focus || this.reading.has(focus)) return;
+    const fresh = this.ledger.addNewer(focus, page.items);
+    if (fresh.length === 0) return;
+    // More than fit on a page: the sums know what the others moved.
+    if (fresh.length === page.items.length && page.next !== null && this.adds) {
+      const step = await ask(this.source, focus, signal).catch(() => null);
+      if (signal.aborted) return;
+      if (step) this.learn(step);
+    }
+    const expansion = this.expansions.get(focus);
+    if (expansion) {
+      const coverage = this.ledger.coverage(focus);
+      this.expansions = new Map(this.expansions).set(focus, { ...expansion, coverage });
+    }
+    this.rebuild();
+    const { structure } = this.snapshot;
+    const { transfers, flowOf, flows, stars } = structure;
+    const payments: News["payments"][number][] = [];
+    for (let i = transfers.length - 1; i >= 0 && transfers[i]!.height > newest; i--) {
+      const { from, to } = flows[flowOf[i]!]!;
+      const { value, flux } = transfers[i]!;
+      if (from === 0 || to === 0) payments.push({ from: stars[from]!.id, to: stars[to]!.id, value, flux });
+    }
+    if (payments.length === 0) return;
+    this.news = { payments };
+    this.publish({ news: this.news });
+  }
+
   /** Goes on with the smaller counterparties of an address. The map stands without them, should that fail. */
   private async nameOthers(address: string, signal: AbortSignal): Promise<void> {
     for (let pages = 0; pages < BY_NAME / ALL_AT_ONCE; pages++) {
@@ -385,78 +562,96 @@ export class Session {
   }
 
   /**
-   * A graph only has the ties the money was followed along. Whoever somebody looks at is asked for the others,
-   * such as what went back, and with it everyone on its trail.
+   * Graphs only have the ties between those in them. Whoever somebody looks at is asked for the others, and for the
+   * months, which the timeline shows.
    */
   private lookCloser(): void {
     this.closer?.abort();
     this.closer = null;
-    const { selection, structure } = this.snapshot;
-    if (!selection || !this.source.capabilities?.graph) return;
-    const seen = selection.type === "star" ? trailOf(structure, selection.id) : [selection.a, selection.b];
-    const strangers = seen.filter(
-      (id) => kindOf(id) === "address" && !this.ledger.heard(id) && !this.reading.has(id) && !this.failed.has(id),
-    );
-    if (strangers.length === 0) return;
-    const abort = new AbortController();
-    this.closer = abort;
-    const look = async (address: string) => {
-      // What the map shows holds without it, so there is nothing to say when this fails.
-      const step = await ask(this.source, address, abort.signal).catch(() => null);
-      if (!step || abort.signal.aborted) return;
-      this.learn(step);
-      this.touch();
-    };
+    if (!this.selection) return;
+    // Of a pair, the one further out has fewer others, so the two are sure to be in its answer.
+    const id = this.selection.type === "star" ? this.selection.id : this.selection.b;
+    if (kindOf(id) !== "address" || this.dated.has(id)) return;
+    this.closer = new AbortController();
+    const { signal } = this.closer;
     setTimeout(() => {
-      if (!abort.signal.aborted) strangers.forEach(look);
+      if (!signal.aborted) void this.date(id, signal);
     }, LOOK);
   }
 
+  /** Asks with whom an address dealt in which month. The map holds without that, so it does not matter if it fails. */
+  private async date(address: string, signal: AbortSignal): Promise<void> {
+    if (this.dated.has(address) || !this.source.capabilities?.graph) return;
+    this.dated.add(address);
+    const step = await askMonths(this.source, address, signal).catch(() => null);
+    if (step && !signal.aborted) {
+      this.learn(step);
+      this.touch();
+    } else this.dated.delete(address);
+  }
+
   private learn(step: Step): void {
-    if (step.type === "graph") this.ledger.chart(step.way, step.graph);
+    if (step.type === "graphs") for (const one of step.graphs) this.ledger.chart(one);
     else if (step.type === "sums") this.ledger.learn(step.testimony);
     else if (step.type === "history") for (const page of step.pages) this.ledger.add(step.address, page);
     else if (step.type === "failed") this.failed.set(step.address, step.error);
   }
 
-  /** Walks on if there is somebody to ask and nobody stopped it. */
+  /** Walks on if there is something to ask and nobody stopped it. */
   private goOn(): void {
-    if (this.walker || this.progress.state === "stopped" || !this.ledger.knows(this.focus)) return;
-    if (this.explore().wanted.addresses.length > 0) this.arrived = this.walk();
+    if (this.walker || this.progress.state === "stopped") return;
+    const route = { needs: () => this.needs(), charted: this.charted };
+    if (!isWalked(this.source, route)) this.arrived = this.walk(route);
   }
 
-  private async walk(): Promise<void> {
+  /** Where the money is followed from, how far, and who has to be asked for that. */
+  private needs(): ReturnType<Route["needs"]> {
+    const { found, wanted } = this.explore();
+    const { asks, fanout, opened } = this.room;
+    const { monthly } = this;
+    const { hops, way } = this.trace;
+    const starts: Start[] = [];
+    if (asks > 0) {
+      const ways = way === "both" ? (["sources", "destinations"] as const) : [way];
+      starts.push({ address: this.focus, ways, whole: way === "both", fanout: fanout.slice(0, hops), monthly });
+    }
+    for (const address of this.opened) {
+      const star = found.get(address);
+      if (!star || star.hop === 0) continue;
+      const further = fanout.slice(star.hop + 1, hops);
+      const ways = star.linked && further.length > 0 ? ([star.side < 0 ? "sources" : "destinations"] as const) : [];
+      starts.push({ address, ways, whole: true, fanout: [opened, ...further], monthly });
+    }
+    return { starts, wanted };
+  }
+
+  private async walk(route: Route): Promise<void> {
     const abort = new AbortController();
     this.walker = abort;
-    this.progress = { ...AT_REST, state: "walking" };
+    this.report({ ...AT_REST, state: "walking" });
     let end: Walk["state"] = "resting";
     try {
-      const route = {
-        from: this.focus,
-        around: this.room.fanout[0]!,
-        graphs: this.graphs,
-        wanted: () => this.explore().wanted,
-      };
       for await (const step of walk(this.source, route, abort.signal)) {
         this.learn(step);
         // Another walk may have taken over. What this one found still counts, but not how far it got.
         if (this.walker !== abort) return;
-        if (step.type === "hop") {
+        if (step.type === "graphs") {
+          this.reached = this.trace.hops;
+          this.rebuild();
+        } else if (step.type === "hop") {
           // Everyone on the hop before has answered, so it can show in full before the next one starts. Now and
           // then what the outer ones say brings in somebody further inside: a few more questions, not a step back.
           const hop = Math.max(this.progress.hop, step.hop + 1);
           const { done, of } = hop === this.progress.hop ? this.progress : AT_REST;
           const all = Math.max(of, done + step.of);
-          this.progress = { ...this.progress, hop, done: all - step.of, of: all };
-          this.rebuild();
-          continue;
+          this.reached = Math.max(this.reached, step.hop);
+          this.report({ ...this.progress, hop, done: all - step.of, of: all });
+        } else {
+          this.progress = { ...this.progress, done: this.progress.done + 1, failed: this.failed.size };
+          this.touch();
         }
-        // How many of them a graph has answered for shows when the rest is counted.
-        const done = this.progress.done + (step.type === "graph" ? 0 : 1);
-        this.progress = { ...this.progress, done, failed: this.failed.size };
-        this.touch();
       }
-      if (this.explore().wanted.addresses.length > 0) end = "failed";
+      if (this.needs().wanted.addresses.length > 0) end = "failed";
     } catch (error) {
       if (abort.signal.aborted) return;
       console.warn("the walk ended early", error);
@@ -464,8 +659,37 @@ export class Session {
     }
     if (this.walker !== abort) return;
     this.walker = null;
-    this.progress = { ...this.progress, state: end };
-    this.rebuild();
+    this.report({ ...this.progress, state: end });
+  }
+
+  /** Says how far the walk is, and shows what was learned since the last map. */
+  private report(progress: Walk): void {
+    this.progress = progress;
+    if (this.timer !== undefined) this.rebuild();
+    else this.publish({ walk: this.walkWith(this.snapshot.walk.full) });
+  }
+
+  private walkWith(full: boolean): Walk {
+    const { progress } = this;
+    return { ...progress, reached: progress.state === "resting" ? this.trace.hops : this.reached, full };
+  }
+
+  /** Whether the map has all its hops, though a few addresses may still be asked. */
+  private isMapped(): boolean {
+    if (this.walker) return this.charted.size > 0 && this.reached >= this.trace.hops;
+    const centre = this.expansions.get(this.focus)?.state;
+    return centre !== undefined && centre !== "loading";
+  }
+
+  private until(test: () => boolean): Promise<void> {
+    if (test()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = this.subscribe(() => {
+        if (!test()) return;
+        stop();
+        resolve();
+      });
+    });
   }
 
   private halt(state: Walk["state"]): void {
@@ -482,9 +706,10 @@ export class Session {
       plan: { ...this.room, ...this.trace },
       opened: this.opened,
       closed: this.closed,
-      failed: this.failed,
+      skip: { has: (id) => this.failed.has(id) || this.reading.has(id) },
       keep: { has: (id) => this.picked.has(id) || this.shown.has(id) },
       isLandmark: (address) => addressLabel(address) !== null,
+      trails: this.trails,
       rewards: this.rewards,
     });
   }
@@ -497,7 +722,7 @@ export class Session {
 
   /** Something new is known. Answers arrive faster than anybody can look, so they are shown together. */
   private touch(): void {
-    this.timer ??= setTimeout(() => this.rebuild(), this.rest);
+    this.timer ??= setTimeout(() => this.rebuild(), Math.max(0, this.made + this.rest - performance.now()));
   }
 
   private rebuild(): void {
@@ -505,7 +730,8 @@ export class Session {
     this.timer = undefined;
     const started = performance.now();
     this.snapshot = this.build();
-    this.rest = Math.max(REST, (performance.now() - started) * REST_PER_WORK);
+    this.made = performance.now();
+    this.rest = Math.max(REST, (this.made - started) * REST_PER_WORK);
     for (const listener of this.listeners) listener();
   }
 
@@ -529,12 +755,15 @@ export class Session {
       whole,
       layout: this.place(structure, whole),
       letters: letter(structure, whole),
+      names: namesakes(structure.stars.map(({ id }) => id)),
       span: spanOf(structure),
       filter: this.filter,
       rewards: this.rewards,
       selection: this.selection,
+      quest: this.quest,
+      news: this.news,
       expansions: this.expansions,
-      walk: { ...this.progress, full: reach.full },
+      walk: this.walkWith(reach.full),
       fleets: this.fleets,
     };
   }
@@ -546,8 +775,7 @@ export class Session {
       const r = footprint(starRadius(star, whole.stars[i]!.flux, most), this.fleets.get(id), sizeAt(hop));
       return { id, r, hop, side, home, last: kind === "fold", bearing: BEARINGS[id] };
     });
-    const { axis, shape } = this.options;
-    const layout = arrange(bodies, { axis, shape, middle: this.middle, before: this.places });
+    const layout = arrange(bodies, { ...this.form, middle: this.middle, before: this.places });
     for (const [id, place] of layout.places) this.places.set(id, place);
     return layout;
   }

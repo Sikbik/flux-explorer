@@ -15,6 +15,7 @@ const EVERYTHING: Capabilities = {
   producerStats: true,
   counterparties: true,
   graph: true,
+  pairHistory: true,
   balanceHistory: true,
   spentInfo: true,
   headers: true,
@@ -30,6 +31,7 @@ const WITHOUT_INDEX: Capabilities = {
   producerStats: false,
   counterparties: false,
   graph: false,
+  pairHistory: false,
   balanceHistory: false,
   spentInfo: false,
   headers: true,
@@ -52,5 +54,6 @@ const PUBLIC: Capabilities = {
   producerStats: false,
   counterparties: false,
   graph: false,
+  pairHistory: false,
   balanceHistory: false,
 };

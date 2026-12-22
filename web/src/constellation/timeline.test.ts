@@ -1,24 +1,27 @@
 import { describe, expect, it } from "vitest";
-import type { Transfer } from "./ledger";
-import { histogram, Pace, timeMarks } from "./timeline";
+import { Ledger } from "./ledger";
+import { explore } from "./reach";
+import { buildStructure, weigh } from "./structure";
+import { tx, zats } from "./testkit";
+import { histogram, Pace, type Piece, piecesOf, sliceAt, slicesOf, timeMarks } from "./timeline";
 
-const move = (txid: string, time: number, flux = 1): Transfer => ({
-  txid,
-  from: "A",
-  to: "B",
-  height: time,
-  time,
-  kind: "transfer",
-  value: BigInt(flux) * 100_000_000n,
-  flux,
-  estimated: false,
+const piece = (from: number, to: number, received: number, count = 1, sent = 0): Piece => ({
+  from,
+  to,
+  received,
+  sent,
+  count,
 });
 
 describe("histogram", () => {
-  const list = [move("a", 0, 5), move("b", 10, 3), move("c", 55, 2), move("d", 100, 7)];
+  const quarters = [0, 25, 50, 75, 100];
+  const received = (pieces: Piece[], edges = quarters) => {
+    const bins = histogram(pieces, edges);
+    return [bins.map((b) => Math.round(b.received)), bins.map((b) => Math.round(b.averaged.received))];
+  };
 
-  it("sorts every transfer into one slice, the last moment included", () => {
-    const bins = histogram(list, { from: 0, to: 100 }, 4, (i) => (i === 1 ? -1 : 1));
+  it("puts every payment into one slice, the last moment included", () => {
+    const bins = histogram([piece(0, 0, 5), piece(10, 10, 0, 1, 3), piece(55, 55, 2), piece(100, 100, 7)], quarters);
     expect(bins.map((b) => [b.received, b.sent, b.count])).toEqual([
       [5, 3, 2],
       [0, 0, 0],
@@ -27,15 +30,104 @@ describe("histogram", () => {
     ]);
   });
 
-  it("leaves out what is not on the map", () => {
-    const bins = histogram(list, { from: 0, to: 100 }, 1, (i) => (i === 3 ? null : 0));
-    expect(bins[0]).toMatchObject({ other: 10, count: 3 });
+  it("is certain about a sum that moved within one slice", () => {
+    expect(received([piece(30, 49, 100, 9)])).toEqual([
+      [0, 100, 0, 0],
+      [0, 0, 0, 0],
+    ]);
   });
 
-  it("marks where ties begin of which only the sum is known", () => {
-    const bins = histogram(list, { from: 0, to: 100 }, 4, () => 0, [0, 30, 31, 100, 400]);
-    expect(bins.map((b) => b.formed)).toEqual([1, 2, 0, 1]);
-    expect(bins.map((b) => b.count)).toEqual([2, 0, 1, 1]);
+  it("spreads one over the slices it may have moved in, and says that these are averages", () => {
+    expect(received([piece(10, 90, 80, 9)])).toEqual([
+      [15, 25, 25, 15],
+      [15, 25, 25, 15],
+    ]);
+    // Slices of different length get different shares.
+    expect(received([piece(0, 100, 100)], [0, 10, 100])[0]).toEqual([10, 90]);
+  });
+
+  it("adds up to all that moved, whatever the slices", () => {
+    for (const edges of [[0, 100], [0, 3, 97, 100], quarters]) {
+      const bins = histogram([piece(3, 97, 100, 12, 60)], edges);
+      const sum = (what: "received" | "sent" | "count") => bins.reduce((sum, bin) => sum + bin[what], 0);
+      expect([sum("received"), sum("sent"), sum("count")].map(Math.round)).toEqual([100, 60, 12]);
+    }
+  });
+});
+
+describe("slicesOf", () => {
+  const at = (iso: string) => Date.parse(iso) / 1000;
+
+  it("are months on an axis of several years", () => {
+    const span = { from: at("2021-05-17T10:00:00Z"), to: at("2026-12-22T00:00:00Z") };
+    const { edges, months } = slicesOf(span, 900);
+    expect(months).toBe(true);
+    expect(edges).toHaveLength(69);
+    expect([edges[0], edges[1], edges[2], edges.at(-2), edges.at(-1)]).toEqual([
+      span.from,
+      at("2021-06-01T00:00:00Z"),
+      at("2021-07-01T00:00:00Z"),
+      at("2026-12-01T00:00:00Z"),
+      span.to,
+    ]);
+    // On a very narrow one two months share a bar.
+    expect(slicesOf(span, 120)).toMatchObject({ months: false });
+    expect(slicesOf(span, 120).edges).toHaveLength(35);
+  });
+
+  it("are equal on a shorter one", () => {
+    const { edges, months } = slicesOf({ from: 1000, to: 3000 }, 650);
+    expect([edges.length, edges[0], edges[50], edges.at(-1), months]).toEqual([101, 1000, 2000, 3000, false]);
+  });
+
+  it("know which of them a moment is in", () => {
+    const edges = [0, 10, 40, 50];
+    expect([-5, 0, 9, 10, 39, 40, 50, 99].map((time) => sliceAt(edges, time))).toEqual([0, 0, 0, 1, 1, 2, 2, 2]);
+  });
+});
+
+describe("piecesOf", () => {
+  const seen = (height: number) => ({ height, time: height });
+  /** B paid A 90 in nine transactions from 100 to 900, and A paid B 10 in one. The last one was read. */
+  const structure = () => {
+    const ledger = new Ledger();
+    const [firstSeen, lastSeen] = [seen(100), seen(900)];
+    ledger.learn({
+      address: "A",
+      counterparties: 1,
+      edges: [
+        { from: "B", to: "A", value: "9000000000", txCount: 10, firstSeen, lastSeen },
+        { from: "A", to: "B", value: "1000000000", txCount: 0, firstSeen, lastSeen },
+      ],
+      next: null,
+    });
+    ledger.add("A", { items: [tx(20, ["B"], 900)], next: "more" });
+    const reach = explore(ledger, {
+      focus: "A",
+      plan: { hops: 1, way: "both", fanout: [9], opened: 9, asks: 9, stars: 9 },
+      opened: new Set(),
+      closed: new Set(),
+      skip: new Set(),
+      keep: new Set(),
+      isLandmark: () => false,
+      rewards: false,
+    });
+    return buildStructure(ledger, reach);
+  };
+  const map = structure();
+  const of = (id: string, min = 0n) =>
+    piecesOf(map, weigh(map, { window: null, min }), map.indexOf.get(id) ?? -1).map(
+      ({ received, sent, from, to, count }) => `${from} to ${to}: received ${received}, sent ${sent} in ${count}`,
+    );
+
+  it("are payments and sums, as the star in question sees them", () => {
+    expect(of("A")).toEqual(["900 to 900: received 20, sent 0 in 1", "100 to 900: received 70, sent 10 in 9"]);
+    expect(of("B")).toEqual(["900 to 900: received 0, sent 20 in 1", "100 to 900: received 10, sent 70 in 9"]);
+    expect(of("nobody")).toEqual([]);
+  });
+
+  it("leave out what the filter leaves out", () => {
+    expect(of("A", zats(101))).toEqual([]);
   });
 });
 
@@ -129,5 +221,27 @@ describe("Pace", () => {
   it("finds the progress that belongs to a moment", () => {
     for (const time of [0, 0.5, 1.7, 2, 400, 999, 1000])
       expect(pace.timeAt(pace.progressAt(time))).toBeCloseTo(time, 5);
+  });
+
+  it("gives most of the time to what it is about, and hurries through what came before", () => {
+    // For six tenths of the time only others dealt with each other, and later they still do.
+    const happenings = Array.from({ length: 100 }, (_, i) => ({
+      beat: `${i}`,
+      time: i * 10,
+      aside: i < 60 || i % 2 > 0,
+    }));
+    const span = { from: 0, to: 1000 };
+    const plain = new Pace(happenings, span);
+    const focused = new Pace(happenings, span, 600);
+    expect(
+      new Pace(
+        happenings.map((one) => ({ ...one, aside: false })),
+        span,
+      ).progressAt(600),
+    ).toBeCloseTo(0.6, 1);
+    expect(plain.progressAt(600)).toBeLessThan(0.55);
+    expect(focused.progressAt(600)).toBeLessThan(0.37);
+    expect(focused.beats).toBeCloseTo(80 / 4 + 20, 5);
+    expect(focused.timeAt(1)).toBe(1000);
   });
 });

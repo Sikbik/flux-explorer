@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { DEV_FUND_ADDRESS } from "@/chain/protocol";
+import { APP_PAYMENT_ADDRESSES, DEV_FUND_ADDRESS } from "@/chain/protocol";
 import { Camera } from "./camera";
 import { bodyScale } from "./gl/renderer";
 import { Labels, type Rect } from "./labels";
-import { fleetsOf, footprint, starName } from "./look";
+import { fleetsOf, footprint, namesakes, starName } from "./look";
 import type { Palette } from "./palette";
 import { Scene } from "./scene";
 import { Session } from "./session";
 import { type Payment, sourceOf } from "./testkit";
+import { CROWD } from "./walk";
 
 const palette = new Proxy({}, { get: (_, name) => (name === "fonts" ? {} : [0, 0, 0]) }) as Palette;
 
@@ -21,14 +22,16 @@ interface Circumstances {
   limit?: number;
   /** where other text is */
   taken?: Rect[];
+  /** the data source knows with how many others everybody deals */
+  graphs?: boolean;
 }
 
 /** The names a map shows, in order of importance, with the room each of them and its star take. */
 async function namesOn(
   payments: Payment[],
-  { operators = [], selected, width = 1000, height = 700, limit = 64, taken = [] }: Circumstances = {},
+  { operators = [], selected, width = 1000, height = 700, limit = 64, taken = [], graphs }: Circumstances = {},
 ) {
-  const source = sourceOf(payments, { adds: true });
+  const source = sourceOf(payments, { adds: true, graphs });
   const axis = width < height ? "y" : "x";
   const session = new Session({ source, focus: "A", axis, trace: { hops: 1, way: "both" } });
   session.setFleets(fleetsOf(operators.map((address) => ({ address, tier: "nimbus" }))));
@@ -68,15 +71,27 @@ async function namesOn(
 const overlap = (a: Rect, b: Rect) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
 describe("Labels", () => {
-  it("go first to landmarks and to those the centre dealt with most", async () => {
+  it("go first to the two the centre dealt with most, and then to landmarks", async () => {
     const payments: Payment[] = [
-      ["A", "node operator", 900],
+      ["A", "node operator", 800],
       ["A", "largest one", 1000],
-      ["A", "third one", 800],
+      ["A", "second one", 900],
       [DEV_FUND_ADDRESS, "A", 1],
     ];
-    const names = await namesOn(payments, { operators: ["node operator"], limit: 3 });
-    expect(names.map(({ id }) => id)).toEqual(["A", DEV_FUND_ADDRESS, "largest one"]);
+    const names = await namesOn(payments, { operators: ["node operator"], limit: 4 });
+    expect(names.map(({ id }) => id)).toEqual(["A", "largest one", "second one", DEV_FUND_ADDRESS]);
+  });
+
+  it("keep the centre's off the money that runs in and out", async () => {
+    const payments: Payment[] = [
+      ["payer", "A", 5],
+      ["A", "payee", 5],
+    ];
+    const [wide] = await namesOn(payments);
+    expect(wide!.box.y0).toBeGreaterThan(wide!.star.y1);
+    // On a tall screen it runs downwards.
+    const [tall] = await namesOn(payments, { width: 400, height: 900 });
+    expect(tall!.box.x0).toBeGreaterThan(tall!.star.x1);
   });
 
   it("go to what is selected before anything else, and then to the trail that leads there", async () => {
@@ -98,6 +113,27 @@ describe("Labels", () => {
       const covered = names.slice(0, i).filter((other) => overlap(box, other.box) || overlap(box, other.star));
       expect([id, covered.map((other) => other.id)]).toEqual([id, []]);
     }
+  });
+
+  it("keep off the dots around a busy star, and off the frame of a landmark", async () => {
+    const crowd = Array.from({ length: CROWD + 1 }, (_, i): Payment => [`c${i}`, "hub", 1]);
+    const gapOf = async (id: string, payments: Payment[]) => {
+      const { box, star } = (await namesOn(payments, { graphs: true })).find((one) => one.id === id)!;
+      return Math.max(box.x0 - star.x1, star.x0 - box.x1, box.y0 - star.y1, star.y0 - box.y1);
+    };
+    const usual = await gapOf("hub", [["A", "hub", 5]]);
+    expect(await gapOf("hub", [["A", "hub", 5], ...crowd])).toBeGreaterThan(usual + 4);
+    expect(await gapOf(DEV_FUND_ADDRESS, [["A", DEV_FUND_ADDRESS, 5]])).toBeGreaterThan(usual + 2);
+  });
+
+  it("tell apart those that have the same role", async () => {
+    const [one, other] = APP_PAYMENT_ADDRESSES.map(({ address }) => address) as [string, string];
+    const names = namesakes([one, DEV_FUND_ADDRESS, other, "somebody"]);
+    expect(Object.fromEntries(names)).toEqual({
+      [one]: `FluxOS app payments (${one.slice(0, 5)}…)`,
+      [other]: `FluxOS app payments (${other.slice(0, 5)}…)`,
+    });
+    expect(namesakes([one, DEV_FUND_ADDRESS]).size).toBe(0);
   });
 
   it("leave out the amount where there is only room for a name", async () => {

@@ -488,8 +488,51 @@
       ]
     }
   },
+  "pair": {
+    "path": "/address/t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L/txs?with=t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do&limit=2",
+    "answer": {
+      "received": "17200000000000",
+      "sent": "17201300000000",
+      "txCount": 14,
+      "firstSeen": {
+        "height": 1984267,
+        "time": 1757088634
+      },
+      "lastSeen": {
+        "height": 2844799,
+        "time": 1786227124
+      },
+      "items": [
+        {
+          "txid": "030e4df5e4534a867c83a948c5bd16b9a5d3d63ef6409db67df173db687a03ab",
+          "height": 2844799,
+          "time": 1786227124,
+          "kind": "transfer",
+          "delta": "4000000000000",
+          "counterparties": [
+            "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do"
+          ],
+          "received": "4000000000000",
+          "sent": "0"
+        },
+        {
+          "txid": "5b2518c7b9ab838bf8b04d5aab7193442e1a0c5a09b1d91644eb0f7f125ffce0",
+          "height": 2844795,
+          "time": 1786227004,
+          "kind": "transfer",
+          "delta": "4000000000000",
+          "counterparties": [
+            "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do"
+          ],
+          "received": "4000000000000",
+          "sent": "0"
+        }
+      ],
+      "next": "42181882-42181883-2569-42181884-107"
+    }
+  },
   "graph": {
-    "path": "/address/t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L/graph?hops=2&fanout=2&direction=both",
+    "path": "/address/t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L/graph?hops=2&fanout=2%2C1&direction=in&busy=500&months=on",
     "answer": {
       "nodes": [
         {
@@ -511,27 +554,13 @@
         {
           "address": "t1abAp9oZenibGLFuZKyUjmL6FiATTaCYaj",
           "hop": 1,
-          "balance": "38119083411587",
-          "txCount": 135510,
+          "balance": "37523996211587",
+          "txCount": 135511,
           "counterparties": 24406,
           "expanded": false
         }
       ],
       "edges": [
-        {
-          "from": "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do",
-          "to": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
-          "value": "17200000000000",
-          "txCount": 9,
-          "firstSeen": {
-            "height": 1984267,
-            "time": 1757088634
-          },
-          "lastSeen": {
-            "height": 2844799,
-            "time": 1786227124
-          }
-        },
         {
           "from": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
           "to": "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do",
@@ -544,7 +573,65 @@
           "lastSeen": {
             "height": 2844799,
             "time": 1786227124
-          }
+          },
+          "months": [
+            {
+              "month": "2025-09",
+              "value": "200100000000",
+              "txCount": 1
+            },
+            {
+              "month": "2026-02",
+              "value": "1250100000000",
+              "txCount": 1
+            },
+            {
+              "month": "2026-06",
+              "value": "7750100000000",
+              "txCount": 2
+            },
+            {
+              "month": "2026-08",
+              "value": "8001000000000",
+              "txCount": 1
+            }
+          ]
+        },
+        {
+          "from": "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do",
+          "to": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
+          "value": "17200000000000",
+          "txCount": 9,
+          "firstSeen": {
+            "height": 1984267,
+            "time": 1757088634
+          },
+          "lastSeen": {
+            "height": 2844799,
+            "time": 1786227124
+          },
+          "months": [
+            {
+              "month": "2025-09",
+              "value": "200000000000",
+              "txCount": 2
+            },
+            {
+              "month": "2026-02",
+              "value": "1250000000000",
+              "txCount": 1
+            },
+            {
+              "month": "2026-06",
+              "value": "7750000000000",
+              "txCount": 4
+            },
+            {
+              "month": "2026-08",
+              "value": "8000000000000",
+              "txCount": 2
+            }
+          ]
         },
         {
           "from": "t1abAp9oZenibGLFuZKyUjmL6FiATTaCYaj",
@@ -558,7 +645,19 @@
           "lastSeen": {
             "height": 2665136,
             "time": 1780828504
-          }
+          },
+          "months": [
+            {
+              "month": "2026-02",
+              "value": "974068318729",
+              "txCount": 1
+            },
+            {
+              "month": "2026-06",
+              "value": "1490241000000",
+              "txCount": 1
+            }
+          ]
         }
       ],
       "complete": true

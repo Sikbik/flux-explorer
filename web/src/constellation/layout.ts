@@ -70,6 +70,8 @@ export interface LayoutOptions {
   shape?: number;
 }
 
+/** How much longer than wide a map is when nobody says. */
+export const USUAL_SHAPE = 1.8;
 /** Between neighbours on an orbit, between its rows, and from the outermost row to the next orbit; by hop. */
 const SPACING = [0, 58, 34, 26, 22];
 const ROW = [0, 44, 27, 22, 19];
@@ -144,7 +146,7 @@ function lineUp(siblings: Branch[], angleOf: (branch: Branch) => number | undefi
 }
 
 export function arrange(bodies: readonly Body[], options: LayoutOptions): Layout {
-  const { axis, middle, before, shape = 1.8 } = options;
+  const { axis, middle, before, shape = USUAL_SHAPE } = options;
   const branches = new Map(
     bodies.map((body): [string, Branch] => [body.id, { body, branches: [], angle: 0, turn: 0, low: [0], high: [0] }]),
   );

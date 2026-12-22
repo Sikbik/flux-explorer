@@ -42,10 +42,12 @@ the choice saved with `saveSourceId`, then `rattle` if its API answers, and othe
   can be short or even empty though there is more. Only `next: null` is the end, and a cursor belongs to its filter.
 - **Counterparties** are added up from the newest transactions of an address, 200 of them unless you ask for others.
   Where several paid together, the sums are estimates.
-- **Graphs** have the addresses around one of them in a single answer, up to four steps away. Only fluxd-rattle makes
-  them (`capabilities.graph`). They follow the largest sums and leave out what does not lie on the way, so they do not
-  replace asking an address for its counterparties. How the constellation makes do without them is in
-  `src/constellation/walk.ts`.
+- **What went between two addresses** (`addressTxsWith`) comes with the sums of all pages on every page. The public
+  APIs cannot look for it (`capabilities.pairHistory`).
+- **Graphs** have the addresses around one of them in a single answer, up to four steps away, and all that ever went
+  between any two of these, by month if you ask for that. Only fluxd-rattle makes them (`capabilities.graph`). They
+  follow the largest sums, so they do not replace asking an address for its counterparties. How the constellation
+  makes do without them is in `src/constellation/walk.ts`.
 
 ## The limits of the public APIs
 
