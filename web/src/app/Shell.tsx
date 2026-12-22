@@ -11,8 +11,7 @@ import {
   Search,
   Settings2,
 } from "lucide-react";
-import { motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BLOCK_SECONDS } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import { useReducedMotion } from "@/lib/hooks";
@@ -115,6 +114,59 @@ function ViewMenu() {
         </div>
       )}
     </div>
+  );
+}
+
+/** The sections along the top, with a rule that slides under the one being shown. */
+function SectionNav({ path }: { path: string }) {
+  const nav = useRef<HTMLElement>(null);
+  const [rule, setRule] = useState<{ left: number; width: number } | null>(null);
+  // It slides between sections, but does not fly in when the page first draws.
+  const placed = useRef(false);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new path moves the rule.
+  useLayoutEffect(() => {
+    const element = nav.current;
+    if (!element) return;
+    const measure = () => {
+      const active = element.querySelector<HTMLElement>("[aria-current=page]");
+      setRule(active?.offsetWidth ? { left: active.offsetLeft + 12, width: active.offsetWidth - 24 } : null);
+    };
+    measure();
+    // The links change width when the fonts arrive, and with the window.
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    for (const link of element.querySelectorAll("a")) watch.observe(link);
+    return () => watch.disconnect();
+  }, [path]);
+
+  useEffect(() => {
+    if (rule) placed.current = true;
+  }, [rule]);
+
+  return (
+    <nav ref={nav} className={s.nav} aria-label="Sections">
+      {NAV.map((item) => {
+        const active = isActive(path, item.to);
+        return (
+          <Link
+            key={item.to}
+            to={item.to}
+            className={cx(s.navLink, active && s.navActive)}
+            aria-current={active ? "page" : undefined}
+          >
+            {item.label}
+          </Link>
+        );
+      })}
+      {rule && (
+        <span
+          className={cx(s.navPill, placed.current && s.navSliding)}
+          style={{ width: rule.width, transform: `translateX(${rule.left}px)` }}
+          aria-hidden="true"
+        />
+      )}
+    </nav>
   );
 }
 
@@ -228,28 +280,7 @@ export function Shell() {
             <span className={s.brandName}>Flux</span> <span className={s.brandSub}>Explorer</span>
           </span>
         </Link>
-        <nav className={s.nav} aria-label="Sections">
-          {NAV.map((item) => {
-            const active = isActive(path, item.to);
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={cx(s.navLink, active && s.navActive)}
-                aria-current={active ? "page" : undefined}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="nav-pill"
-                    className={s.navPill}
-                    transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 36 }}
-                  />
-                )}
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
+        <SectionNav path={path} />
         <div className={s.tools}>
           <button type="button" className={s.searchButton} onClick={() => setSearchOpen(true)}>
             <Search size={15} aria-hidden="true" />

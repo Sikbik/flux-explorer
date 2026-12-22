@@ -53,6 +53,7 @@
 }
 
 .nav {
+  position: relative;
   display: flex;
   justify-content: center;
   gap: 2px;
@@ -83,12 +84,17 @@
 
 .navPill {
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 0;
   bottom: -2px;
   height: 2px;
   background: linear-gradient(90deg, var(--accent-500), var(--hot));
   box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.navSliding {
+  transition:
+    transform var(--dur-slow) var(--ease-spring),
+    width var(--dur-slow) var(--ease-spring);
 }
 
 .syncing {

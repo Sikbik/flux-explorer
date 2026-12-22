@@ -138,6 +138,8 @@
   /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* A lightly damped spring, for things that move into place. */
+  --ease-spring: linear(0, 0.07 4%, 0.25 9%, 0.55 18%, 0.79 27%, 0.93 36%, 1.01 45%, 1.025 56%, 1.012 70%, 1);
   --dur-fast: 120ms;
   --dur-med: 240ms;
   --dur-slow: 520ms;
