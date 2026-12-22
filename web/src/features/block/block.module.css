@@ -47,6 +47,8 @@
 /* A long figure takes a smaller size sooner than run into its neighbour. */
 .summary dd [data-figure] {
   font-size: min(1em, calc(155cqi / var(--chars)));
+  /* A headline stands alone, so its digits keep their natural widths. */
+  font-variant-numeric: proportional-nums;
 }
 
 .producer {

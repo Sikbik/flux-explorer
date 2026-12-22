@@ -215,6 +215,7 @@
 }
 
 .statValue [data-figure] {
+  font-variant-numeric: proportional-nums;
   font-size: min(1em, calc(155cqi / var(--chars)));
 }
 
