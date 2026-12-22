@@ -302,6 +302,8 @@ function Lottery() {
     total,
   );
   const top = [...stats].sort((a, b) => b.blocks - a.blocks).slice(0, 10);
+  // Two nodes can report one address; their collateral then tells them apart.
+  const shared = new Set(top.filter((p, i) => top.findIndex((q) => q.ip === p.ip) !== i).map((p) => p.ip));
 
   return (
     <>
@@ -331,6 +333,7 @@ function Lottery() {
                 name: (
                   <Link to="/node/$collateral" params={{ collateral: p.collateral }} className="mono">
                     {p.ip ?? shorten(p.collateral)}
+                    {p.ip && shared.has(p.ip) && <span className="muted"> ({p.collateral.slice(0, 6)}…)</span>}
                   </Link>
                 ),
                 value: p.blocks,

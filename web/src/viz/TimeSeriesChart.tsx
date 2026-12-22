@@ -65,8 +65,10 @@ export function TimeSeriesChart({
     : data.map((d) => max(d.v.map((v) => v ?? 0)) ?? 0);
   const bottoms = data.flatMap((d) => d.v.filter((v): v is number => v !== null));
   const yMin = zero || stacked ? 0 : Math.min(...bottoms);
+  const highest = max(tops) ?? 0;
   const y = scaleLinear()
-    .domain([yMin, Math.max(max(tops) ?? 0, yMin + 1)])
+    // A flat series still needs some height; one of small values gets an axis of its own size.
+    .domain([yMin, highest > yMin ? highest : yMin + 1])
     .nice(4)
     .range([innerHeight, 0]);
   const [t0 = 0, t1 = 1] = extent(data, (d) => d.t);
