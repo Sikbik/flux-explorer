@@ -12,7 +12,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build && node scripts/compress.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p labs/constellation/tsconfig.json",
     "lint": "biome check . && node scripts/check-text.mjs",
     "format": "biome check --write .",
     "test": "vitest run",

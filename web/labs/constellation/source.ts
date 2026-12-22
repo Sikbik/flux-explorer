@@ -49,6 +49,9 @@ export function createSource(id: SourceId): ChainSource {
         dailyStats: false,
         nodeHistory: false,
         producerStats: false,
+        counterparties: false,
+        graph: false,
+        balanceHistory: false,
         spentInfo: false,
         headers: false,
         search: false,
@@ -76,7 +79,7 @@ export function createSource(id: SourceId): ChainSource {
       const txs = network.history(address);
       if (txs.length === 0) throw new SourceError("notFound", "This address has not been used yet");
       const { balance, received, sent } = network.balance(address);
-      const seen = (tx: AddressTx) => ({ height: tx.height, time: tx.time });
+      const seen = (tx: AddressTx) => ({ height: tx.height ?? network.height, time: tx.time });
       return {
         address,
         balance: String(balance),
@@ -108,6 +111,9 @@ export function createSource(id: SourceId): ChainSource {
     blocks: unsupported,
     block: unsupported,
     tx: unsupported,
+    addressCounterparties: unsupported,
+    addressGraph: unsupported,
+    addressBalance: unsupported,
     addressUtxos: unsupported,
     nodeHistory: unsupported,
     distribution: unsupported,
