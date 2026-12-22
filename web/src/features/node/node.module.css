@@ -117,3 +117,8 @@
 .crest > * {
   grid-area: 1 / 1;
 }
+
+/* The mark of a node that has left: the outline alone, unlit. */
+.gone {
+  opacity: 0.45;
+}

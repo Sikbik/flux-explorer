@@ -1,6 +1,7 @@
 /** One FluxNode: when it is paid next, whether it is keeping up, what it earns, and where it runs. */
 import { Link, useParams } from "@tanstack/react-router";
 import { ServerOff } from "lucide-react";
+import type { ReactNode } from "react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useNodeHistory, useRegistry, useStatus, useTipBlock } from "@/app/queries";
 import shell from "@/app/shell.module.css";
@@ -105,8 +106,11 @@ function History({ history }: { history: NodeHistory }) {
   const payouts = [...history.payouts].sort((a, b) => a.height - b.height).slice(-60);
   const total = history.payouts.reduce((a, p) => a + BigInt(p.value), 0n);
   const produced = [...history.producedBlocks].sort((a, b) => b - a);
+  const gone = history.left !== null;
+  // A node that left while blocks were still mined never had the chance to produce one.
+  const couldProduce = history.left === null || history.left > PON_HEIGHT;
   return (
-    <div className={block.grid2}>
+    <div className={couldProduce ? block.grid2 : undefined}>
       <Panel
         title="Payments received"
         subtitle={`${formatCount(history.payouts.length)} payments, ${formatFlux(total, { decimals: 2 })} FLUX`}
@@ -122,24 +126,129 @@ function History({ history }: { history: NodeHistory }) {
             series={[{ name: "FLUX", color: "var(--viz-1)" }]}
           />
         ) : (
-          <EmptyState title="No payments yet" />
+          <EmptyState title={gone ? "It was never paid" : "No payments yet"} />
         )}
       </Panel>
-      <Panel title="Blocks produced" subtitle={`${formatCount(produced.length)} blocks signed by this node`}>
-        {produced.length > 0 ? (
-          <ul className={s.blocks}>
-            {produced.slice(0, 40).map((h) => (
-              <li key={h}>
-                <Link to="/block/$id" params={{ id: String(h) }} className="mono">
-                  {formatCount(h)}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <EmptyState title="No blocks yet" />
+      {couldProduce && (
+        <Panel title="Blocks produced" subtitle={`${formatCount(produced.length)} blocks signed by this node`}>
+          {produced.length > 0 ? (
+            <ul className={s.blocks}>
+              {produced.slice(0, 40).map((h) => (
+                <li key={h}>
+                  <Link to="/block/$id" params={{ id: String(h) }} className="mono">
+                    {formatCount(h)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState title={gone ? "It produced no blocks" : "No blocks yet"} />
+          )}
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+/** Seconds between two blocks: two minutes apart while they were mined, 30 seconds since. */
+function secondsBetween(from: number, to: number): number {
+  const mined = Math.max(0, Math.min(to, PON_HEIGHT) - from);
+  return mined * 120 + Math.max(0, to - Math.max(from, PON_HEIGHT)) * BLOCK_SECONDS;
+}
+
+function BlockLink({ height }: { height: number | null }) {
+  if (!height) return <span className="muted">Unknown</span>;
+  return (
+    <Link to="/block/$id" params={{ id: String(height) }}>
+      {formatCount(height)}
+    </Link>
+  );
+}
+
+/** A node that is no longer in the list, as it was in the end. */
+function Departed({ record, left, collateralLink }: { record: NodeHistory; left: number; collateralLink: ReactNode }) {
+  // The record's own last payment covers only its last stay in the list; the payments cover all of them.
+  const paid = record.payouts.at(-1)?.height ?? null;
+  const tier = record.tier;
+  return (
+    <div className={shell.page}>
+      <PageHeader
+        kicker={
+          <>
+            {tier && <TierBadge tier={tier} />}
+            <Badge tone="warn">Left the network</Badge>
+          </>
+        }
+        title={record.ip || "FluxNode"}
+        aside={
+          tier ? (
+            <span className={s.gone} style={{ ["--tier" as string]: tierColor(tier) }}>
+              <HexMark color={tierColor(tier)} size={74} filled={false} />
+            </span>
+          ) : null
+        }
+      >
+        <span className="muted">Collateral </span>
+        {collateralLink}
+      </PageHeader>
+
+      <dl className={block.summary}>
+        <div>
+          <dt>Left at block</dt>
+          <dd>
+            <BlockLink height={left} />
+          </dd>
+        </div>
+        <div>
+          <dt>Added at block</dt>
+          <dd>
+            <BlockLink height={record.added} />
+          </dd>
+        </div>
+        <div>
+          <dt>Stayed about</dt>
+          <dd>
+            {record.added ? formatDuration(secondsBetween(record.added, left)).split(" ").slice(0, 2).join(" ") : "–"}
+          </dd>
+        </div>
+        <div>
+          <dt>Collateral</dt>
+          <dd>{record.amount ? <Amount value={record.amount} unit={false} /> : "–"}</dd>
+        </div>
+        <div>
+          <dt>Last paid at block</dt>
+          <dd>{paid ? <BlockLink height={paid} /> : "Never"}</dd>
+        </div>
+      </dl>
+
+      <dl className={s.facts}>
+        <div>
+          <dt>Payment address</dt>
+          <dd>
+            {record.address ? (
+              <Hash value={record.address} lead={10} tail={6}>
+                {(short) => (
+                  <Link to="/address/$address" params={{ address: record.address! }}>
+                    {short}
+                  </Link>
+                )}
+              </Hash>
+            ) : (
+              <span className="muted">No address</span>
+            )}
+          </dd>
+        </div>
+        {record.pubkey && (
+          <div>
+            <dt>Node key</dt>
+            <dd>
+              <Hash value={record.pubkey} lead={10} tail={8} />
+            </dd>
+          </div>
         )}
-      </Panel>
+      </dl>
+
+      <History history={record} />
     </div>
   );
 }
@@ -173,6 +282,16 @@ export function NodePage() {
   );
 
   if (registry.data && !node) {
+    const record = source.capabilities.nodeHistory ? history.data : undefined;
+    if (record && record.left !== null)
+      return <Departed record={record} left={record.left} collateralLink={collateralLink} />;
+    if (source.capabilities.nodeHistory && history.isPending) {
+      return (
+        <div className={shell.page}>
+          <Skeleton height={320} />
+        </div>
+      );
+    }
     return (
       <div className={shell.page}>
         <EmptyState
@@ -180,8 +299,9 @@ export function NodePage() {
           icon={<ServerOff size={44} strokeWidth={1.25} />}
           action={collateralLink}
         >
-          It may have expired, its collateral may have moved, or it never confirmed. The collateral transaction shows
-          its history.
+          {record
+            ? "It was started and has not been heard of since."
+            : "It may have expired, its collateral may have moved, or it never confirmed. The collateral transaction shows its history."}
         </EmptyState>
       </div>
     );
