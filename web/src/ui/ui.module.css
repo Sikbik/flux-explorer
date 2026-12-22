@@ -576,6 +576,25 @@
   max-width: 46ch;
 }
 
+/* Inside a section a missing thing is a line of text, not a poster. */
+.panel .state {
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0 var(--sp-4);
+  text-align: left;
+}
+
+.panel .state .stateIcon {
+  display: none;
+}
+
+.panel .state:not([role="alert"]) .stateTitle {
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: 400;
+}
+
 .progress {
   display: grid;
   gap: var(--sp-2);
