@@ -23,8 +23,17 @@ const amountTick = (zats: string) => {
   return flux < 1 ? String(flux) : formatCompact(flux);
 };
 
-const bucketLabel = (bucket: Distribution["buckets"][number]) =>
-  bucket.max === null ? `${amountTick(bucket.min)} and up` : `${amountTick(bucket.min)} to ${amountTick(bucket.max)}`;
+type Bucket = Distribution["buckets"][number];
+
+/** The first bucket is everything under its upper edge; the others are named by their lower one. */
+const isFirst = (bucket: Bucket) => bucket.max !== null && BigInt(bucket.min) === 0n;
+
+const bucketLabel = (bucket: Bucket) => {
+  if (bucket.max === null) return `${amountTick(bucket.min)} and up`;
+  return isFirst(bucket) ? `Under ${amountTick(bucket.max)}` : `${amountTick(bucket.min)} to ${amountTick(bucket.max)}`;
+};
+
+const bucketTick = (bucket: Bucket) => (isFirst(bucket) ? `<${amountTick(bucket.max!)}` : `${amountTick(bucket.min)}+`);
 
 /** The split of all transparent FLUX between the largest holders and everyone else. */
 function Holders({ data, held }: { data: Distribution; held: number }) {
@@ -106,7 +115,7 @@ function Concentration() {
               data={buckets.map((b) => ({
                 key: b.min,
                 title: `${bucketLabel(b)} FLUX`,
-                tick: amountTick(b.min),
+                tick: bucketTick(b),
                 values: [b.count],
               }))}
               series={[{ name: "addresses", color: "var(--viz-1)" }]}
@@ -117,7 +126,7 @@ function Concentration() {
               data={buckets.map((b) => ({
                 key: b.min,
                 title: `${bucketLabel(b)} FLUX`,
-                tick: amountTick(b.min),
+                tick: bucketTick(b),
                 values: [fluxNumber(b.total)],
               }))}
               series={[{ name: "FLUX", color: "var(--viz-3)" }]}

@@ -23,6 +23,9 @@ export interface ColumnDatum {
   color?: string;
 }
 
+/** The width of one character of an axis label: 10.5px mono with its letter spacing. */
+const TICK_CHAR = 6.7;
+
 export function ColumnsChart({
   data,
   series,
@@ -119,19 +122,25 @@ export function ColumnsChart({
                   </text>
                 </g>
               )}
-              {data.map((d, i) =>
-                d.tick ? (
+              {data.map((d, i) => {
+                if (!d.tick) return null;
+                // Centred under its column, unless that would run off either side of the chart.
+                const centre = (x(i) ?? 0) + x.bandwidth() / 2;
+                const half = (d.tick.length * TICK_CHAR) / 2;
+                const anchor =
+                  centre - half < -margin.left ? "start" : centre + half > innerWidth + margin.right ? "end" : "middle";
+                return (
                   <text
                     key={d.key}
                     className={s.tick}
-                    x={(x(i) ?? 0) + x.bandwidth() / 2}
+                    x={anchor === "start" ? 0 : anchor === "end" ? innerWidth : centre}
                     y={innerHeight + 14}
-                    textAnchor={i === 0 ? "start" : i === data.length - 1 ? "end" : "middle"}
+                    textAnchor={anchor}
                   >
                     {d.tick}
                   </text>
-                ) : null,
-              )}
+                );
+              })}
               {/* Full-height hit targets, bigger than the marks. */}
               {data.map((d, i) => (
                 // biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; the table view carries the values.
