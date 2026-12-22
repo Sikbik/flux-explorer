@@ -1,10 +1,11 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { CircleDashed } from "lucide-react";
-import { useEffect, useState } from "react";
-import { type HistoryView, useAddress, useAddressTxs, useCapabilities, useUtxos } from "@/app/queries";
+import { useEffect, useMemo, useState } from "react";
+import { type HistoryView, useAddress, useAddressTxs, useBalanceTrail, useCapabilities, useUtxos } from "@/app/queries";
 import shell from "@/app/shell.module.css";
+import { useSource } from "@/app/source";
 import { transparentKind } from "@/chain/address";
-import { fluxNumber, formatCount, formatFlux, zat } from "@/chain/units";
+import { formatCount, formatFlux } from "@/chain/units";
 import { type AddressSummary, type AddressTx, SourceError } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
 import { formatDateTime } from "@/lib/time";
@@ -33,33 +34,36 @@ import { ConstellationPreview } from "../constellation/ConstellationPreview";
 import s from "./address.module.css";
 import { Counterparties } from "./Counterparties";
 import { Fleet, useFleet } from "./Fleet";
+import { trail } from "./trail";
 
-/** Balance after each loaded transaction, walking back from the current balance. */
-function history(summary: AddressSummary, txs: AddressTx[]) {
-  // The balance counts what is in a block, up to the newest the summary knows of. Pending transactions,
-  // and blocks that arrived after the summary was read, stay out of the walk back.
-  const newest = summary.lastSeen?.height ?? Number.POSITIVE_INFINITY;
-  txs = txs.filter((tx) => tx.height !== null && tx.height <= newest);
-  let balance = zat(summary.balance);
-  const points: { t: number; v: number[] }[] = [];
-  const after = new Map<string, bigint>();
-  for (const tx of txs) {
-    after.set(tx.txid, balance);
-    points.push({ t: tx.time, v: [fluxNumber(balance)] });
-    balance -= zat(tx.delta);
-  }
-  const oldest = txs.at(-1);
-  if (oldest) points.push({ t: oldest.time - 1, v: [fluxNumber(balance)] });
-  points.reverse();
-  // One point per second keeps the chart's x axis strictly increasing.
-  const merged: typeof points = [];
-  for (const p of points) {
-    if (merged.at(-1)?.t === p.t) merged[merged.length - 1] = p;
-    else merged.push(p);
-  }
-  const now = Math.floor(Date.now() / 1000);
-  if (merged.length > 0 && merged.at(-1)!.t < now) merged.push({ t: now, v: [fluxNumber(summary.balance)] });
-  return { points: merged, after };
+/** Pages of 100 transactions the balance chart reads on its own, and more for each step further back. */
+const TRAIL_PAGES = { public: 2, other: 10 };
+
+/** The balance over time, from as much history as has been read; more is read on its own, up to a limit. */
+function useTrail(address: string, summary: AddressSummary | undefined) {
+  const source = useSource();
+  const query = useBalanceTrail(address);
+  const step = source.id === "public" ? TRAIL_PAGES.public : TRAIL_PAGES.other;
+  const [steps, setSteps] = useState(1);
+  const pages = query.data?.pages.length ?? 0;
+  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
+  const reading = pages < steps * step && hasNextPage && !isError;
+
+  useEffect(() => {
+    if (reading && !isFetching) void fetchNextPage();
+  }, [reading, isFetching, fetchNextPage]);
+
+  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const walked = useMemo(
+    () => (summary ? trail(summary, items, Math.floor(Date.now() / 1000)) : null),
+    [summary, items],
+  );
+  return {
+    ...walked,
+    read: items.length,
+    reading: reading || query.isPending,
+    further: hasNextPage ? () => setSteps((n) => n + 1) : null,
+  };
 }
 
 /** `after` is the balance after each transaction; a filtered history has none. */
@@ -270,6 +274,18 @@ const TITLES: Record<Tab, string> = { txs: "Transactions", peers: "Counterpartie
 
 export function AddressPage() {
   const { address } = useParams({ from: "/address/$address" });
+  if (!transparentKind(address)) {
+    return (
+      <div className={shell.page}>
+        <PageHeader title="Address">
+          <span className="mono">{address}</span>
+        </PageHeader>
+        <EmptyState title="That is not a Flux address" icon={<CircleDashed size={44} strokeWidth={1.25} />}>
+          Transparent addresses start with t1 or t3 and carry a checksum. Shielded addresses have no public history.
+        </EmptyState>
+      </div>
+    );
+  }
   // A new address starts from the top, not with the choices made for the last one.
   return <Address key={address} address={address} />;
 }
@@ -283,20 +299,9 @@ function Address({ address }: { address: string }) {
   const kind = transparentKind(address);
   const label = addressLabel(address);
   const items = txs.data?.pages.flatMap((p) => p.items) ?? [];
-
-  if (!kind) {
-    return (
-      <div className={shell.page}>
-        <EmptyState title="That is not a Flux address" icon={<CircleDashed size={44} strokeWidth={1.25} />}>
-          Transparent addresses start with t1 or t3 and carry a checksum. Shielded addresses have no public history.
-        </EmptyState>
-      </div>
-    );
-  }
-
   const data = summary.data;
-  const computed = data ? history(data, items) : null;
-  const total = data?.txCount ?? items.length;
+  const balance = useTrail(address, data);
+  const total = data?.txCount ?? balance.read;
   const failed = summary.isError && !data;
 
   return (
@@ -370,22 +375,22 @@ function Address({ address }: { address: string }) {
             subtitle={
               !data
                 ? "Reading the history"
-                : items.length < total
-                  ? `From the latest ${formatCount(items.length)} of ${formatCount(total)} transactions`
+                : balance.read < total
+                  ? `${balance.reading ? "Reading" : "From"} the latest ${formatCount(balance.read)} of ${formatCount(total)} transactions`
                   : "Every transaction"
             }
             actions={
-              txs.hasNextPage ? (
-                <Button small onClick={() => txs.fetchNextPage()} disabled={txs.isFetchingNextPage}>
+              balance.further ? (
+                <Button small onClick={balance.further} disabled={balance.reading}>
                   Go further back
                 </Button>
               ) : undefined
             }
           >
-            {computed && computed.points.length > 1 ? (
+            {balance.points && balance.points.length > 1 ? (
               <TimeSeriesChart
                 label="Balance over time"
-                data={computed.points}
+                data={balance.points}
                 series={[{ name: "FLUX", color: "var(--viz-1)" }]}
                 step
                 fill
@@ -394,7 +399,7 @@ function Address({ address }: { address: string }) {
                 format={(v) => formatFlux(String(Math.round(v * 1e8)), { compact: true, decimals: 2 })}
                 formatX={(t) => formatDateTime(t)}
               />
-            ) : !data || txs.isPending ? (
+            ) : !data || balance.reading ? (
               <Skeleton height={190} />
             ) : (
               <EmptyState title="No history yet" />
@@ -430,7 +435,7 @@ function Address({ address }: { address: string }) {
           {tab === "txs" && (
             <History
               address={address}
-              after={computed?.after ?? new Map()}
+              after={balance.after ?? new Map()}
               paysRewards={fleet.length > 0 || items.some((tx) => tx.kind === "coinbase")}
             />
           )}

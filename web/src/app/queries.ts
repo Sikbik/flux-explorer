@@ -123,6 +123,18 @@ export function useAddressTxs(address: string, rewards: HistoryView = "all") {
   });
 }
 
+/** The history behind a balance chart, in large pages so that a long stretch takes few requests. */
+export function useBalanceTrail(address: string) {
+  const source = useSource();
+  return useInfiniteQuery({
+    queryKey: [source.id, "balance-trail", address],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => source.addressTxs(address, { cursor: pageParam, limit: 100 }, signal),
+    getNextPageParam: (page) => page.next ?? undefined,
+    staleTime: 60_000,
+  });
+}
+
 /** With whom an address dealt in its newest thousand transactions, the largest sums first. */
 export function useCounterparties(address: string) {
   const source = useSource();
