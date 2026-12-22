@@ -221,20 +221,25 @@ function Transactions({ block }: { block: Block }) {
 }
 
 function HeaderFields({ block }: { block: Block }) {
+  const [raw, setRaw] = useState(false);
   const fields: [string, string | null, boolean?][] = [
     ["Version", String(block.version)],
     ["Merkle root", block.merkleRoot, true],
     ["Sapling root", block.saplingRoot, true],
     ["Previous block", block.previousHash, true],
     ["Difficulty bits", block.bits],
+  ];
+  // Long runs of hex, wanted by few readers.
+  const bytes: [string, string | null, boolean?][] = [
     ["Producer key", block.producerPubKey, true],
     ["Signature", block.signature, true],
     ["Raw header", block.header, true],
   ];
+  const hasBytes = bytes.some(([, value]) => value);
   return (
     <Panel title="Header">
       <dl className={s.kv}>
-        {fields.map(([name, value, long]) =>
+        {(raw ? [...fields, ...bytes] : fields).map(([name, value, long]) =>
           value ? (
             <div key={name} className={s.kvRow}>
               <dt>{name}</dt>
@@ -246,6 +251,13 @@ function HeaderFields({ block }: { block: Block }) {
           ) : null,
         )}
       </dl>
+      {hasBytes && (
+        <div className={s.rawToggle}>
+          <Button small aria-expanded={raw} onClick={() => setRaw((v) => !v)}>
+            {raw ? "Hide the raw bytes" : "Show the raw bytes"}
+          </Button>
+        </div>
+      )}
     </Panel>
   );
 }
