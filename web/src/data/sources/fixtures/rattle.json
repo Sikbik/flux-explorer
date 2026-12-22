@@ -488,6 +488,71 @@
       ]
     }
   },
+  "manyCounterparties": {
+    "path": "/counterparties?of=t1g7QCktktwReoHgwWtAgNBVvzzboQVZy19%2Ct1NuCztsAfdTWfuowWCKneUPDys5S4puiBW&limit=2",
+    "answer": [
+      {
+        "address": "t1g7QCktktwReoHgwWtAgNBVvzzboQVZy19",
+        "txs": 234294,
+        "complete": true,
+        "total": 15710,
+        "items": [
+          {
+            "address": "t1bVAMF4KUxcyVZa3X3sPB4Tx5jmdgS876X",
+            "received": "1834290281413428",
+            "sent": "8579251908129352",
+            "txCount": 13180,
+            "firstSeen": {
+              "height": 1449567,
+              "time": 1692328466
+            },
+            "lastSeen": {
+              "height": 3231304,
+              "time": 1797837844
+            }
+          },
+          {
+            "address": "t1gorwQHhWsvfgSEE3YzBZFnyewfGaimUbF",
+            "received": "3465854525000000",
+            "sent": "2721892983839017",
+            "txCount": 57,
+            "firstSeen": {
+              "height": 1792441,
+              "time": 1733847904
+            },
+            "lastSeen": {
+              "height": 3203788,
+              "time": 1797012064
+            }
+          }
+        ],
+        "next": "6187747508839017-1459823"
+      },
+      {
+        "address": "t1NuCztsAfdTWfuowWCKneUPDys5S4puiBW",
+        "txs": 71,
+        "complete": true,
+        "total": 1,
+        "items": [
+          {
+            "address": "t1YvimnGBmVA7xDiPnqwbKsvujmSJz4X5m2",
+            "received": "6049225900854357",
+            "sent": "5057616976325312",
+            "txCount": 71,
+            "firstSeen": {
+              "height": 1353209,
+              "time": 1680668906
+            },
+            "lastSeen": {
+              "height": 3234593,
+              "time": 1797936544
+            }
+          }
+        ],
+        "next": null
+      }
+    ]
+  },
   "pair": {
     "path": "/address/t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L/txs?with=t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do&limit=2",
     "answer": {

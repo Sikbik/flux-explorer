@@ -243,7 +243,10 @@ export interface Counterparty {
   lastSeen: SeenAt;
 }
 
-/** With whom an address dealt in its newest transactions. Rewards come from nobody and are left out. */
+/**
+ * With whom an address dealt: in all of its history where the source adds that up, else in its newest
+ * transactions. Rewards come from nobody and are left out.
+ */
 export interface Counterparties {
   /** how many transactions were looked at */
   txs: number;
@@ -255,6 +258,11 @@ export interface Counterparties {
   items: Counterparty[];
   /** the cursor of the next page; null or absent when this is the last */
   next?: string | null;
+}
+
+/** The counterparties of one address among those asked for together. */
+export interface CounterpartiesOf extends Counterparties {
+  address: string;
 }
 
 /** A transaction in which one of two addresses gave something to the other. */
@@ -485,6 +493,15 @@ export interface ChainSource {
   addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
   addressTxsWith(address: string, other: string, query: PageQuery, signal?: AbortSignal): Promise<PairHistory>;
   addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties>;
+  /**
+   * The first page of the counterparties of up to 200 addresses in one answer, in the order asked. Where a
+   * source lacks it or it fails, they are asked for one at a time.
+   */
+  counterpartiesOfMany?(
+    addresses: readonly string[],
+    query: Pick<CounterpartyQuery, "limit">,
+    signal?: AbortSignal,
+  ): Promise<CounterpartiesOf[]>;
   addressGraph(address: string, query: GraphQuery, signal?: AbortSignal): Promise<AddressGraph>;
   addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory>;
   addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>>;

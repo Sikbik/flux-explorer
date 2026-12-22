@@ -18,6 +18,7 @@ import {
   type Capabilities,
   type ChainSource,
   type Counterparties,
+  type CounterpartiesOf,
   type Counterparty,
   type CounterpartyQuery,
   type DayStats,
@@ -261,7 +262,7 @@ const pairHistoryShape = is.shape<PairHistory>({
   next: textOrNull,
 });
 
-const counterpartiesShape = is.shape<Counterparties>({
+const counterparties = {
   txs: is.count,
   complete: is.flag,
   total: is.count,
@@ -276,7 +277,9 @@ const counterpartiesShape = is.shape<Counterparties>({
     }),
   ),
   next: is.optional(textOrNull),
-});
+};
+const counterpartiesShape = is.shape<Counterparties>(counterparties);
+const manyCounterpartiesShape = is.list(is.shape<CounterpartiesOf>({ address: is.text, ...counterparties }));
 
 const graphShape = is.shape<AddressGraph>({
   nodes: is.list(
@@ -584,6 +587,16 @@ export class RattleSource implements ChainSource {
     const cursor = query.cursor ?? undefined;
     const path = withQuery(`/address/${encodeURIComponent(address)}/counterparties`, { txs, limit, cursor });
     return this.read(path, counterpartiesShape, "counterparties", signal);
+  }
+
+  counterpartiesOfMany(
+    addresses: readonly string[],
+    query: Pick<CounterpartyQuery, "limit">,
+    signal?: AbortSignal,
+  ): Promise<CounterpartiesOf[]> {
+    const limit = query.limit && Math.min(100, query.limit);
+    const path = withQuery("/counterparties", { of: addresses.join(","), limit });
+    return this.read(path, manyCounterpartiesShape, "counterparties", signal);
   }
 
   addressGraph(address: string, query: GraphQuery, signal?: AbortSignal): Promise<AddressGraph> {

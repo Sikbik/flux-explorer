@@ -99,6 +99,8 @@ const NEWEST = 1_000;
 const GLANCE = { enough: 60, atMost: 120 };
 /** Questions under way at once. A history takes several requests. */
 const PARALLEL = { sums: 6, histories: 3 };
+/** A data source answers for up to this many addresses in one question. */
+const MANY = 200;
 /** After so many failures in a row it is the source that is down, not a few addresses. */
 const GIVE_UP = 6;
 /**
@@ -184,7 +186,9 @@ export async function* walk(source: ChainSource, route: Route, signal: AbortSign
         ask(source, address, until, { limit: ENOUGH }).then(still, (error) =>
           still({ type: "failed", address, error }),
         );
-      for await (const step of inParallel(addresses, atOnce, job)) {
+      const together = source.capabilities?.counterparties && source.counterpartiesOfMany;
+      const answers = together ? askMany(source, addresses, until, job) : inParallel(addresses, atOnce, job);
+      for await (const step of answers) {
         yield step;
         failures = step.type === "failed" ? failures + 1 : 0;
         if (failures >= GIVE_UP) return;
@@ -220,6 +224,25 @@ export async function ask(
   const pages: Page<AddressTx>[] = [];
   await readHistory(source, address, { cursor: null, signal, ...GLANCE, onPage: (page) => pages.push(page) });
   return { type: "history", address, pages };
+}
+
+/**
+ * Asks many addresses for their counterparties in as few questions as the source allows. Where that fails, as with
+ * a node that cannot answer for many yet, each is asked alone.
+ */
+async function* askMany(
+  source: ChainSource,
+  addresses: readonly string[],
+  signal: AbortSignal,
+  alone: (address: string) => Promise<Step>,
+): AsyncGenerator<Step> {
+  for (let start = 0; start < addresses.length; start += MANY) {
+    const some = addresses.slice(start, start + MANY);
+    const answers = await source.counterpartiesOfMany!(some, { limit: ENOUGH }, signal).catch(() => null);
+    signal.throwIfAborted();
+    if (answers === null) yield* inParallel(some, PARALLEL.sums, alone);
+    else for (const answer of answers) yield { type: "sums", testimony: testimonyOf(answer.address, answer) };
+  }
 }
 
 /** Asks one address in which months it dealt with whom, for as many of those it dealt most with as there can be. */

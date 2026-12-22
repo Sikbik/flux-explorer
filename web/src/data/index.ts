@@ -128,6 +128,11 @@ function deferred(id: SourceId, load: () => Promise<ChainSource>): ChainSource {
       (await ready()).addressTxsWith(address, other, query, signal),
     addressCounterparties: async (address, query, signal) =>
       (await ready()).addressCounterparties(address, query, signal),
+    counterpartiesOfMany: async (addresses, query, signal) => {
+      const source = await ready();
+      if (source.counterpartiesOfMany) return source.counterpartiesOfMany(addresses, query, signal);
+      throw new SourceError("unsupported", "This source is asked about one address at a time.");
+    },
     addressGraph: async (address, query, signal) => (await ready()).addressGraph(address, query, signal),
     addressBalance: async (address, points, signal) => (await ready()).addressBalance(address, points, signal),
     addressUtxos: async (address, query, signal) => (await ready()).addressUtxos(address, query, signal),

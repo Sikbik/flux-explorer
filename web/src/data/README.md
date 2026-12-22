@@ -40,8 +40,9 @@ the choice saved with `saveSourceId`, then `rattle` if its API answers, and othe
   Transactions that wait for a block are in the history with `height: null`, and in none of the sums.
 - **Histories** come whole, without block rewards, or with nothing but those (`rewards`). A page with such a filter
   can be short or even empty though there is more. Only `next: null` is the end, and a cursor belongs to its filter.
-- **Counterparties** are added up from the newest transactions of an address, 200 of them unless you ask for others.
-  Where several paid together, the sums are estimates.
+- **Counterparties** are added up over an address's whole history by fluxd-rattle, and from its newest
+  transactions by the simulation, 200 of them unless you ask for others. Where several paid together, the sums are
+  estimates. fluxd-rattle also answers for up to 200 addresses at once (`counterpartiesOfMany`).
 - **What went between two addresses** (`addressTxsWith`) comes with the sums of all pages on every page. The public
   APIs cannot look for it (`capabilities.pairHistory`).
 - **Graphs** have the addresses around one of them in a single answer, up to four steps away, and all that ever went

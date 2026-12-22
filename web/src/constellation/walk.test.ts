@@ -97,6 +97,39 @@ describe("walk", () => {
   });
 });
 
+describe("walk with a source that answers for many at once", () => {
+  const together = (asked: string[][]) => {
+    const source = sourceOf(payments, { adds: true });
+    return {
+      ...source,
+      counterpartiesOfMany: async (addresses: readonly string[], query: { limit?: number }, until?: AbortSignal) => {
+        asked.push([...addresses]);
+        const each = async (address: string) => ({
+          address,
+          ...(await source.addressCounterparties(address, query, until)),
+        });
+        return Promise.all(addresses.map(each));
+      },
+    };
+  };
+
+  it("asks for a whole hop in one question", async () => {
+    const asked: string[][] = [];
+    const steps = await all(walk(together(asked), routeOf(["A"], ["B", "C"]), signal()));
+    expect(steps.map(line)).toEqual(["hop 1 of 1", "sums A", "hop 2 of 2", "sums B", "sums C"]);
+    expect(asked).toEqual([["A"], ["B", "C"]]);
+  });
+
+  it("asks each alone when the question for all of them fails", async () => {
+    const source = {
+      ...sourceOf(payments, { adds: true }),
+      counterpartiesOfMany: () => Promise.reject(new SourceError("notFound", "No such endpoint.")),
+    };
+    const steps = await all(walk(source, routeOf(["B", "C"]), signal()));
+    expect(steps.map(line)).toEqual(["hop 1 of 2", "sums B", "sums C"]);
+  });
+});
+
 describe("walk with a source that makes graphs", () => {
   const network: Payment[] = [
     ["x", "A", 5],

@@ -293,6 +293,14 @@ describe("recorded answers", () => {
     expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/counterparties?txs=1000&limit=100`);
   });
 
+  it("say with whom each of many addresses dealt, in one answer", async () => {
+    const of = new URLSearchParams(recorded.manyCounterparties.path.split("?")[1]).get("of")!.split(",");
+    const many = await source.counterpartiesOfMany(of, { limit: 2 });
+    expect(many).toEqual(recorded.manyCounterparties.answer);
+    expect(many.map(({ address }) => address)).toEqual(of);
+    expect(requests.at(-1)).toBe(`/api/v1${recorded.manyCounterparties.path}`);
+  });
+
   it("say what went between two addresses", async () => {
     const other = new URLSearchParams(recorded.pair.path.split("?")[1]).get("with")!;
     const pair = await source.addressTxsWith(named(recorded.pair), other, { limit: 2 });
