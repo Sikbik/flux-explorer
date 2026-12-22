@@ -1,0 +1,169 @@
+/* ==========================================================================
+   Flux Explorer design tokens
+   --------------------------------------------------------------------------
+   Brand follows the Flux Brand Book v2.0: Blue Wave #2b61d1 is the one brand
+   colour (shades #4f7ad4, #86a1da), with white and black. Montserrat for
+   display, Open Sans for text, IBM Plex Mono for chain data.
+
+   Colour rules: Flux blue is the chain and the interface structure; white is
+   attention (selection, new events); tier colours belong to FluxNode tiers
+   only; status colours are reserved and always ship with an icon and a word.
+   Chart palettes were validated against --surface-1 with the dataviz
+   validator (lightness band, chroma floor, CVD separation, 3:1 contrast).
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Brand anchors. The Flux symbol is drawn only in these. */
+  --flux-blue: #2b61d1;
+  --flux-blue-2: #4f7ad4;
+  --flux-blue-3: #86a1da;
+  --flux-white: #ffffff;
+
+  /* Surfaces: black lifted toward graphite with a blue cast. */
+  --void: #03050a;
+  --surface-0: #070a11;
+  --surface-1: #0d1119;
+  --surface-2: #151a24;
+  --surface-3: #1f2531;
+  --surface-4: #2c3341;
+  --glass: rgb(13 17 25 / 0.66);
+  --glass-strong: rgb(10 14 21 / 0.86);
+
+  --line-1: rgb(255 255 255 / 0.06);
+  --line-2: rgb(255 255 255 / 0.1);
+  --line-3: rgb(255 255 255 / 0.18);
+  --line-blue: rgb(134 161 218 / 0.2);
+  --line-blue-strong: rgb(134 161 218 / 0.45);
+
+  /* Text */
+  --text-1: #ffffff;
+  --text-2: #d5d8de;
+  --text-3: #9aa1ad;
+  --text-4: #6b7280;
+
+  /* Accent ramp (Blue Wave) */
+  --accent-900: #061843;
+  --accent-800: #0e2c71;
+  --accent-700: #1b44a3;
+  --accent-600: #2b61d1;
+  --accent-500: #4f7ad4;
+  --accent-400: #86a1da;
+  --accent-300: #abbee4;
+  --accent-200: #cedaf0;
+  --accent: var(--accent-500);
+  --accent-soft: rgb(43 97 209 / 0.18);
+  --accent-glow: rgb(79 122 212 / 0.45);
+  --hot: #ffffff;
+  --hot-glow: rgb(174 198 255 / 0.55);
+
+  /* FluxNode tiers (emissive for light, ink for chart fills). Reserved. */
+  --tier-cumulus: #36d3ff;
+  --tier-nimbus: #c77dff;
+  --tier-stratus: #ffc857;
+  --tier-cumulus-ink: #00a3cb;
+  --tier-nimbus-ink: #9a52ce;
+  --tier-stratus-ink: #be8900;
+  --tier-cumulus-soft: rgb(54 211 255 / 0.13);
+  --tier-nimbus-soft: rgb(199 125 255 / 0.14);
+  --tier-stratus-soft: rgb(255 200 87 / 0.13);
+  --tier-unknown: #9aa1ad;
+
+  /* Status. Reserved meaning, never a chart series. */
+  --status-ok: #3fdc95;
+  --status-warn: #ff9a3d;
+  --status-crit: #ff5470;
+  --status-ok-soft: rgb(63 220 149 / 0.12);
+  --status-warn-soft: rgb(255 154 61 / 0.13);
+  --status-crit-soft: rgb(255 84 112 / 0.14);
+
+  /* Categorical chart slots, fixed order. */
+  --viz-1: #4f7ad4;
+  --viz-2: #e2684a;
+  --viz-3: #1aa291;
+  --viz-4: #c3843f;
+  --viz-5: #d25594;
+  --viz-6: #7da127;
+  --viz-other: #6b7280;
+
+  /* Sequential (magnitude), dark to light. */
+  --seq-1: #0a1a45;
+  --seq-2: #123a8c;
+  --seq-3: #2b61d1;
+  --seq-4: #4f7ad4;
+  --seq-5: #86a1da;
+  --seq-6: #c3d1ee;
+
+  --viz-grid: rgb(255 255 255 / 0.055);
+  --viz-axis: rgb(255 255 255 / 0.14);
+
+  /* Type */
+  --font-display: "Montserrat Variable", "Montserrat", system-ui, sans-serif;
+  --font-body: "Open Sans Variable", "Open Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --fs-11: 0.6875rem;
+  --fs-12: 0.75rem;
+  --fs-13: 0.8125rem;
+  --fs-14: 0.875rem;
+  --fs-16: 1rem;
+  --fs-18: 1.125rem;
+  --fs-22: 1.375rem;
+  --fs-28: 1.75rem;
+  --fs-36: 2.25rem;
+  --fs-48: 3rem;
+  --fs-64: 4rem;
+  --fs-hero: clamp(3rem, 7.5vw, 6rem);
+
+  /* Space and shape */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --sp-7: 3rem;
+  --sp-8: 4rem;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --shadow-panel: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 24px 60px -32px rgb(0 0 0 / 0.85);
+  --shadow-float: 0 18px 50px -20px rgb(0 0 0 / 0.9), 0 0 0 1px var(--line-2);
+  --glow-accent: 0 0 24px -4px rgb(79 122 212 / 0.55);
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--accent-400);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-med: 240ms;
+  --dur-slow: 520ms;
+
+  /* Layout */
+  --header-h: 60px;
+  --page-max: 1440px;
+  --gutter: clamp(1rem, 3vw, 2.5rem);
+
+  /* Layers */
+  --z-header: 40;
+  --z-overlay: 60;
+  --z-palette: 80;
+  --z-toast: 90;
+}
+
+/* People who asked for less motion, and the in-app motion switch. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-med: 0ms;
+    --dur-slow: 0ms;
+  }
+}
+:root[data-motion="reduced"] {
+  --dur-fast: 0ms;
+  --dur-med: 0ms;
+  --dur-slow: 0ms;
+}

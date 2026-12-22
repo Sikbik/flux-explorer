@@ -1,0 +1,335 @@
+/**
+ * The shapes the interface works with. They mirror the explorer API of fluxd-rattle field for field
+ * (docs/API.md), so the fluxd-rattle source passes them through and the other sources map onto them.
+ *
+ * Amounts are decimal strings of zatoshis (1 FLUX = 1e8 zatoshis): JSON numbers lose precision
+ * above 2^53, about 90 million FLUX.
+ */
+
+export type Zat = string;
+export type Hash = string;
+export type Height = number;
+
+export type Tier = "cumulus" | "nimbus" | "stratus";
+export const TIERS: readonly Tier[] = ["cumulus", "nimbus", "stratus"];
+
+/** One primary kind per transaction. `app` is a FluxOS app registration or update payment. */
+export type TxKind = "coinbase" | "transfer" | "confirm" | "start" | "shielded" | "app";
+export const TX_KINDS: readonly TxKind[] = ["coinbase", "transfer", "app", "shielded", "start", "confirm"];
+
+export type TierCounts = Record<Tier, number>;
+export type KindCounts = Record<TxKind, number>;
+
+export interface NodeRef {
+  /** "txid:vout" */
+  collateral: string;
+  tier: Tier | null;
+  /** "a.b.c.d[:port]" as the chain states it */
+  ip: string | null;
+  /** payment address */
+  address: string | null;
+}
+
+export type PayoutRole = "cumulus" | "nimbus" | "stratus" | "dev" | "miner";
+
+export interface Payout {
+  role: PayoutRole;
+  address: string;
+  value: Zat;
+  node?: NodeRef;
+}
+
+export interface Supply {
+  /** null when the source cannot say */
+  transparent: Zat | null;
+  sprout: Zat;
+  sapling: Zat;
+}
+
+export interface Status {
+  network: "main" | "test";
+  height: Height;
+  hash: Hash;
+  /** block time, unix seconds */
+  time: number;
+  headers: Height;
+  synced: boolean;
+  supply: Supply;
+  nodes: TierCounts;
+  nextPayees: Partial<Record<Tier, NodeRef>>;
+  version: string;
+  /** the daemon's optional explorer index */
+  index?: { height: Height; ready: boolean };
+}
+
+export interface BlockSummary {
+  height: Height;
+  hash: Hash;
+  time: number;
+  size: number;
+  type: "pow" | "pon";
+  txCount: number;
+  kinds: KindCounts;
+  /** transparent outputs (change included), coinbase excluded */
+  transferred: Zat;
+  fees: Zat | null;
+  /** coinbase total */
+  reward: Zat;
+  producer: NodeRef | null;
+  payouts: Payout[];
+}
+
+export interface BlockTx {
+  txid: Hash;
+  kind: TxKind;
+  value: Zat;
+  inputs: number;
+  outputs: number;
+  /** FluxNode start and confirm transactions */
+  node?: NodeRef;
+}
+
+export interface Block extends BlockSummary {
+  version: number;
+  previousHash: Hash | null;
+  nextHash: Hash | null;
+  merkleRoot: Hash;
+  saplingRoot: Hash | null;
+  bits: string;
+  confirmations: number;
+  /** proof-of-node block signature, DER hex */
+  signature: string | null;
+  producerPubKey: string | null;
+  /** raw serialized header, hex */
+  header: string | null;
+  txs: BlockTx[];
+}
+
+export interface TxInput {
+  coinbase?: string;
+  txid?: Hash;
+  vout?: number;
+  address: string | null;
+  value: Zat | null;
+}
+
+export type ScriptKind = "p2pkh" | "p2sh" | "p2pk" | "opreturn" | "nonstandard";
+
+export interface TxOutput {
+  n: number;
+  value: Zat;
+  address: string | null;
+  type: ScriptKind;
+  /** OP_RETURN payload, hex */
+  data?: string;
+  /** undefined: the source does not know */
+  spentBy?: { txid: Hash; height: Height } | null;
+}
+
+export interface ShieldedPart {
+  /** positive: value leaving the Sapling pool into transparent outputs */
+  saplingBalance: Zat;
+  saplingSpends: number;
+  saplingOutputs: number;
+  joinSplits: number;
+  sproutIn: Zat;
+  sproutOut: Zat;
+}
+
+export interface FluxNodeOp {
+  type: "start" | "confirm";
+  collateral: string;
+  ip: string | null;
+  tier: Tier | null;
+  updateType: "initial" | "update" | null;
+  signTime: number | null;
+  benchmarkTime: number | null;
+}
+
+export interface Transaction {
+  txid: Hash;
+  version: number;
+  kind: TxKind;
+  block: { height: Height; hash: Hash; time: number } | null;
+  confirmations: number;
+  size: number | null;
+  inputs: TxInput[];
+  outputs: TxOutput[];
+  shielded: ShieldedPart | null;
+  fluxnode: FluxNodeOp | null;
+  fee: Zat | null;
+}
+
+export interface SeenAt {
+  height: Height;
+  time: number;
+}
+
+export interface AddressSummary {
+  address: string;
+  balance: Zat;
+  received: Zat;
+  sent: Zat;
+  txCount: number;
+  utxoCount: number | null;
+  firstSeen: SeenAt | null;
+  lastSeen: SeenAt | null;
+  rank: number | null;
+}
+
+export interface AddressTx {
+  txid: Hash;
+  height: Height;
+  time: number;
+  kind: TxKind;
+  /** signed: negative when the address spent */
+  delta: Zat;
+  /** best effort, up to 4 */
+  counterparties: string[];
+}
+
+export interface Utxo {
+  txid: Hash;
+  vout: number;
+  value: Zat;
+  height: Height;
+  coinbase: boolean;
+}
+
+export interface Page<T> {
+  items: T[];
+  /** opaque cursor; null only at the end (a page may hold fewer items than asked) */
+  next: string | null;
+  total?: number;
+}
+
+export interface PageQuery {
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface NodeEntry {
+  collateral: string;
+  tier: Tier;
+  ip: string;
+  address: string;
+  pubkey: string;
+  amount: Zat;
+  added: Height;
+  confirmed: Height;
+  lastConfirmed: Height;
+  lastPaid: Height;
+  /** position in its tier's payment queue, 0 is next */
+  rank: number;
+}
+
+export interface Registry {
+  height: Height;
+  nodes: NodeEntry[];
+}
+
+export interface NodeHistory {
+  producedBlocks: Height[];
+  payouts: { height: Height; time: number; value: Zat }[];
+}
+
+export interface RichEntry {
+  rank: number;
+  address: string;
+  balance: Zat;
+  txCount: number | null;
+}
+
+export interface Distribution {
+  addresses: number;
+  buckets: { min: Zat; max: Zat | null; count: number; total: Zat }[];
+  top: { n: number; total: Zat }[];
+}
+
+export interface DayStats {
+  /** YYYY-MM-DD, UTC */
+  date: string;
+  blocks: number;
+  /** empty 30 s slots, proof-of-node only; null when unknown */
+  missedSlots: number | null;
+  txs: Partial<KindCounts> & { total: number };
+  transferred: Zat | null;
+  fees: Zat | null;
+  minted: Zat | null;
+  supply: Supply | null;
+  activeAddresses: number | null;
+  newAddresses: number | null;
+  nodes: TierCounts | null;
+}
+
+export interface ProducerStat {
+  collateral: string;
+  tier: Tier | null;
+  address: string | null;
+  ip: string | null;
+  blocks: number;
+}
+
+export interface SearchHit {
+  type: "block" | "tx" | "address" | "node";
+  id: string;
+}
+
+export type LiveEvent =
+  | { type: "block"; block: BlockSummary; confirms: NodeRef[]; starts: NodeRef[] }
+  | { type: "reorg"; from: Height; to: Height }
+  | { type: "connection"; state: "connecting" | "live" | "polling" | "offline" };
+
+export interface Capabilities {
+  /** full balance distribution */
+  distribution: boolean;
+  richList: boolean;
+  /** daily history rows */
+  dailyStats: boolean;
+  /** blocks produced and payouts per node */
+  nodeHistory: boolean;
+  producerStats: boolean;
+  /** outputs know whether they are spent */
+  spentInfo: boolean;
+  /** raw headers for in-browser verification */
+  headers: boolean;
+  search: boolean;
+}
+
+export type SourceId = "rattle" | "public" | "demo";
+
+export interface ChainSource {
+  readonly id: SourceId;
+  /** shown in the interface, e.g. "fluxd-rattle" or "Simulation" */
+  readonly label: string;
+  readonly capabilities: Capabilities;
+
+  status(signal?: AbortSignal): Promise<Status>;
+  blocks(query: { before?: Height; limit: number }, signal?: AbortSignal): Promise<Page<BlockSummary>>;
+  block(id: Height | Hash, signal?: AbortSignal): Promise<Block>;
+  tx(txid: Hash, signal?: AbortSignal): Promise<Transaction>;
+  address(address: string, signal?: AbortSignal): Promise<AddressSummary>;
+  addressTxs(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
+  addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>>;
+  nodes(signal?: AbortSignal): Promise<Registry>;
+  nodeHistory(collateral: string, signal?: AbortSignal): Promise<NodeHistory>;
+  richList(query: PageQuery, signal?: AbortSignal): Promise<Page<RichEntry>>;
+  distribution(signal?: AbortSignal): Promise<Distribution>;
+  dailyStats(range: { from: string; to: string }, signal?: AbortSignal): Promise<DayStats[]>;
+  producerStats(blocks: number, signal?: AbortSignal): Promise<ProducerStat[]>;
+  search(query: string, signal?: AbortSignal): Promise<SearchHit[]>;
+
+  /** Live events until the returned function is called. */
+  subscribe(listener: (event: LiveEvent) => void): () => void;
+}
+
+/** Thrown by sources. `notFound` renders an empty state, everything else an error with a retry. */
+export class SourceError extends Error {
+  readonly kind: "notFound" | "unsupported" | "unavailable" | "invalid";
+
+  constructor(kind: SourceError["kind"], message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "SourceError";
+    this.kind = kind;
+  }
+}
