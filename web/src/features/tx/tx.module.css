@@ -110,7 +110,18 @@
   box-shadow: 0 0 26px var(--accent-glow);
 }
 
-.dim {
+/* Change is set back by colour, so its text stays readable; its stream fades. */
+.dim .legTop,
+.dim .legTop a,
+.dim .legValue {
+  color: var(--text-3);
+}
+
+.dim .legDot {
+  opacity: 0.45;
+}
+
+g.dim {
   opacity: 0.5;
 }
 
