@@ -52,6 +52,14 @@ describe("verification of a mainnet proof-of-node block", () => {
     expect(verifyBlock({ ...block, producerCollateral: "ab".repeat(32) })[2]?.passed).toBe(false);
   });
 
+  it("does not fail a signature against a key that may have changed", () => {
+    const otherKey = `02${"11".repeat(32)}`;
+    expect(verifyBlock({ ...block, producerPubKey: otherKey, keyIsCurrentOnly: true })[2]?.passed).toBeNull();
+    expect(verifyBlock({ ...block, keyIsCurrentOnly: true })[2]?.passed).toBe(true);
+    const elsewhere = "ab".repeat(32);
+    expect(verifyBlock({ ...block, producerCollateral: elsewhere, keyIsCurrentOnly: true })[2]?.passed).toBe(false);
+  });
+
   it("reports unknown rather than failed without a header", () => {
     const checks = verifyBlock({ ...block, header: null, producerPubKey: null });
     expect(checks.map((c) => c.passed)).toEqual([null, true, null]);

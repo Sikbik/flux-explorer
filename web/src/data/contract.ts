@@ -30,11 +30,13 @@ export interface NodeRef {
   address: string | null;
 }
 
-export type PayoutRole = "cumulus" | "nimbus" | "stratus" | "dev" | "miner";
+/** "fund": the one-time protocol mints of the mining era (exchange, foundation, swap pools). */
+export type PayoutRole = "cumulus" | "nimbus" | "stratus" | "dev" | "fund" | "miner";
 
 export interface Payout {
   role: PayoutRole;
-  address: string;
+  /** null when the output's script has no address */
+  address: string | null;
   value: Zat;
   node?: NodeRef;
 }
@@ -212,7 +214,8 @@ export interface NodeEntry {
   collateral: string;
   tier: Tier;
   ip: string;
-  address: string;
+  /** where the node is paid; null if its script has no address */
+  address: string | null;
   pubkey: string;
   amount: Zat;
   added: Height;

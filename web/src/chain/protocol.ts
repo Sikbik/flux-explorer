@@ -20,6 +20,13 @@ export const START_EXPIRY_BLOCKS = 240;
 
 export const DEV_FUND_ADDRESS = "t3hPu1YDeGUCp8m7BQCnnNUmRMJBa5RadyA";
 
+/** One-time mints written into consensus during the mining era (chainparams.cpp). */
+export const FUNDING_ADDRESSES: readonly { address: string; name: string }[] = [
+  { address: "t3ThbWogDoAjGuS6DEnmN1GWJBRbVjSUK4T", name: "Protocol swap pool" },
+  { address: "t3PMbbA5YBMrjSD3dD16SSdXKuKovwmj6tS", name: "Protocol exchange fund" },
+  { address: "t3XjYMBvwxnXVv9jqg4CgokZ3f7kAoXPQL8", name: "Protocol foundation fund" },
+];
+
 /** Addresses FluxOS app registrations and updates pay, with the first height each is in force. */
 export const APP_PAYMENT_ADDRESSES: readonly { address: string; from: Height }[] = [
   { address: "t1LUs6quf7TB2zVZmexqPQdnqmrFMGZGjV6", from: 694_000 },

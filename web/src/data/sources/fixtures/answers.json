@@ -1,0 +1,375 @@
+{
+ "chain": {
+  "status": "success",
+  "data": {
+   "chain": "main",
+   "blocks": 3234007,
+   "headers": 3234007,
+   "valuePools": [
+    {
+     "id": "sprout",
+     "monitored": true,
+     "chainValue": 19291.17735041,
+     "chainValueZat": 1929117735041
+    },
+    {
+     "id": "sapling",
+     "monitored": true,
+     "chainValue": 77188.75921324,
+     "chainValueZat": 7718875921324
+    }
+   ]
+  }
+ },
+ "count": {
+  "status": "success",
+  "data": {
+   "total": 6839,
+   "stable": 6839,
+   "basic-enabled": 3427,
+   "super-enabled": 1659,
+   "bamf-enabled": 1753,
+   "cumulus-enabled": 3427,
+   "nimbus-enabled": 1659,
+   "stratus-enabled": 1753,
+   "ipv4": 2324,
+   "ipv6": 0,
+   "onion": 0
+  }
+ },
+ "winners": {
+  "status": "success",
+  "data": {
+   "CUMULUS Winner": {
+    "collateral": "COutPoint(3363eb77ddaceff7fc201af6124e7da4bbbb308eb3e2bbb22332b143bc048ede, 0)",
+    "ip": "77.132.58.19:16157",
+    "added_height": 3189497,
+    "confirmed_height": 3189536,
+    "last_confirmed_height": 3233881,
+    "last_paid_height": 3230693,
+    "tier": "CUMULUS",
+    "payment_address": "t1RPtT8okd6ncBjuRNDsP7KTsBgHahQ4Li9"
+   },
+   "NIMBUS Winner": {
+    "collateral": "COutPoint(7458af83f6691527be5bf9807b1f5e39433ae46e7fe87f3c632c9cea0d822623, 0)",
+    "ip": "65.108.143.79",
+    "added_height": 2079522,
+    "confirmed_height": 2079523,
+    "last_confirmed_height": 3233512,
+    "last_paid_height": 3232337,
+    "tier": "NIMBUS",
+    "payment_address": "t1c8mTCMGT9mmhyG79inLLiow3Qjpy5BJkP"
+   },
+   "STRATUS Winner": {
+    "collateral": "COutPoint(eaaf7366c7fd548cdc2d96f01fdcf10587dbb5f3253699be3719a5061144da92, 0)",
+    "ip": "64.32.48.24",
+    "added_height": 2457291,
+    "confirmed_height": 2457327,
+    "last_confirmed_height": 3233552,
+    "last_paid_height": 3232250,
+    "tier": "STRATUS",
+    "payment_address": "t1eEx91EiciRa2uxTwUvFoyUpy9vmEFiu28"
+   }
+  }
+ },
+ "missingTx": {
+  "status": "error",
+  "data": {
+   "code": -5,
+   "name": "Error",
+   "message": "No information available about transaction"
+  }
+ },
+ "missingHeight": {
+  "status": "error",
+  "data": {
+   "code": -8,
+   "name": "Error",
+   "message": "Block height out of range"
+  }
+ },
+ "info": {
+  "info": {
+   "version": 9010050,
+   "protocolversion": 170021,
+   "walletversion": 60000,
+   "blocks": 3234007,
+   "timeoffset": 0,
+   "connections": 16,
+   "proxy": "",
+   "difficulty": 0.07863737238171405,
+   "testnet": false,
+   "relayfee": 1e-06,
+   "errors": "",
+   "network": "livenet",
+   "reward": 1260000000
+  }
+ },
+ "address": {
+  "addrStr": "t1UUyZ2QcshLLuaQ3P41fq7GbZE1iqvndJ1",
+  "balance": 937037.24566065,
+  "balanceSat": 93703724566065,
+  "totalReceived": 1310518.63737334,
+  "totalReceivedSat": 131051863737334,
+  "totalSent": 373481.39171269,
+  "totalSentSat": 37348139171269,
+  "unconfirmedBalance": 0,
+  "unconfirmedBalanceSat": 0,
+  "unconfirmedTxApperances": 0,
+  "txApperances": 24547
+ },
+ "utxos": [
+  {
+   "address": "t1UUyZ2QcshLLuaQ3P41fq7GbZE1iqvndJ1",
+   "txid": "745af2130a395604f28a5ea5e3017181c248752f2067f15168d8f106ee67c84d",
+   "vout": 3,
+   "scriptPubKey": "76a9147461cd70f5fe3da3c6915d5f0d43bb9290478a6788ac",
+   "amount": 8.1,
+   "satoshis": 810000000,
+   "height": 3234006,
+   "confirmations": 10,
+   "coinbase": true
+  },
+  {
+   "address": "t1UUyZ2QcshLLuaQ3P41fq7GbZE1iqvndJ1",
+   "txid": "70c97d84a889e1851bb9cf3fee1bb29f06394e624690caf853c9ae226a68859e",
+   "vout": 3,
+   "scriptPubKey": "76a9147461cd70f5fe3da3c6915d5f0d43bb9290478a6788ac",
+   "amount": 8.1,
+   "satoshis": 810000000,
+   "height": 3234003,
+   "confirmations": 13,
+   "coinbase": true
+  },
+  {
+   "address": "t1UUyZ2QcshLLuaQ3P41fq7GbZE1iqvndJ1",
+   "txid": "25c1157661863e04a82ddc71aa6aa1b223baa50cd25c35a735259e43bbbd8eec",
+   "vout": 2,
+   "scriptPubKey": "76a9147461cd70f5fe3da3c6915d5f0d43bb9290478a6788ac",
+   "amount": 3.15,
+   "satoshis": 315000000,
+   "height": 3233943,
+   "confirmations": 73,
+   "coinbase": true
+  }
+ ],
+ "rich": [
+  {
+   "address": "t3ThbWogDoAjGuS6DEnmN1GWJBRbVjSUK4T",
+   "blocks_mined": 10,
+   "balance": 160000029.15355733
+  },
+  {
+   "address": "t3KXyFLuvvdMFVWb65LNiXGFwidrqE2NP9U",
+   "blocks_mined": 0,
+   "balance": 35000000
+  },
+  {
+   "address": "t1NuCztsAfdTWfuowWCKneUPDys5S4puiBW",
+   "blocks_mined": 0,
+   "balance": 13104864.75434652
+  },
+  {
+   "address": "t1gorwQHhWsvfgSEE3YzBZFnyewfGaimUbF",
+   "blocks_mined": 0,
+   "balance": 9983931.1274076
+  },
+  {
+   "address": "t3c4EfxLoXXSRZCRnPRF3RpjPi9mBzF5yoJ",
+   "blocks_mined": 125840,
+   "balance": 9761713
+  },
+  {
+   "address": "t3gCppaQdKhCViBA2mtYMphmJmtKY4BbR7d",
+   "blocks_mined": 123013,
+   "balance": 7226035.4
+  },
+  {
+   "address": "t1JMiyeoQ9ZJmkdWEvS8hd9LymWiK5fTt6y",
+   "blocks_mined": 10516,
+   "balance": 4155264.2
+  },
+  {
+   "address": "t3a6HnypgaJf5xHMA8PrnfJBR6PpTithbeC",
+   "blocks_mined": 0,
+   "balance": 3636083.4830835
+  },
+  {
+   "address": "t3TRUNKvgywghL1vU5bsGQqs9eVC17XcUnV",
+   "blocks_mined": 50738,
+   "balance": 3452144
+  },
+  {
+   "address": "t1JSp9NEoQBMv4CbxHdxaU699j5UNHDrgyX",
+   "blocks_mined": 33622,
+   "balance": 3026754.3
+  },
+  {
+   "address": "t3ZccrRNem6oTcN8kcPmgCh1HopR6zxH1Mq",
+   "blocks_mined": 18760,
+   "balance": 2804828.8
+  },
+  {
+   "address": "t3ZQQsd8hJNw6UQKYLwfofdL3ntPmgkwofH",
+   "blocks_mined": 43272,
+   "balance": 2462124.3
+  }
+ ],
+ "intervals": [
+  {
+   "max": 0.001,
+   "min": 0,
+   "count": 222482,
+   "sum": 143.16571349
+  },
+  {
+   "max": 0.01,
+   "min": 0.001,
+   "count": 69833,
+   "sum": 220.95293974
+  },
+  {
+   "max": 0.1,
+   "min": 0.01,
+   "count": 5935,
+   "sum": 197.12092588
+  },
+  {
+   "max": 1,
+   "min": 0.1,
+   "count": 10385,
+   "sum": 5480.2086285
+  },
+  {
+   "max": 10,
+   "min": 1,
+   "count": 18310,
+   "sum": 80096.29659215
+  },
+  {
+   "max": 100,
+   "min": 10,
+   "count": 22699,
+   "sum": 827249.83778032
+  },
+  {
+   "max": 1000,
+   "min": 100,
+   "count": 13507,
+   "sum": 4878418.45637972
+  },
+  {
+   "max": 10000,
+   "min": 1000,
+   "count": 7348,
+   "sum": 18359878.32689197
+  },
+  {
+   "max": 100000,
+   "min": 10000,
+   "count": 1903,
+   "sum": 52488330.08182907
+  },
+  {
+   "max": 1000000,
+   "min": 100000,
+   "count": 290,
+   "sum": 74718706.72140494
+  },
+  {
+   "max": 10000000,
+   "min": 1000000,
+   "count": 28,
+   "sum": 74230525.198504
+  },
+  {
+   "max": 100000000,
+   "min": 10000000,
+   "count": 2,
+   "sum": 48104864.75434652
+  },
+  {
+   "max": 1000000000,
+   "min": 100000000,
+   "count": 1,
+   "sum": 160000029.15355733
+  }
+ ],
+ "transactions": [
+  {
+   "date": "2026-12-22",
+   "transaction_count": 10854,
+   "block_count": 717
+  },
+  {
+   "date": "2026-12-21",
+   "transaction_count": 42766,
+   "block_count": 2878
+  },
+  {
+   "date": "2026-12-20",
+   "transaction_count": 42696,
+   "block_count": 2879
+  },
+  {
+   "date": "2026-12-19",
+   "transaction_count": 42719,
+   "block_count": 2880
+  },
+  {
+   "date": "2026-12-18",
+   "transaction_count": 42637,
+   "block_count": 2878
+  }
+ ],
+ "supply": [
+  {
+   "date": "2026-12-22",
+   "sum": "433746943.7"
+  },
+  {
+   "date": "2026-12-21",
+   "sum": "433737909.5"
+  },
+  {
+   "date": "2026-12-20",
+   "sum": "433701646.7"
+  },
+  {
+   "date": "2026-12-19",
+   "sum": "433665371.3"
+  },
+  {
+   "date": "2026-12-18",
+   "sum": "433629083.3"
+  }
+ ],
+ "outputs": [
+  {
+   "date": "2026-12-22",
+   "sum": "508681.51557968"
+  },
+  {
+   "date": "2026-12-21",
+   "sum": "2367684.64448457"
+  },
+  {
+   "date": "2026-12-20",
+   "sum": "1831996.02387996"
+  },
+  {
+   "date": "2026-12-19",
+   "sum": "2749677.40823759"
+  },
+  {
+   "date": "2026-12-18",
+   "sum": "2362403.54309776"
+  }
+ ],
+ "socket": [
+  "0{\"sid\":\"session\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":20000,\"maxPayload\":1000000}",
+  "40",
+  "42[\"block\",\"644d44f01d568bded68bdae8c53b0d85a46fa10fc8e494c718fda950fcb1d8a4\"]",
+  "42[\"markets_info\",{\"price\":0.037045746200415765,\"price_btc\":8.284280968101238e-7,\"market_cap_usd\":15810099,\"total_volume_24h\":1469566.1156693911,\"delta_24h\":-1.0399999618530273}]"
+ ]
+}

@@ -104,6 +104,11 @@ export interface VerifyInput {
   /** "txid:vout"; the txid may be shortened, as the C++ RPC prints it */
   producerCollateral: string | null;
   producerPubKey: string | null;
+  /**
+   * The key is the one the registry holds now, not necessarily the one at this block: a restarted
+   * node may sign with a new key, so a mismatch proves nothing.
+   */
+  keyIsCurrentOnly?: boolean;
 }
 
 export function verifyBlock(input: VerifyInput): Check[] {
@@ -141,6 +146,10 @@ export function verifyBlock(input: VerifyInput): Check[] {
       !txid || (header.collateralTxid.startsWith(txid) && (!vout || Number(vout) === header.collateralIndex));
     signed = matches && verifySignature(header, input.producerPubKey);
     why = "secp256k1 signature of the block ID by the producer's registered key.";
+    if (matches && signed === false && input.keyIsCurrentOnly) {
+      signed = null;
+      why = "The producer's key has changed since this block, so it cannot be checked here.";
+    }
   }
 
   return [
