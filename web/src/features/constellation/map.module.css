@@ -264,6 +264,157 @@
   font-size: var(--fs-12);
 }
 
+/* Reach: the orbits laid out as a scale, with the centre at its left end */
+.reach {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  width: min(270px, 100%);
+  margin-top: 10px;
+}
+
+.hops {
+  display: flex;
+  width: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 10px 0 0;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.hopCentre {
+  align-self: center;
+  width: 9px;
+  height: 10px;
+  background: var(--text-1);
+  clip-path: var(--hex);
+}
+
+.hop {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-rows: 15px 16px 15px;
+  justify-items: end;
+  color: var(--text-3);
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.hop::before {
+  content: "";
+  position: absolute;
+  inset: 50% 13px auto 3px;
+  height: 1px;
+  background: rgb(134 161 218 / 0.3);
+}
+
+.hopOn::before {
+  background: var(--accent-400);
+}
+
+.hopFilling::before {
+  height: 3px;
+  margin-top: -1px;
+  background: linear-gradient(90deg, var(--accent-300) calc(var(--done) * 100%), rgb(134 161 218 / 0.3) 0);
+}
+
+.hop input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+/* Centred on the mark, however long the text. */
+.hopCount,
+.hopName {
+  display: flex;
+  justify-content: center;
+  width: 13px;
+  white-space: pre;
+}
+
+.hopCount {
+  color: var(--text-2);
+}
+
+.hopMark {
+  position: relative;
+  align-self: center;
+  width: 13px;
+  height: 14px;
+  background: rgb(134 161 218 / 0.6);
+  clip-path: var(--hex);
+}
+
+.hopMark::after {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  background: var(--void);
+  clip-path: var(--hex);
+}
+
+.hopOn .hopMark,
+.hopDue .hopMark {
+  background: var(--accent-400);
+}
+
+.hopOn .hopMark::after {
+  display: none;
+}
+
+.hop:has(:checked) .hopMark {
+  background: var(--text-1);
+}
+
+.hop:has(:checked) .hopName,
+.hop:hover .hopName {
+  color: var(--text-1);
+}
+
+.hop:hover .hopMark {
+  background: var(--accent-300);
+}
+
+.hop:has(:focus-visible) {
+  outline: 2px solid var(--accent-400);
+  outline-offset: 2px;
+}
+
+.walk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  width: max-content;
+  max-width: min(440px, 86vw);
+  min-height: 18px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+
+/* The table needs the height, so the scale moves beside the title. */
+.headingWide {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: var(--sp-7);
+}
+
+.headingWide .reach {
+  grid-area: 1 / 2 / span 4;
+  align-self: start;
+  width: 270px;
+  margin-top: 0;
+}
+
 /* Zoom: a graduated scale down the left edge */
 .zoom {
   position: absolute;
@@ -473,6 +624,10 @@
   opacity: 0.34;
 }
 
+.formed {
+  fill: var(--accent-300);
+}
+
 .tick {
   stroke: rgb(134 161 218 / 0.5);
   shape-rendering: crispEdges;
@@ -558,6 +713,8 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
+  /* Its own width, also where little is left beside it: it moves over to the other side there. */
+  width: max-content;
   max-width: 264px;
   padding: 8px 11px;
   background: rgb(7 10 17 / 0.94);
@@ -580,7 +737,6 @@
 
 .binNote {
   bottom: calc(100% + 8px);
-  width: max-content;
   translate: -50% 0;
 }
 
@@ -672,6 +828,7 @@
 }
 
 .provenance {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 2px var(--sp-3);
@@ -690,10 +847,6 @@
 
 .failed {
   color: var(--status-warn);
-}
-
-.how {
-  position: relative;
 }
 
 .how summary {
@@ -716,7 +869,8 @@
 .howText {
   position: absolute;
   bottom: calc(100% + 10px);
-  left: 0;
+  /* It ends where the line ends, unless that is too short: so it never leaves the window. */
+  left: max(0px, 100% - 430px);
   z-index: 6;
   display: grid;
   gap: 10px;
@@ -997,6 +1151,130 @@
   font-size: var(--fs-12);
 }
 
+/* The trail reads downwards, the way the money ran. */
+.trail {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12);
+}
+
+.stop,
+.leg {
+  position: relative;
+  padding-left: 22px;
+}
+
+.stop {
+  display: flex;
+  min-height: 20px;
+  align-items: center;
+}
+
+.stop::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  width: 11px;
+  height: 12px;
+  background: var(--accent-400);
+  clip-path: var(--hex);
+}
+
+.stopCentre::before {
+  background: var(--text-1);
+}
+
+.stopHere {
+  color: var(--text-1);
+}
+
+.leg {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-block: 5px 7px;
+}
+
+.leg::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 6px;
+  width: 1px;
+  background: currentcolor;
+}
+
+.leg::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 2.5px;
+  width: 8px;
+  height: 7px;
+  background: currentcolor;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.legUp::after {
+  top: 2px;
+  bottom: auto;
+  clip-path: polygon(0 100%, 100% 100%, 50% 0);
+}
+
+.legAmount {
+  font-family: var(--font-display);
+  font-size: var(--fs-16);
+  font-weight: 300;
+  letter-spacing: -0.01em;
+}
+
+.legWhen {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: inherit;
+  text-align: left;
+}
+
+.legWhen:hover {
+  color: var(--text-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ties {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-12);
+}
+
+.ties caption {
+  padding: 0;
+  text-align: left;
+}
+
+.ties :is(th, td) {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line-1);
+  font-weight: 400;
+  text-align: right;
+}
+
+.ties thead th {
+  padding-top: 2px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.ties th[scope="row"] {
+  max-width: 150px;
+  text-align: left;
+}
+
 .transfers,
 .members {
   margin: 0;
@@ -1128,9 +1406,60 @@
   padding: 176px var(--gutter) 136px;
 }
 
+/* Its columns go by the room it has itself, the least telling ones first. */
 .tableScroll {
   height: 100%;
   overflow: auto;
+  container-type: inline-size;
+}
+
+@container (max-width: 820px) {
+  .roomForAll {
+    display: none;
+  }
+}
+
+@container (max-width: 710px) {
+  .roomForMost {
+    display: none;
+  }
+}
+
+@container (max-width: 620px) {
+  .roomForMore {
+    display: none;
+  }
+
+  .tableScroll table {
+    min-width: 0;
+    table-layout: fixed;
+    font-size: var(--fs-12);
+  }
+
+  /* Said with emphasis, because the style all tables share has its own idea of this. */
+  .tableView .tableScroll tr > :is(th, td) {
+    padding-inline: 0 8px;
+  }
+
+  /* As much as an estimate of eleven digits takes. The two names share the rest. */
+  .tableView .tableScroll tr > .amount {
+    width: 106px;
+    padding-inline-end: 0;
+  }
+
+  .party {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 316px) {
+  .party .letter {
+    display: none;
+  }
 }
 
 .tableScroll thead th {
@@ -1417,6 +1746,17 @@
     margin-left: -2px;
   }
 
+  /* Words there is no room for. They are still read out. */
+  .spare {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .replayDate {
     top: var(--sp-3);
     gap: 1px;
@@ -1463,9 +1803,46 @@
     font-size: var(--fs-11);
   }
 
-  .aside,
-  .reading {
+  .reading,
+  .keys {
     display: none;
+  }
+
+  .headingWide {
+    display: flex;
+  }
+
+  .reachRow {
+    width: 100%;
+  }
+
+  /* The scale and the direction share a row. What the walk says goes below, while there is something to say. */
+  .reach {
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 16px;
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  .hops {
+    flex: 1;
+    width: auto;
+    min-width: 124px;
+    padding-right: 7px;
+  }
+
+  .hopName > span {
+    display: none;
+  }
+
+  .hops + fieldset {
+    gap: 12px;
+  }
+
+  .hops + fieldset button {
+    letter-spacing: 0.04em;
   }
 
   .side {
@@ -1508,29 +1885,7 @@
   }
 
   .tableView {
-    padding: 102px var(--gutter) 190px;
-  }
-
-  .tableScroll table {
-    min-width: 0;
-    table-layout: fixed;
-    font-size: var(--fs-12);
-  }
-
-  .tableScroll :is(th, td) {
-    padding-inline: 0 8px;
-  }
-
-  .party {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .wideOnly {
-    display: none;
+    padding: 158px var(--gutter) 190px;
   }
 
   .catalogue a {

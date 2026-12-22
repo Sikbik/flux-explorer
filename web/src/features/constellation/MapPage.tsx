@@ -18,8 +18,10 @@ import { MapCanvas } from "./MapCanvas";
 import { Notice, Progress, ReplayDate, Totals } from "./Messages";
 import s from "./map.module.css";
 import { PaymentsTable } from "./PaymentsTable";
+import { ReachControl } from "./ReachControl";
+import { parseMapSearch } from "./search";
 import { Player, Timeline, usePlaying } from "./Timeline";
-import { useSession } from "./useSession";
+import { useSession, useTraceInAddress } from "./useSession";
 import { amount, coverageLine, formatRange, nameOf, plural } from "./words";
 
 export function MapPage({ address }: { address: string }) {
@@ -45,7 +47,7 @@ function OpenMap({ session }: { session: Session }) {
   const [stage, setStage] = useState<Stage | null>(null);
   const [view, setView] = useState<"map" | "table">("map");
   const [undrawable, setUndrawable] = useState(false);
-  const [keyOpen, setKeyOpen] = useState(() => window.innerWidth >= 1100 && window.innerHeight >= 700);
+  const [keyOpen, setKeyOpen] = useState(() => window.innerWidth >= 1180 && window.innerHeight >= 740);
   const [speed, setSpeed] = useState(1);
   const [saving, setSaving] = useState<"idle" | "busy" | "failed">("idle");
   const [replay] = useState(() => new Signal<ReplayStatus | null>(null));
@@ -64,26 +66,29 @@ function OpenMap({ session }: { session: Session }) {
   // The same limits as in map.module.css.
   const narrow = useMediaQuery("(max-width: 820px) and (min-height: 521px)");
   const roomy = useMediaQuery("(min-width: 1700px)");
+  const margin = useMediaQuery("(min-width: 1180px)");
+  const low = useMediaQuery("(max-height: 520px)");
   const dateBeside = useMediaQuery("(min-width: 1440px) and (min-height: 521px)");
 
-  const { focus, weights, whole, selection, expansions, span, filter } = snapshot;
+  useTraceInAddress(session, snapshot.trace);
+
+  const { focus, weights, whole, selection, expansions, span, filter, trace, walk } = snapshot;
   const label = addressLabel(focus);
   const centre = expansions.get(focus);
-  const mapped = whole.totals.transfers > 0;
+  const mapped = whole.totals.relationships > 0;
   /** nothing to draw and nothing to filter: the message says why, and the instruments stay away */
-  const barren = !mapped && (centre?.state === "error" || centre?.coverage?.read === 0);
+  const barren = !mapped && centre !== undefined && centre.state !== "loading" && trace.way === "both";
   const inspecting = selection !== null && view === "map" && playing === "off";
-  const keyShown = view === "map" && playing === "off" && mapped && !(narrow && inspecting);
+  /** the details take the lower half of a narrow screen, and the map stays where it is */
+  const halved = narrow && inspecting;
+  const keyShown = view === "map" && playing === "off" && mapped && !halved;
   // The key folds away beside the inspector unless there is room for both.
   const keyFull = keyOpen && (!inspecting || roomy);
   const insets = {
     top: playing !== "off" && dateBeside ? 132 : narrow ? topSize.height + 12 : 58,
     left: narrow ? 14 : keyShown && keyFull ? 118 : 44,
     right: inspecting && !narrow ? 400 : narrow ? 14 : 44,
-    bottom:
-      (inspecting && narrow ? sideSize.height : bottomSize.height) +
-      20 +
-      (noticeSize.height > 0 ? noticeSize.height + 24 : 0),
+    bottom: (halved ? sideSize.height : bottomSize.height) + 20 + (noticeSize.height > 0 ? noticeSize.height + 24 : 0),
   };
 
   const goTo = (id: string) => {
@@ -93,12 +98,18 @@ function OpenMap({ session }: { session: Session }) {
     destination.current = id;
     session.select({ type: "star", id });
   };
+  // How far and which way stays as it is, wherever the map goes.
+  const start = (address: string) =>
+    void navigate({
+      to: "/constellation/$address",
+      params: { address },
+      search: parseMapSearch,
+      viewTransition: false,
+    });
   const makeCentre = (id: string) => {
     session.recentre(id);
-    void navigate({ to: "/constellation/$address", params: { address: id }, viewTransition: false });
+    start(id);
   };
-  const start = (id: string) =>
-    void navigate({ to: "/constellation/$address", params: { address: id }, viewTransition: false });
   const togglePlay = () => {
     if (!stage || !span) return;
     if (playing === "playing") stage.pauseReplay();
@@ -115,6 +126,7 @@ function OpenMap({ session }: { session: Session }) {
     mapImage(stage, {
       title: label ?? focus,
       facts: [
+        ...(trace.hops > 1 ? [plural(trace.hops, "hop")] : []),
         plural(weights.totals.relationships, "relationship"),
         plural(weights.totals.transfers, "transfer"),
         amount(weights.totals.value),
@@ -124,7 +136,7 @@ function OpenMap({ session }: { session: Session }) {
       sent: `Sent by ${name}`,
       notes: [
         `${coverageLine(snapshot)}, saved on ${formatDate(Date.now() / 1000)}.`,
-        "Amounts shared by several addresses in one transaction are split evenly, which is an estimate.",
+        "Where several addresses share a transaction its amount is split between them, which is an estimate.",
       ],
     }).then(
       (blob) => {
@@ -143,14 +155,15 @@ function OpenMap({ session }: { session: Session }) {
     destination.current = null;
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the selection or the panel changes.
-  useEffect(reveal, [selection, inspecting, sideSize.height]);
+  useEffect(reveal, [selection, inspecting, sideSize.height, topSize.height]);
 
-  // Labels keep clear of everything that has text of its own.
+  // Labels keep clear of everything that has text of its own, and so do stars if there is room.
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the layout changes.
   useEffect(() => {
     const origin = map.current?.getBoundingClientRect();
     if (!stage || !origin) return;
-    const areas = [...map.current!.querySelectorAll("[data-solid]")].map((area) => area.getBoundingClientRect());
+    const solid = map.current!.querySelectorAll("[data-solid], [data-solid-parts] > *");
+    const areas = [...solid].map((area) => area.getBoundingClientRect());
     stage.setTaken(
       areas
         .filter(({ width, height }) => width * height > 0)
@@ -161,7 +174,7 @@ function OpenMap({ session }: { session: Session }) {
           y1: bottom - origin.top,
         })),
     );
-  }, [stage, keyShown, keyFull, inspecting, playing, topSize, bottomSize, sideSize, noticeSize]);
+  }, [stage, keyShown, keyFull, inspecting, playing, walk.state, topSize, bottomSize, sideSize, noticeSize]);
 
   return (
     <div ref={map} className={cx(s.map, playing !== "off" && s.isPlaying)}>
@@ -170,7 +183,7 @@ function OpenMap({ session }: { session: Session }) {
           session={session}
           snapshot={snapshot}
           insets={insets}
-          follow={!(narrow && inspecting)}
+          follow={!halved}
           hidden={view === "table"}
           replay={replay}
           onStage={setStage}
@@ -192,7 +205,7 @@ function OpenMap({ session }: { session: Session }) {
       {view === "table" && mapped && <PaymentsTable session={session} snapshot={snapshot} onGoTo={goTo} />}
 
       <header className={s.top} ref={top}>
-        <div className={s.heading} data-solid>
+        <div className={cx(s.heading, view === "table" && s.headingWide)} data-solid-parts>
           <p className={s.caption}>Constellation</p>
           <h1 className={cx(s.title, !label && s.titleAddress)}>
             <span className="sr-only">Constellation of </span>
@@ -201,6 +214,7 @@ function OpenMap({ session }: { session: Session }) {
           </h1>
           <Totals snapshot={snapshot} />
           {!isUnsupported(centre?.error) && <Finder snapshot={snapshot} onGoTo={goTo} onStart={start} />}
+          {!barren && !narrow && <ReachControl session={session} snapshot={snapshot} brief={low} />}
         </div>
         <div className={s.tools} data-solid>
           {!barren && (
@@ -226,11 +240,20 @@ function OpenMap({ session }: { session: Session }) {
             </>
           )}
         </div>
+        {/* Half a screen is little for a trail, so the scale makes way for it while there is nothing to do there. */}
+        {!barren && narrow && !(halved && walk.state === "resting" && walk.failed === 0) && (
+          <div className={s.reachRow} data-solid>
+            <ReachControl session={session} snapshot={snapshot} brief />
+          </div>
+        )}
       </header>
 
       {playing !== "off" && <ReplayDate replay={replay} span={filter.window ?? span} />}
 
-      {stage && view === "map" && !narrow && !barren && <ZoomScale stage={stage} />}
+      {/* Without a margin for it the scale makes way for the key. */}
+      {stage && view === "map" && !narrow && !barren && (margin || !(keyShown && keyFull)) && (
+        <ZoomScale stage={stage} />
+      )}
 
       {keyShown && (
         <div className={s.keyWrap} data-solid style={{ bottom: bottomSize.height + 10 }}>
@@ -242,7 +265,7 @@ function OpenMap({ session }: { session: Session }) {
       )}
 
       <div ref={notice} className={s.notice} data-solid style={{ bottom: bottomSize.height + (narrow ? 28 : 40) }}>
-        {(view === "map" || !mapped) && playing === "off" && !(narrow && inspecting) && (
+        {(view === "map" || !mapped) && playing === "off" && !halved && (
           <Notice snapshot={snapshot} session={session} />
         )}
       </div>
@@ -251,7 +274,7 @@ function OpenMap({ session }: { session: Session }) {
         {inspecting && <Inspector session={session} snapshot={snapshot} onCentre={makeCentre} onGoTo={goTo} />}
       </div>
 
-      <footer ref={bottom} className={cx(s.bottom, inspecting && narrow && s.bottomHidden)} data-solid>
+      <footer ref={bottom} className={cx(s.bottom, halved && s.bottomHidden)} data-solid>
         {!barren && (
           <>
             <div className={s.deck}>
@@ -271,13 +294,19 @@ function OpenMap({ session }: { session: Session }) {
               <Filters session={session} snapshot={snapshot} />
             </div>
             <div className={s.colophon}>
-              <Provenance snapshot={snapshot} />
+              <Provenance session={session} snapshot={snapshot} brief={narrow} />
               {filter.window && playing === "off" && (
                 <span className={s.windowNote}>
                   {formatRange(filter.window.from, filter.window.to)}{" "}
                   <button type="button" className={s.inline} onClick={() => session.setFilter({ window: null })}>
                     Show all time
                   </button>
+                  {weights.totals.open > 0 && (
+                    <span className={s.faint}>
+                      {" "}
+                      {plural(weights.totals.open, "relationship")} may have more here, on dates that were not read
+                    </span>
+                  )}
                 </span>
               )}
               <Progress session={session} snapshot={snapshot} />

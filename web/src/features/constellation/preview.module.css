@@ -77,13 +77,14 @@
   transition: translate var(--dur-med) var(--ease-out);
 }
 
+/* The brackets are drawn, not read out. */
 .open::before {
-  content: "[";
+  content: "[" / "";
   margin-right: 8px;
 }
 
 .open::after {
-  content: "]";
+  content: "]" / "";
   margin-left: 8px;
 }
 

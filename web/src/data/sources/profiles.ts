@@ -14,6 +14,7 @@ const EVERYTHING: Capabilities = {
   nodeHistory: true,
   producerStats: true,
   counterparties: true,
+  graph: true,
   balanceHistory: true,
   spentInfo: true,
   headers: true,
@@ -28,6 +29,7 @@ const WITHOUT_INDEX: Capabilities = {
   nodeHistory: false,
   producerStats: false,
   counterparties: false,
+  graph: false,
   balanceHistory: false,
   spentInfo: false,
   headers: true,
@@ -38,13 +40,17 @@ const WITHOUT_INDEX: Capabilities = {
 export function capabilitiesOf(id: SourceId, indexed: boolean): Capabilities {
   if (id === "rattle") return indexed ? EVERYTHING : WITHOUT_INDEX;
   // The public APIs do not index blocks by node, add up who paid whom, or keep balances over time.
-  return id === "public" ? PUBLIC : EVERYTHING;
+  return id === "public" ? PUBLIC : DEMO;
 }
+
+/** The simulation tells with whom an address dealt. To go from one to the next is up to whoever asks. */
+const DEMO: Capabilities = { ...EVERYTHING, graph: false };
 
 const PUBLIC: Capabilities = {
   ...EVERYTHING,
   nodeHistory: false,
   producerStats: false,
   counterparties: false,
+  graph: false,
   balanceHistory: false,
 };

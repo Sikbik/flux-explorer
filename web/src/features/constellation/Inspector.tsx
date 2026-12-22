@@ -1,4 +1,4 @@
-/** Everything about the selected star, flow or fold: who it is, what moved, and where to go next. */
+/** Everything about the selected star, flow or fold: who it is, how it is tied to the centre, and what moved. */
 import { Link } from "@tanstack/react-router";
 import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -8,12 +8,13 @@ import { formatCount, formatFlux } from "@/chain/units";
 import { PROTOCOL, SHIELDED, type Transfer } from "@/constellation/ledger";
 import { fleetSize, ORBITS, shortAddress } from "@/constellation/look";
 import { type Session, type Snapshot, UNFOLD_STEP } from "@/constellation/session";
-import { payments, type Star, transfersOf } from "@/constellation/structure";
+import { dealingsOf, dealingWith, type Leg, legsOf, payments, type Star, transfersOf } from "@/constellation/structure";
 import { addressLabel } from "@/lib/labels";
 import { formatDate } from "@/lib/time";
 import { Amount, Button, buttonClass, CopyButton, cx, HexMark, Skeleton, TimeAgo, tierColor } from "@/ui/primitives";
+import { reasonOf } from "./Messages";
 import s from "./map.module.css";
-import { formatRange, nameOf, plural } from "./words";
+import { busyLine, circleLine, formatRange, nameOf, narrowest, plural, starOf } from "./words";
 
 interface InspectorProps {
   session: Session;
@@ -25,25 +26,15 @@ interface InspectorProps {
 
 export function Inspector(props: InspectorProps) {
   const { snapshot, session } = props;
-  const { selection, structure } = snapshot;
+  const { selection } = snapshot;
   if (!selection) return null;
-  const star = selection.type === "star" ? structure.stars[structure.indexOf.get(selection.id) ?? -1] : undefined;
+  const star = selection.type === "star" ? starOf(snapshot, selection.id) : undefined;
   if (selection.type === "star" && !star) return null;
-  const kind =
-    selection.type === "link"
-      ? "Payments between"
-      : star!.kind === "fold"
-        ? "Folded together"
-        : star!.kind === "address"
-          ? star!.id === snapshot.focus
-            ? "Centre"
-            : "Address"
-          : "Not an address";
   const letter = star && snapshot.letters.get(star.id);
   return (
     <aside className={s.inspector} data-solid aria-label="Details of the selection">
       <div className={s.inspectorHead}>
-        <span className={s.caption}>{kind}</span>
+        <span className={s.caption}>{star ? kindOfStar(star) : "Payments between"}</span>
         {letter && (
           <span className={s.letter} title="Its place among the addresses the centre exchanged the most FLUX with">
             {letter}
@@ -65,6 +56,12 @@ export function Inspector(props: InspectorProps) {
   );
 }
 
+function kindOfStar({ kind, hop }: Star): string {
+  if (kind === "fold") return "Folded together";
+  if (kind !== "address") return "Not an address";
+  return hop === 0 ? "Centre" : `${plural(hop, "hop")} out`;
+}
+
 /** A star's name behind its Greek letter, as on the map. */
 export function StarName({ snapshot, id }: { snapshot: Snapshot; id: string }) {
   const letter = snapshot.letters.get(id);
@@ -73,6 +70,14 @@ export function StarName({ snapshot, id }: { snapshot: Snapshot; id: string }) {
       {letter && <span className={s.letter}>{letter}</span>}
       {nameOf(snapshot, id)}
     </>
+  );
+}
+
+function StarLink({ snapshot, id, onGoTo }: { snapshot: Snapshot; id: string; onGoTo: (id: string) => void }) {
+  return (
+    <button type="button" className={cx("mono", s.inline, s.clip)} onClick={() => onGoTo(id)}>
+      <StarName snapshot={snapshot} id={id} />
+    </button>
   );
 }
 
@@ -134,19 +139,14 @@ function Balance({ received, sent }: { received: bigint; sent: bigint }) {
 }
 
 function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorProps & { star: Star }) {
-  const { structure, weights, fleets, focus, expansions } = snapshot;
+  const { structure, weights, fleets, expansions } = snapshot;
   const weight = weights.stars[structure.indexOf.get(star.id)!]!;
   const isAddress = star.kind === "address";
+  const isCentre = star.hop === 0;
   const summary = useAddress(isAddress ? star.id : "");
   const fleet = fleets.get(star.id);
   const expansion = expansions.get(star.id);
-  const coverage = expansion?.coverage;
-  const list = transfersOf(structure, weights.passes, star.id);
-  const partners = new Set(list.map((t) => (t.from === star.id ? t.to : t.from)));
-  const withCentre = star.id === focus ? [] : list.filter((t) => t.from === focus || t.to === focus);
-  const others = structure.stars.filter(
-    (other) => other.hub && other.id !== star.id && other.id !== focus && partners.has(other.id),
-  );
+  const partners = dealingsOf(structure, weights, star.id).length;
 
   return (
     <>
@@ -165,29 +165,29 @@ function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorPro
 
       {isAddress && (
         <div className={s.actions}>
-          {star.id !== focus &&
+          {!isCentre &&
             (star.hub ? (
               <Button small onClick={() => session.close(star.id)}>
                 Collapse
               </Button>
             ) : (
               <Button small disabled={expansion?.state === "loading"} onClick={() => void session.open(star.id)}>
-                {expansion?.state === "loading" ? `Reading ${formatCount(expansion.read)}` : "Expand"}
+                {expansion?.state === "loading" ? "Reading" : "Expand"}
               </Button>
             ))}
-          {star.id !== focus && (
+          {!isCentre && (
             <Button small onClick={() => onCentre(star.id)}>
               Make centre
             </Button>
           )}
           <Link to="/address/$address" params={{ address: star.id }} className={buttonClass(true)}>
-            Open address
+            Open<span className={s.spare}> address</span>
           </Link>
         </div>
       )}
       {expansion?.state === "error" && (
         <p className={s.problem} role="alert">
-          Could not read its transactions: {String((expansion.error as Error)?.message ?? expansion.error)}{" "}
+          Could not read its transactions: {reasonOf(expansion.error)}{" "}
           <button type="button" className={s.inline} onClick={() => void session.retry(star.id)}>
             Try again
           </button>
@@ -195,11 +195,18 @@ function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorPro
       )}
 
       <div className={s.scroll}>
+        {star.busy && (
+          <p className={s.note}>
+            {busyLine(star)}. The money of many people mixes in an address like that, so the map does not go on from it
+            unless you expand it.
+          </p>
+        )}
+        {!isCentre && isAddress && <Trail {...{ session, snapshot, star, onGoTo }} />}
         <dl className={s.facts}>
           {isAddress && (
             <Fact label="Balance" big>
-              {summary.data ? (
-                <Amount value={summary.data.balance} />
+              {summary.data || star.balance !== null ? (
+                <Amount value={summary.data?.balance ?? star.balance!} />
               ) : summary.isError ? (
                 "Unknown"
               ) : (
@@ -209,12 +216,14 @@ function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorPro
           )}
           <Fact label={star.id === PROTOCOL ? "Paid out here" : "Received here"}>
             <span className={s.in}>
+              <Mark {...weight} />
               <Amount value={star.id === PROTOCOL ? weight.sent : weight.received} />
             </span>
           </Fact>
           {star.id !== PROTOCOL && (
             <Fact label="Sent here">
               <span className={s.out}>
+                <Mark {...weight} />
                 <Amount value={weight.sent} />
               </span>
             </Fact>
@@ -224,7 +233,7 @@ function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorPro
         <p className={s.note}>
           {weight.count === 0
             ? "Nothing on this map in this time window."
-            : `${plural(weight.count, "transfer")} with ${plural(partners.size, "other")}, ${formatRange(weight.first, weight.last)}.`}
+            : `${plural(weight.count, "transfer")} with ${plural(partners, "other")}, ${formatRange(weight.first, weight.last)}.`}
         </p>
 
         {fleet && fleetSize(fleet) > 0 && (
@@ -241,110 +250,215 @@ function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorPro
           </section>
         )}
 
-        {withCentre.length > 0 && <WithCentre list={withCentre} star={star.id} />}
-
-        {others.length > 0 && (
-          <section className={s.part}>
-            <h3 className={s.caption}>Also deals with</h3>
-            <p className={s.chips}>
-              {others.map((other) => (
-                <button key={other.id} type="button" className={s.inline} onClick={() => onGoTo(other.id)}>
-                  {nameOf(snapshot, other.id)}
-                </button>
-              ))}
-            </p>
-          </section>
-        )}
-
-        <Transfers list={list} from={star.id} snapshot={snapshot} onGoTo={onGoTo} />
-
-        {coverage && star.hub && (
-          <p className={s.note}>
-            {coverage.complete
-              ? `All ${plural(coverage.read, "transaction")} read.`
-              : `Read the latest ${formatCount(coverage.read)}${coverage.total && !coverage.apart ? ` of ${formatCount(coverage.total)}` : ""} transactions, back to ${coverage.oldest ? formatDate(coverage.oldest) : "the start"}.`}{" "}
-            {coverage.rewards.count > 0 &&
-              `${coverage.apart && !coverage.allRewards ? "Latest " : ""}${plural(coverage.rewards.count, "block reward")} (${formatFlux(coverage.rewards.value)} FLUX). `}
-            {coverage.unattributed.count > 0 &&
-              `${plural(coverage.unattributed.count, "transaction")} show no other side, such as payments to itself. `}
-            {!coverage.complete && (
-              <button
-                type="button"
-                className={s.inline}
-                disabled={expansion?.state === "loading"}
-                onClick={() => void session.readOlder(star.id)}
-              >
-                {expansion?.state === "loading" ? "Reading" : "Read older"}
-              </button>
-            )}
-          </p>
-        )}
+        <Ties snapshot={snapshot} star={star} onGoTo={onGoTo} />
+        <Transfers {...{ snapshot, onGoTo }} from={star.id} />
+        {isAddress && <ReadSoFar session={session} snapshot={snapshot} star={star} />}
       </div>
     </>
   );
 }
 
-function WithCentre({ list, star }: { list: Transfer[]; star: string }) {
-  const received = list.filter((t) => t.to === star).reduce((sum, t) => sum + t.value, 0n);
-  const sent = list.filter((t) => t.from === star).reduce((sum, t) => sum + t.value, 0n);
+/**
+ * The way the money took between a star and the centre, one step per hop. It is written in the order the money
+ * ran, so it reads downwards: from a payer to the centre, or from the centre to whoever was paid. The colours are
+ * those of the map, which take the point of view of the star.
+ */
+function Trail({ session, snapshot, star, onGoTo }: Omit<InspectorProps, "onCentre"> & { star: Star }) {
+  const { structure, weights, focus } = snapshot;
+  const legs = legsOf(structure, weights, star.id);
+  if (legs.length === 0) return null;
+  const inward = legs.at(-1)!.inward;
+  const steps = inward ? legs : legs.toReversed();
+  const least = narrowest(legs);
+  const stop = (id: string) => (
+    <li key={id} className={cx(s.stop, id === focus && s.stopCentre)}>
+      {id === star.id ? (
+        <span className={s.stopHere}>This address</span>
+      ) : id === focus ? (
+        <button type="button" className={s.inline} onClick={() => onGoTo(id)}>
+          The centre
+        </button>
+      ) : (
+        <StarLink snapshot={snapshot} id={id} onGoTo={onGoTo} />
+      )}
+    </li>
+  );
   return (
     <section className={s.part}>
-      <h3 className={s.caption}>With the centre</h3>
-      <dl className={s.facts}>
-        {received > 0n && (
-          <Fact label="It paid this address">
-            <span className={s.in}>
-              <Amount value={received} />
-            </span>
-          </Fact>
-        )}
-        {sent > 0n && (
-          <Fact label="It was paid">
-            <span className={s.out}>
-              <Amount value={sent} />
-            </span>
-          </Fact>
-        )}
-      </dl>
+      <h3 className={s.caption}>{legs.length > 1 ? "Trail to the centre" : "With the centre"}</h3>
+      <ol className={s.trail}>
+        {stop(inward ? star.id : focus)}
+        {steps.map((leg) => [
+          <li
+            key={`${leg.outer}|${leg.inner}`}
+            className={cx(s.leg, leg.inward ? s.out : s.in, leg.inward !== inward && s.legUp)}
+          >
+            <Step leg={leg} onOpen={() => session.select({ type: "link", a: leg.outer, b: leg.inner })} />
+          </li>,
+          stop(inward ? leg.inner : leg.outer),
+        ])}
+      </ol>
+      {least !== null && least > 0n && (
+        <p className={s.note}>
+          The narrowest step lets at most <Amount value={least} decimals={2} /> through.
+        </p>
+      )}
     </section>
+  );
+}
+
+function Step({ leg, onOpen }: { leg: Leg; onOpen: () => void }) {
+  if (leg.count === 0)
+    return <span className={s.faint}>{leg.open ? "Dates not read" : "Not in this time window"}</span>;
+  return (
+    <>
+      <span className={s.legAmount}>
+        <Mark {...leg} />
+        <Amount value={leg.value} decimals={2} />
+      </span>
+      <button type="button" className={s.legWhen} title="See the payments between the two" onClick={onOpen}>
+        {plural(leg.count, "transfer")}, {formatRange(leg.first, leg.last)}
+      </button>
+      {leg.back > 0n && (
+        <span className={s.faint}>
+          <Amount value={leg.back} decimals={2} /> came back
+        </span>
+      )}
+    </>
+  );
+}
+
+const FIRST_TIES = 8;
+
+/** With whom on the map a star deals: what came in on the left, what went out on the right, like on the map. */
+function Ties({ snapshot, star, onGoTo }: Omit<InspectorProps, "onCentre" | "session"> & { star: Star }) {
+  const [all, setAll] = useState(false);
+  const dealings = dealingsOf(snapshot.structure, snapshot.weights, star.id);
+  // One tie is told by the trail already.
+  if (dealings.length < 2) return null;
+  return (
+    <section className={s.part}>
+      <table className={s.ties}>
+        <caption>
+          <span className={s.caption}>Deals with</span>
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="sr-only">Address</span>
+            </th>
+            <th scope="col">Received</th>
+            <th scope="col">Sent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {dealings.slice(0, all ? undefined : FIRST_TIES).map((dealing) => (
+            <tr key={dealing.id}>
+              <th scope="row">
+                <StarLink snapshot={snapshot} id={dealing.id} onGoTo={onGoTo} />
+              </th>
+              <td className={s.in}>
+                {dealing.received > 0n && <Amount value={dealing.received} compact unit={false} />}
+              </td>
+              <td className={s.out}>{dealing.sent > 0n && <Amount value={dealing.sent} compact unit={false} />}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!all && dealings.length > FIRST_TIES && (
+        <button type="button" className={s.inline} onClick={() => setAll(true)}>
+          Show all {formatCount(dealings.length)}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** How much of an address is known, and a way to know more. */
+function ReadSoFar({ session, snapshot, star }: Pick<InspectorProps, "session" | "snapshot"> & { star: Star }) {
+  const { structure, weights, expansions } = snapshot;
+  const { state, coverage } = expansions.get(star.id) ?? {};
+  const read = (label: string) => (
+    <button
+      type="button"
+      className={s.inline}
+      disabled={state === "loading"}
+      onClick={() => void session.readOlder(star.id)}
+    >
+      {state === "loading" ? "Reading" : label}
+    </button>
+  );
+  const circle = star.circle && <p className={s.note}>{circleLine(star)}.</p>;
+  if (!coverage) {
+    const known = weights.stars[structure.indexOf.get(star.id)!]!.count;
+    const listed = transfersOf(structure, weights.passes, star.id).length;
+    return (
+      <>
+        {circle}
+        {known > listed && (
+          <p className={s.note}>
+            {listed === 0
+              ? "Its single transactions have not been read, only sums are known."
+              : `The other ${plural(known - listed, "transfer")} are known only as sums.`}{" "}
+            {read("Read its transactions")}
+          </p>
+        )}
+      </>
+    );
+  }
+  const { complete, total, apart, oldest, rewards, allRewards, unattributed } = coverage;
+  return (
+    <>
+      {circle}
+      <p className={s.note}>
+        {complete
+          ? `All ${plural(coverage.read, "transaction")} read.`
+          : `Read the latest ${formatCount(coverage.read)}${total && !apart ? ` of ${formatCount(total)}` : ""} transactions, back to ${oldest ? formatDate(oldest) : "the start"}.`}{" "}
+        {rewards.count > 0 &&
+          `${apart && !allRewards ? "Latest " : ""}${plural(rewards.count, "block reward")} (${formatFlux(rewards.value)} FLUX). `}
+        {unattributed.count > 0 &&
+          `${plural(unattributed.count, "transaction")} show no other side, such as payments to itself. `}
+        {!complete && read("Read older")}
+      </p>
+    </>
   );
 }
 
 function LinkDetails({ snapshot, a, b, onGoTo }: InspectorProps & { a: string; b: string }) {
   const { structure, weights } = snapshot;
-  const list = transfersOf(structure, weights.passes, a, b);
-  const starOf = (id: string) => structure.foldOf.get(id) ?? id;
-  const paid = list.filter((t) => starOf(t.from) === a).reduce((sum, t) => sum + t.value, 0n);
-  const back = list.filter((t) => starOf(t.from) === b).reduce((sum, t) => sum + t.value, 0n);
+  const dealing = dealingWith(structure, weights, a, b);
+  const listed = transfersOf(structure, weights.passes, a, b).length;
   return (
     <>
       <div className={s.pair}>
         {[a, b].map((id) => (
-          <button key={id} type="button" className={cx("mono", s.inline)} onClick={() => onGoTo(id)}>
-            <StarName snapshot={snapshot} id={id} />
-          </button>
+          <StarLink key={id} snapshot={snapshot} id={id} onGoTo={onGoTo} />
         ))}
       </div>
       <div className={s.scroll}>
         <dl className={s.facts}>
           <Fact name label={`${nameOf(snapshot, a)} paid`}>
             <span className={s.out}>
-              <Amount value={paid} />
+              <Mark {...dealing} />
+              <Amount value={dealing.sent} />
             </span>
           </Fact>
           <Fact name label={`${nameOf(snapshot, b)} paid`}>
             <span className={s.in}>
-              <Amount value={back} />
+              <Mark {...dealing} />
+              <Amount value={dealing.received} />
             </span>
           </Fact>
         </dl>
-        <Balance received={back} sent={paid} />
+        <Balance received={dealing.received} sent={dealing.sent} />
         <p className={s.note}>
-          {list.length === 0
+          {dealing.count === 0
             ? "Nothing between them in this time window."
-            : `${plural(list.length, "transfer")}, ${formatRange(list.at(-1)!.time, list[0]!.time)}.`}
+            : `${plural(dealing.count, "transfer")}, ${formatRange(dealing.first, dealing.last)}.`}
+          {dealing.count > listed &&
+            ` ${listed === 0 ? "They are" : `${formatCount(dealing.count - listed)} of them are`} known only as a sum. Expand one of the two to read its transactions.`}
         </p>
-        <Transfers list={list} from={a} snapshot={snapshot} onGoTo={onGoTo} />
+        <Transfers {...{ snapshot, onGoTo }} from={a} with={b} />
       </div>
     </>
   );
@@ -354,12 +468,16 @@ function FoldDetails({ session, snapshot, star, onGoTo }: InspectorProps & { sta
   const { structure, weights } = snapshot;
   const weight = weights.stars[structure.indexOf.get(star.id)!]!;
   const inside = new Set(star.members);
-  const moved = new Map<string, { value: bigint; estimated: boolean }>();
-  for (const p of payments(structure, weights.passes)) {
-    const member = inside.has(p.from) ? p.from : inside.has(p.to) ? p.to : null;
+  const moved = new Map<string, { value: bigint; open: boolean; estimated: boolean }>();
+  for (const { from, to, value, open, estimated } of payments(structure, weights)) {
+    const member = inside.has(from) ? from : inside.has(to) ? to : null;
     if (!member) continue;
-    const entry = moved.get(member) ?? { value: 0n, estimated: false };
-    moved.set(member, { value: entry.value + p.value, estimated: entry.estimated || p.estimated });
+    const sum = moved.get(member) ?? { value: 0n, open: false, estimated: false };
+    moved.set(member, {
+      value: sum.value + value,
+      open: sum.open || open,
+      estimated: sum.estimated || estimated,
+    });
   }
   const rows = [...moved].sort(([, x], [, y]) => (y.value > x.value ? 1 : -1));
   const senders = star.id.startsWith("fold:in");
@@ -380,18 +498,19 @@ function FoldDetails({ session, snapshot, star, onGoTo }: InspectorProps & { sta
       <div className={s.scroll}>
         <dl className={s.facts}>
           <Fact label="Moved in total">
+            <Mark {...weight} />
             <Amount value={weight.received + weight.sent} />
           </Fact>
         </dl>
         <ul className={s.members}>
-          {rows.slice(0, 120).map(([address, entry]) => (
+          {rows.slice(0, 120).map(([address, sum]) => (
             <li key={address}>
               <button type="button" className={cx("mono", s.inline)} onClick={() => onGoTo(address)}>
                 {shortAddress(address)}
               </button>
               <span className="num">
-                {entry.estimated && <Estimate />}
-                {formatFlux(entry.value)}
+                <Mark {...sum} />
+                {formatFlux(sum.value)}
               </span>
             </li>
           ))}
@@ -402,66 +521,68 @@ function FoldDetails({ session, snapshot, star, onGoTo }: InspectorProps & { sta
   );
 }
 
-export function Estimate() {
+/** What keeps an amount from being exact. */
+export function Mark({ open, estimated }: { open?: boolean; estimated: boolean }) {
+  if (!open && !estimated) return null;
+  const why = open
+    ? "At least this much: some of its payments moved on dates that were not read"
+    : "An estimate: several addresses share a transaction, so its amount is split between them";
   return (
-    <abbr
-      className={s.estimate}
-      title="An estimate: the transaction paid several addresses, so its amount is split evenly"
-    >
-      ≈
+    <abbr className={s.estimate} title={why}>
+      {open ? "≥" : "≈"}
     </abbr>
   );
 }
 
 const FIRST_ROWS = 30;
 
+/** The single transactions of a star, or between two, as far as they were read. */
 function Transfers({
-  list,
   from,
+  with: other,
   snapshot,
   onGoTo,
 }: {
-  list: Transfer[];
   /** whose side the arrows take */
   from: string;
+  with?: string;
   snapshot: Snapshot;
   onGoTo: (id: string) => void;
 }) {
   const [shown, setShown] = useState(FIRST_ROWS);
+  const { structure, weights } = snapshot;
+  const list = transfersOf(structure, weights.passes, from, other);
   if (list.length === 0) return null;
-  const starOf = (id: string) => snapshot.structure.foldOf.get(id) ?? id;
+  const row = (t: Transfer) => {
+    const out = (structure.foldOf.get(t.from) ?? t.from) === from;
+    const partner = out ? t.to : t.from;
+    return (
+      <li key={`${t.txid}${t.from}${t.to}`}>
+        <span className={out ? s.out : s.in} title={out ? "Sent" : "Received"}>
+          {out ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
+          <span className="sr-only">{out ? "Sent" : "Received"}</span>
+        </span>
+        <span className={cx("num", s.moved)}>
+          <Mark estimated={t.estimated} />
+          {formatFlux(t.value)}
+        </span>
+        {partner === PROTOCOL || partner === SHIELDED ? (
+          <span className={s.faint}>{nameOf(snapshot, partner)}</span>
+        ) : (
+          <button type="button" className={cx("mono", s.inline, s.clip)} onClick={() => onGoTo(partner)}>
+            {addressLabel(partner) ?? shortAddress(partner)}
+          </button>
+        )}
+        <Link to="/tx/$txid" params={{ txid: t.txid }} className={s.when} title="Open the transaction">
+          <TimeAgo time={t.time} />
+        </Link>
+      </li>
+    );
+  };
   return (
     <section className={s.part}>
       <h3 className={s.caption}>Transfers</h3>
-      <ul className={s.transfers}>
-        {list.slice(0, shown).map((t) => {
-          const out = t.from === from || starOf(t.from) === from;
-          const other = out ? t.to : t.from;
-          const special = other === PROTOCOL || other === SHIELDED;
-          return (
-            <li key={`${t.txid}${t.from}${t.to}`}>
-              <span className={out ? s.out : s.in} title={out ? "Sent" : "Received"}>
-                {out ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
-                <span className="sr-only">{out ? "Sent" : "Received"}</span>
-              </span>
-              <span className={cx("num", s.moved)}>
-                {t.estimated && <Estimate />}
-                {formatFlux(t.value)}
-              </span>
-              {special ? (
-                <span className={s.faint}>{nameOf(snapshot, other)}</span>
-              ) : (
-                <button type="button" className={cx("mono", s.inline, s.clip)} onClick={() => onGoTo(other)}>
-                  {addressLabel(other) ?? shortAddress(other)}
-                </button>
-              )}
-              <Link to="/tx/$txid" params={{ txid: t.txid }} className={s.when} title="Open the transaction">
-                <TimeAgo time={t.time} />
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      <ul className={s.transfers}>{list.slice(0, shown).map(row)}</ul>
       {list.length > shown && (
         <button type="button" className={s.inline} onClick={() => setShown((n) => n + 100)}>
           Show {formatCount(Math.min(100, list.length - shown))} more of {formatCount(list.length)}

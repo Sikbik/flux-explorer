@@ -18,14 +18,18 @@ const noNodes = (): Fleet => ({ cumulus: 0, nimbus: 0, stratus: 0 });
 
 export const fleetSize = (fleet: Fleet | undefined) => (fleet ? fleet.cumulus + fleet.nimbus + fleet.stratus : 0);
 
+/** Everything gets smaller with each hop, so what is near the centre stands out and the crowd further out is calm. */
+const SIZES = [1, 1, 0.8, 0.66, 0.56];
+export const sizeAt = (hop: number) => SIZES[Math.min(hop, SIZES.length - 1)]!;
+
 /** Radius of a star, in map units (CSS pixels at zoom 1). Compressed, so small amounts stay visible. */
-export function starRadius(star: Pick<Star, "kind" | "hub" | "home">, flux: number, most: number): number {
+export function starRadius(star: Pick<Star, "kind" | "hub" | "hop">, flux: number, most: number): number {
   if (star.kind === "protocol") return 17;
   if (star.kind === "shielded") return 14;
-  if (star.kind === "fold") return 14;
+  if (star.kind === "fold") return 14 * sizeAt(star.hop);
   const size = 4.6 + 13 * Math.min(1, flux / Math.max(most, 1e-9)) ** 0.36;
-  if (star.home === null) return Math.max(18, size);
-  return star.hub ? Math.max(11.5, size) : size;
+  if (star.hop === 0) return Math.max(18, size);
+  return (star.hub ? Math.max(11.5, size) : size) * sizeAt(star.hop);
 }
 
 /** Width of a flow, in the same units. */
@@ -36,15 +40,20 @@ export const ORBITS = ["stratus", "nimbus", "cumulus"] as const;
 /** Moons drawn per orbit; a fleet with more says so in words. */
 export const MOONS_PER_ORBIT = 24;
 
-/** Radius of each occupied orbit, in map units. */
-export function orbitRadii(fleet: Fleet, radius: number): { tier: (typeof ORBITS)[number]; radius: number }[] {
-  return ORBITS.filter((tier) => fleet[tier] > 0).map((tier, i) => ({ tier, radius: radius + 8.5 + i * 6.5 }));
+/** Radius of each occupied orbit, in map units. `size` is that of the star's hop. */
+export function orbitRadii(
+  fleet: Fleet,
+  radius: number,
+  size = 1,
+): { tier: (typeof ORBITS)[number]; radius: number }[] {
+  return ORBITS.filter((tier) => fleet[tier] > 0).map((tier, i) => ({ tier, radius: radius + (8.5 + i * 6.5) * size }));
 }
 
 /** Room a star needs on the map, its moons included. */
-export function footprint(radius: number, fleet: Fleet | undefined): number {
-  const orbits = fleet ? orbitRadii(fleet, radius) : [];
-  return orbits.length > 0 ? orbits.at(-1)!.radius + 3 : radius;
+export function footprint(radius: number, fleet: Fleet | undefined, size = 1): number {
+  let orbits = 0;
+  if (fleet) for (const tier of ORBITS) if (fleet[tier] > 0) orbits++;
+  return orbits > 0 ? radius + (8.5 + (orbits - 1) * 6.5 + 3) * size : radius;
 }
 
 /** 1 for the newest activity on the map, falling towards 0 for the oldest. */

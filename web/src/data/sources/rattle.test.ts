@@ -292,6 +292,22 @@ describe("recorded answers", () => {
     await source.addressCounterparties(FUND, { txs: 5_000, limit: 500 }).catch(() => {});
     expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/counterparties?txs=1000&limit=100`);
   });
+
+  it("show the addresses around one, several steps at once", async () => {
+    const middle = named(recorded.graph);
+    const graph = await source.addressGraph(middle, { hops: 2, fanout: 2, direction: "both" });
+    expect(graph).toEqual(recorded.graph.answer);
+    expect(graph.nodes.map(({ hop, counterparties, expanded }) => [hop, counterparties, expanded])).toEqual([
+      [0, 13, true],
+      [1, 1, true],
+      // An exchange, which would bring everybody
+      [1, 24_406, false],
+    ]);
+    // Two that dealt both ways have an edge for each.
+    expect(graph.edges.filter(({ from, to }) => [from, to].includes(graph.nodes[1]!.address))).toHaveLength(2);
+    await source.addressGraph(FUND, { hops: 9, fanout: 500 }).catch(() => {});
+    expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/graph?hops=4&fanout=50`);
+  });
 });
 
 describe("wrong answers", () => {

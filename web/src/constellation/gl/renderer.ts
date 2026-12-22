@@ -2,14 +2,14 @@
 import type { Palette, Rgb } from "../palette";
 import { cloudNoise, NOISE_SIZE } from "./noise";
 import { Instances, Program, Table } from "./program";
-import { ARROW, DUST, FILAMENT, FILAMENT_STEPS, MOON, RING, SKY, SPARK, STAR } from "./shaders";
+import { ARROW, DUST, FILAMENT, FILAMENT_STEPS, MOON, ORBIT, ORBIT_STEPS, RING, SKY, SPARK, STAR } from "./shaders";
 
 /** Floats per row in the star and flow tables, and per moving part. */
 export const STAR_FLOATS = 16;
 export const FLOW_FLOATS = 12;
 export const SPARK_FLOATS = 6;
-export const MOON_FLOATS = 10;
 export const RING_FLOATS = 12;
+export const ORBIT_FLOATS = 12;
 const DUST_GRAINS = 900;
 
 export interface Frame {
@@ -24,6 +24,12 @@ export interface Frame {
   starCount: number;
   flows: Float32Array;
   flowCount: number;
+  /** changes when the two tables do, and how many seconds ago that was */
+  version: number;
+  since: number;
+  /** halves of the orbits around the centre */
+  orbits: Float32Array;
+  orbitCount: number;
   /** transactions in flight during the replay */
   comets: Float32Array;
   cometCount: number;
@@ -109,8 +115,8 @@ export class Renderer {
     const scale = camera.zoom * dpr;
     const body = bodyScale(camera.zoom) * dpr;
 
-    parts.stars.fill(0, frame.stars, frame.starCount);
-    parts.flows.fill(1, frame.flows, frame.flowCount);
+    parts.stars.bind(0, frame.stars, frame.starCount, frame.version);
+    parts.flows.bind(1, frame.flows, frame.flowCount, frame.version);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, parts.noise);
 
@@ -147,24 +153,32 @@ export class Renderer {
     tint(world(parts.grains).set("uStill", still), "uTint", palette.blue300);
     gl.drawArrays(gl.POINTS, 0, DUST_GRAINS);
 
+    if (frame.orbitCount > 0) {
+      parts.orbits.fill(frame.orbits, frame.orbitCount, frame.orbitCount * ORBIT_FLOATS);
+      parts.orbits.bind();
+      tint(world(parts.orbit), "uTint", palette.blue400);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (ORBIT_STEPS + 1) * 2, frame.orbitCount);
+    }
+
     if (frame.flowCount > 0) {
       gl.bindVertexArray(parts.bare);
       world(parts.filament);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (FILAMENT_STEPS + 1) * 2, frame.flowCount);
       if (frame.ambient > 0.01 && parts.streams.count > 0) {
         parts.streams.bind();
-        world(parts.spark).set("uAmbient", frame.ambient);
+        world(parts.spark).set("uAmbient", frame.ambient).set("uSince", frame.since);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, parts.streams.count);
       }
       gl.bindVertexArray(parts.bare);
-      const arrow = world(parts.arrow);
-      // At the receiving end, and once more half way when nothing else shows the direction.
-      for (const at of frame.arrows > 0.01 ? [1, 0.5] : [1]) {
-        arrow.set("uArrow", at, frame.arrows);
+      const arrow = world(parts.arrow).set("uArrow", 1, frame.arrows);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.flowCount);
+      if (frame.arrows > 0.01) {
+        // Once more half way, when nothing else shows the direction.
+        arrow.set("uArrow", 0.5, frame.arrows);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.flowCount);
       }
       if (frame.cometCount > 0) {
-        parts.comets.fill(frame.comets.subarray(0, frame.cometCount * SPARK_FLOATS), frame.cometCount);
+        parts.comets.fill(frame.comets, frame.cometCount, frame.cometCount * SPARK_FLOATS);
         parts.comets.bind();
         world(parts.spark).set("uAmbient", 0);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.cometCount);
@@ -172,7 +186,7 @@ export class Renderer {
     }
 
     if (frame.ringCount > 0) {
-      parts.rings.fill(frame.rings.subarray(0, frame.ringCount * RING_FLOATS), frame.ringCount);
+      parts.rings.fill(frame.rings, frame.ringCount, frame.ringCount * RING_FLOATS);
       parts.rings.bind();
       world(parts.ring);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.ringCount);
@@ -228,6 +242,7 @@ export class Renderer {
       arrow: new Program(gl, ARROW),
       moon: new Program(gl, MOON),
       ring: new Program(gl, RING),
+      orbit: new Program(gl, ORBIT),
       star: new Program(gl, STAR),
       stars: new Table(gl, STAR_FLOATS / 4),
       flows: new Table(gl, FLOW_FLOATS / 4),
@@ -238,6 +253,7 @@ export class Renderer {
       comets: new Instances(gl, [4, 2]),
       moons: new Instances(gl, [4, 4, 2]),
       rings: new Instances(gl, [4, 4, 4]),
+      orbits: new Instances(gl, [4, 4, 4]),
     };
   }
 }
@@ -250,6 +266,7 @@ interface Parts {
   arrow: Program;
   moon: Program;
   ring: Program;
+  orbit: Program;
   star: Program;
   stars: Table;
   flows: Table;
@@ -261,4 +278,5 @@ interface Parts {
   comets: Instances;
   moons: Instances;
   rings: Instances;
+  orbits: Instances;
 }

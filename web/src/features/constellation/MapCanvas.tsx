@@ -6,11 +6,11 @@ import { same, type Target } from "@/constellation/scene";
 import type { Session, Snapshot } from "@/constellation/session";
 import type { Signal } from "@/constellation/signal";
 import { Stage } from "@/constellation/stage";
-import { transfersOf } from "@/constellation/structure";
+import { dealingWith } from "@/constellation/structure";
 import { useDocumentVisible, useOnScreen, useReducedMotion } from "@/lib/hooks";
 import { cx } from "@/ui/primitives";
 import s from "./map.module.css";
-import { amount, describeStar, nameOf, plural } from "./words";
+import { amount, describeStar, formatRange, mark, nameOf, plural, starOf, trailLine } from "./words";
 
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
@@ -23,6 +23,8 @@ interface Hover {
   target: Target;
   x: number;
   y: number;
+  /** it is above the centre, so its trail runs down from it */
+  above: boolean;
 }
 
 export function MapCanvas({
@@ -74,10 +76,14 @@ export function MapCanvas({
         insets: initial.current.insets,
         labels: window.innerWidth < 720 ? 26 : 64,
         frame: true,
-        onHover: (target, at) => setHover(target ? { target, x: at.x, y: at.y } : null),
+        onHover: (target, { x, y }) => {
+          const { focus } = created.scene;
+          const above = focus !== undefined && y < created.camera.toScreen(focus).y;
+          setHover(target ? { target, x, y, above } : null);
+        },
         onSelect: (target) => session.select(target),
         onOpen: (id) => {
-          const star = session.getSnapshot().structure.stars[session.getSnapshot().structure.indexOf.get(id) ?? -1];
+          const star = starOf(session.getSnapshot(), id);
           if (star?.kind === "fold") session.unfold(id);
           else if (star?.kind === "address") void session.open(id);
         },
@@ -120,14 +126,16 @@ export function MapCanvas({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!stage || event.metaKey || event.ctrlKey || event.altKey) return;
     const arrow = ARROWS[event.key];
-    const star = selected ? snapshot.structure.stars[snapshot.structure.indexOf.get(selected) ?? -1] : undefined;
-    if (arrow) {
-      const next = selected ? stage.neighbour(selected, ...arrow) : snapshot.focus;
-      if (next) {
-        session.select({ type: "star", id: next });
-        stage.nudge(next);
-      }
-    } else if (event.key === "Enter" && star) {
+    const star = selected ? starOf(snapshot, selected) : undefined;
+    const move = (id: string | null) => {
+      if (!id) return;
+      session.select({ type: "star", id });
+      stage.nudge(id);
+    };
+    if (arrow) move(selected ? stage.neighbour(selected, ...arrow) : snapshot.focus);
+    else if (event.key === "t") move(star?.home ?? null);
+    else if (/^[1-4]$/.test(event.key)) session.setTrace({ hops: Number(event.key) });
+    else if (event.key === "Enter" && star) {
       if (star.kind === "fold") session.unfold(star.id);
       else if (star.kind === "address") void session.open(star.id);
     } else if (event.key === "c" && star?.kind === "address") onCentre(star.id);
@@ -154,11 +162,16 @@ export function MapCanvas({
         onKeyDown={onKeyDown}
       />
       <p id={help} className="sr-only">
-        Arrow keys move between stars. Enter expands a star, C makes it the centre, O opens its address page, plus and
-        minus zoom, 0 fits the map, space plays its history. The table lists the same payments.
+        Arrow keys move between stars, T moves along the trail towards the centre. Enter expands a star, C makes it the
+        centre, O opens its address page. 1 to 4 set how many hops to follow, plus and minus zoom, 0 fits the map, space
+        plays its history. The table lists the same payments.
       </p>
       <p className="sr-only" aria-live="polite">
-        {selected ? [nameOf(snapshot, selected), ...describeStar(snapshot, selected)].join(". ") : ""}
+        {selected
+          ? [nameOf(snapshot, selected), ...describeStar(snapshot, selected), trailLine(snapshot, selected)]
+              .filter(Boolean)
+              .join(". ")
+          : ""}
       </p>
       {hover && !hidden && !same(hover.target, snapshot.selection) && (
         <Tooltip hover={hover} snapshot={snapshot} width={stage?.camera.width ?? 0} />
@@ -168,32 +181,34 @@ export function MapCanvas({
 }
 
 function Tooltip({ hover, snapshot, width }: { hover: Hover; snapshot: Snapshot; width: number }) {
-  const { target, x, y } = hover;
+  const { target, x, y, above } = hover;
   let title: ReactNode;
   let lines: string[];
   if (target.type === "star") {
     title = nameOf(snapshot, target.id);
     lines = describeStar(snapshot, target.id);
   } else {
-    const between = transfersOf(snapshot.structure, snapshot.weights.passes, target.a, target.b);
-    if (between.length === 0) return null;
-    const { indexOf, stars, foldOf } = snapshot.structure;
-    if (!indexOf.has(target.a) || !indexOf.has(target.b)) return null;
-    const a = stars[indexOf.get(target.a)!]!;
-    const paid = between.filter((t) => (foldOf.get(t.from) ?? t.from) === a.id).reduce((sum, t) => sum + t.value, 0n);
-    const back = between.reduce((sum, t) => sum + t.value, 0n) - paid;
-    const nameA = nameOf(snapshot, target.a);
-    const nameB = nameOf(snapshot, target.b);
+    const { a, b } = target;
+    const { indexOf } = snapshot.structure;
+    if (!indexOf.has(a) || !indexOf.has(b)) return null;
+    const dealing = dealingWith(snapshot.structure, snapshot.weights, a, b);
+    if (dealing.count === 0 && !dealing.open) return null;
+    const nameA = nameOf(snapshot, a);
+    const nameB = nameOf(snapshot, b);
     title = `${nameA} and ${nameB}`;
     lines = [
-      ...(paid > 0n ? [`${nameA} paid ${amount(paid)}`] : []),
-      ...(back > 0n ? [`${nameB} paid ${amount(back)}`] : []),
-      `In ${plural(between.length, "transfer")}`,
+      ...(dealing.sent > 0n ? [`${nameA} paid ${mark(dealing)}${amount(dealing.sent)}`] : []),
+      ...(dealing.received > 0n ? [`${nameB} paid ${mark(dealing)}${amount(dealing.received)}`] : []),
+      dealing.count > 0
+        ? `In ${plural(dealing.count, "transfer")}, ${formatRange(dealing.first, dealing.last)}`
+        : "May have dealt in this time window",
     ];
   }
-  const flip = x > width - 280;
+  // It opens away from the centre, so it does not cover the trail that leads there.
+  const aside = x > width - 280 ? "calc(-100% - 16px)" : "16px";
+  const down = above && y > 130 ? "calc(-100% - 14px)" : "14px";
   return (
-    <div className={s.tooltip} style={{ left: x, top: y, translate: flip ? "calc(-100% - 16px) 14px" : "16px 14px" }}>
+    <div className={s.tooltip} style={{ left: x, top: y, translate: `${aside} ${down}` }}>
       <strong>{title}</strong>
       {lines.map((line) => (
         <span key={line}>{line}</span>

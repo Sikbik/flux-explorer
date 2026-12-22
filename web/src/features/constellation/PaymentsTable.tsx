@@ -6,18 +6,19 @@ import { type Payment, payments } from "@/constellation/structure";
 import { formatDate } from "@/lib/time";
 import { cx, EmptyState } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
-import { Estimate, StarName } from "./Inspector";
+import { Mark, StarName } from "./Inspector";
 import s from "./map.module.css";
 import { plural } from "./words";
 
-type Column = "value" | "count" | "first" | "last";
+type Column = "hop" | "value" | "count" | "first" | "last";
 
-/** `wide` columns are left out on phones, where the amount matters most. */
-const COLUMNS: { id: Column; label: string; wide?: boolean }[] = [
-  { id: "value", label: "FLUX" },
-  { id: "count", label: "Transfers", wide: true },
-  { id: "first", label: "First", wide: true },
-  { id: "last", label: "Latest", wide: true },
+/** The class says how much room the table needs for a column to stay. The amount always does. */
+const COLUMNS: { id: Column; label: string; room?: string }[] = [
+  { id: "hop", label: "Hop", room: s.roomForMore },
+  { id: "value", label: "FLUX", room: s.amount },
+  { id: "count", label: "Transfers", room: s.roomForMost },
+  { id: "first", label: "First", room: s.roomForAll },
+  { id: "last", label: "Latest", room: s.roomForMore },
 ];
 
 const STEP = 100;
@@ -33,7 +34,7 @@ export function PaymentsTable({
 }) {
   const [sort, setSort] = useState<{ by: Column; up: boolean }>({ by: "value", up: false });
   const [shown, setShown] = useState(STEP);
-  const all = payments(snapshot.structure, snapshot.weights.passes);
+  const all = payments(snapshot.structure, snapshot.weights);
   const rows = sorted(all, sort);
   const selected = snapshot.selection?.type === "star" ? snapshot.selection.id : null;
 
@@ -70,7 +71,7 @@ export function PaymentsTable({
                 <th
                   key={column.id}
                   scope="col"
-                  className={cx(table.right, column.wide && s.wideOnly)}
+                  className={cx(table.right, column.room)}
                   aria-sort={sort.by === column.id ? (sort.up ? "ascending" : "descending") : "none"}
                 >
                   <button
@@ -90,13 +91,14 @@ export function PaymentsTable({
               <tr key={`${p.from}>${p.to}`} className={cx((p.from === selected || p.to === selected) && s.rowOn)}>
                 <td>{party(p.from)}</td>
                 <td>{party(p.to)}</td>
-                <td className={table.right}>
-                  {p.estimated && <Estimate />}
+                <td className={cx(table.right, s.roomForMore)}>{p.hop}</td>
+                <td className={cx(table.right, s.amount)}>
+                  <Mark {...p} />
                   {formatFlux(p.value)}
                 </td>
-                <td className={cx(table.right, s.wideOnly)}>{formatCount(p.count)}</td>
-                <td className={cx(table.right, s.wideOnly)}>{formatDate(p.first)}</td>
-                <td className={cx(table.right, s.wideOnly)}>{formatDate(p.last)}</td>
+                <td className={cx(table.right, s.roomForMost)}>{formatCount(p.count)}</td>
+                <td className={cx(table.right, s.roomForAll)}>{p.count > 0 && formatDate(p.first)}</td>
+                <td className={cx(table.right, s.roomForMore)}>{p.count > 0 && formatDate(p.last)}</td>
               </tr>
             ))}
           </tbody>
@@ -113,5 +115,6 @@ export function PaymentsTable({
 
 function sorted(rows: Payment[], { by, up }: { by: Column; up: boolean }): Payment[] {
   const order = (a: Payment, b: Payment) => (a[by] < b[by] ? -1 : a[by] > b[by] ? 1 : 0);
+  // They come largest first, and stay that way among equals.
   return [...rows].sort((a, b) => (up ? order(a, b) : order(b, a)));
 }

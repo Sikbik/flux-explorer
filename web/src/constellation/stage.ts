@@ -4,18 +4,18 @@
  * something changes or money is streaming, and never while hidden.
  */
 
-import { addressLabel } from "@/lib/labels";
-import { Camera, type Insets } from "./camera";
+import { type Box, Camera, type Insets, type View } from "./camera";
 import { drawFrame, type FrameMarks } from "./frame";
 import { bodyScale, type Frame, Renderer, RING_FLOATS } from "./gl/renderer";
 import { attachInput } from "./input";
 import { Labels, type Rect } from "./labels";
 import type { Point } from "./layout";
-import { fleetSize, footprint, orbitRadii } from "./look";
+import { footprint } from "./look";
 import { type Palette, type Rgb, readPalette } from "./palette";
-import { Replay, type ReplayStatus } from "./replay";
-import { Comets, type FlowActor, orbitPlane, pointOnFlow, Scene, type StarActor, type Target } from "./scene";
+import { type Announcement, Replay, type ReplayStatus } from "./replay";
+import { Comets, type FlowActor, Scene, type StarActor, same, type Target } from "./scene";
 import type { Snapshot } from "./session";
+import { trailOf } from "./structure";
 
 export interface StageEvents {
   /** the pointer is on a star or a flow, or on nothing; coordinates in CSS pixels */
@@ -46,6 +46,19 @@ const BLURRIEST = 0.6;
 const LINGER = 2.4;
 const WAVE_SPEED = 430;
 const WAVE_LIFE = 2.4;
+/**
+ * Milliseconds the pointer has to stay on something before the rest of the map steps back. On a map with hundreds
+ * of stars it is always on its way across one, and that should not make the map flicker.
+ */
+const INTENT = { star: 45, link: 120, nothing: 110 };
+/** How many stars under text are as bad as a map of no size at all. */
+const SMALLER = 40;
+/** And how many pixels the map may move aside to free one, so it does not sway while it grows. */
+const ASTRAY = 30;
+/** CSS pixels a chosen star keeps from the edge of the view, for its label. */
+const ROOM = 48;
+/** Pieces of a flow's curve when looking for the one under the pointer. */
+const PIECES = 14;
 const NO_INSETS: Insets = { top: 24, right: 24, bottom: 24, left: 24 };
 
 export interface Picture {
@@ -55,6 +68,12 @@ export interface Picture {
   height: number;
   scale: number;
 }
+
+/** What the ring shader can draw around a star. */
+const Shape = { ellipse: 0, hexagon: 1, corners: 2, dial: 3, dots: 4 } as const;
+type Shape = (typeof Shape)[keyof typeof Shape];
+
+const NONE: readonly Announcement[] = [];
 
 interface Wave {
   x: number;
@@ -81,12 +100,16 @@ export class Stage {
   /** right edge of the chart, easing towards the panel beside it */
   private edge = 0;
   private taken: readonly Rect[] = [];
+  /** the view shows the whole map, whatever its size */
+  private follows = true;
   private readonly detachInput: () => void;
   private readonly resizing: ResizeObserver;
   private rings = new Float32Array(RING_FLOATS * 64);
   private ringCount = 0;
   private readonly waves: Wave[] = [];
   private readonly waveTable = new Float32Array(16);
+  /** the frame handed to the renderer */
+  private readonly shot: Frame;
   private replay: Replay | null = null;
   /** seconds since the replay played to its end; null while it has not */
   private ended: number | null = null;
@@ -100,7 +123,12 @@ export class Stage {
   private paused = false;
   private still: boolean;
   private stirred = true;
+  /** where the view was when the text was last drawn */
+  private readonly drawn = { x: 0, y: 0, zoom: 0, edge: 0 };
   private selectedFor = 0;
+  /** what the pointer is on, before that counts */
+  private pointed: Target | null = null;
+  private intent: ReturnType<typeof setTimeout> | undefined;
   /** what the last click was on */
   private clicked: Target | null = null;
   private ambient = 0;
@@ -133,6 +161,32 @@ export class Stage {
       this.renderer.setMoons(moons, moonCount);
       this.renderer.setStreams(streams, streamCount);
     };
+    const { starTable, flowTable, orbitTable } = this.scene;
+    this.shot = {
+      width: 1,
+      height: 1,
+      dpr: 1,
+      camera: this.camera,
+      time: 0,
+      stars: starTable,
+      starCount: 0,
+      flows: flowTable,
+      flowCount: 0,
+      version: 0,
+      since: 0,
+      orbits: orbitTable,
+      orbitCount: 0,
+      comets: this.comets.table,
+      cometCount: 0,
+      rings: this.rings,
+      ringCount: 0,
+      waves: this.waveTable,
+      heart: { x: 0, y: 0 },
+      ambient: 0,
+      arrows: 0,
+      lattice: 0.11,
+      still: this.still,
+    };
     this.setStill(this.still);
     this.movable = options.movable ?? true;
     this.detachInput = options.interactive === false ? () => {} : attachInput(this.sky, this, this.movable);
@@ -164,18 +218,26 @@ export class Stage {
     if (before?.selection !== snapshot.selection) this.selectedFor = 0;
     this.labels.refresh();
 
-    const placesChanged = before?.places !== snapshot.places;
+    const placesChanged = before?.layout !== snapshot.layout;
     const recentred = before !== null && before.focus !== snapshot.focus;
+    const isNew = new Set(arrivals);
     if (arrivals.length > 0) this.welcome(arrivals);
     if (recentred) {
       const focus = this.scene.focus;
       this.camera.held = false;
       if (focus) this.camera.flyTo(focus.to, Math.max(this.camera.zoom, 0.8), 1.1);
     } else if (placesChanged) {
-      if (!this.camera.held) this.fit(this.fitted ? 1.25 : 0);
-      else {
-        const box = this.scene.bounds((actor) => arrivals.includes(actor));
-        if (box) this.camera.reveal(box, 1.1);
+      if (!this.camera.held) {
+        if (this.follows || !this.fitted) this.fit(this.fitted ? 1.25 : 0);
+        else if (snapshot.selection?.type === "star") this.nudge(snapshot.selection.id);
+      } else {
+        // Someone who holds the view follows what they opened, not the walk.
+        const { selection, structure } = snapshot;
+        const chosen = selection?.type === "star" ? structure.stars[structure.indexOf.get(selection.id) ?? -1] : null;
+        const own = chosen?.hub
+          ? this.scene.bounds((actor) => isNew.has(actor) && actor.star.home === chosen.id)
+          : null;
+        if (own) this.camera.reveal(own, { seconds: 1.1, keep: true });
       }
     }
     this.wake();
@@ -199,20 +261,29 @@ export class Stage {
     this.waves.push({ x: at.x, y: at.y, age: 0, strength });
   }
 
-  /** Says which parts of the canvas panels cover. The view follows, unless `refit` is off or it was moved by hand. */
-  setInsets(insets: Insets, refit = true): void {
+  /**
+   * Says which parts of the canvas panels cover. The view shows the whole map in what is left, unless it was moved
+   * by hand or does not `follow`: then there is only room for a chosen star and its trail.
+   */
+  setInsets(insets: Insets, follow = true): void {
+    this.follows = follow;
     const before = this.camera.insets;
     const moved = (["top", "right", "bottom", "left"] as const).some(
       (side) => Math.abs(before[side] - insets[side]) > 3,
     );
     this.camera.insets = insets;
-    if (moved && refit && !this.camera.held && this.fitted) this.fit(0.6);
+    if (moved && follow && !this.camera.held && this.fitted) this.fit(0.6);
     this.wake();
   }
 
-  /** Areas labels keep out of, CSS pixels. */
+  /** Areas labels keep out of, CSS pixels, and stars too if there is room. */
   setTaken(taken: readonly Rect[]): void {
+    const before = this.taken;
+    const near = (a: Rect, b: Rect) =>
+      Math.abs(a.x0 - b.x0) + Math.abs(a.y0 - b.y0) + Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) < 12;
+    const moved = taken.length !== before.length || taken.some((rect, i) => !near(rect, before[i]!));
     this.taken = taken;
+    if (moved && this.follows && !this.camera.held && this.fitted) this.fit(0.6);
     this.labels.refresh();
     this.wake();
   }
@@ -240,13 +311,58 @@ export class Stage {
 
   /** Frames the whole map, and keeps doing so until the view is moved by hand. */
   fit(seconds = 0.9): void {
-    const box = this.scene.bounds((actor) => !actor.quiet || this.scene.stars.size < 3);
+    const box = this.scene.bounds((actor) => !actor.quiet || this.scene.stars.size < 3, true);
+    const before = this.fitted && !this.camera.held ? this.camera.heading : null;
     this.camera.held = false;
     if (!box) return;
     this.fitted = true;
-    this.camera.fly(this.camera.viewOf(box), this.still ? 0 : seconds);
+    this.camera.fly(this.clearView(box, before), this.still ? 0 : seconds);
     this.labels.refresh();
     this.wake();
+  }
+
+  /**
+   * The view of a box that has the fewest stars under text, without making it much smaller for a few of them, or
+   * moving the centre far from where it was before.
+   */
+  private clearView(box: Box, before: View | null): View {
+    const first = this.camera.viewOf(box);
+    const { x, y } = this.scene.focus?.to ?? first;
+    let best = first;
+    let least = Number.POSITIVE_INFINITY;
+    for (const view of this.camera.viewsOf(box)) {
+      const aside = before
+        ? Math.hypot(
+            (x - view.x) * view.zoom - (x - before.x) * before.zoom,
+            (y - view.y) * view.zoom - (y - before.y) * before.zoom,
+          )
+        : 0;
+      const cost = this.covered(view) + (1 - view.zoom / first.zoom) * SMALLER + aside / ASTRAY;
+      if (cost < least) {
+        best = view;
+        least = cost;
+      }
+      if (least === 0) break;
+    }
+    return best;
+  }
+
+  /** How many stars lie under text in a view. */
+  private covered({ x, y, zoom }: View): number {
+    const { width, height } = this.camera;
+    let count = 0;
+    for (const { index, quiet, to, goal } of this.scene.stars.values()) {
+      if (index < 0 || quiet) continue;
+      const left = (to.x - x) * zoom + width / 2;
+      const top = (to.y - y) * zoom + height / 2;
+      const r = 3 + goal.radius * bodyScale(zoom);
+      for (const { x0, y0, x1, y1 } of this.taken) {
+        if (left <= x0 - r || left >= x1 + r || top <= y0 - r || top >= y1 + r) continue;
+        count++;
+        break;
+      }
+    }
+    return count;
   }
 
   zoomBy(factor: number): void {
@@ -263,13 +379,20 @@ export class Stage {
     this.wake();
   }
 
-  /** Moves the view only when a star is hidden or under a panel. */
+  /**
+   * Moves the view only when a star is hidden or under a panel. Its trail to the centre has to be in view as well,
+   * unless the view was moved by hand: then it stays as close as it is.
+   */
   nudge(id: string): void {
-    const actor = this.scene.stars.get(id);
-    if (!actor) return;
-    const r = 60 / this.camera.zoom;
-    const { x, y } = actor.to;
-    this.camera.reveal({ minX: x - r, maxX: x + r, minY: y - r, maxY: y + r }, 0.6);
+    const { scene, camera } = this;
+    const steps = scene.snapshot && !camera.held ? trailOf(scene.snapshot.structure, id) : [id];
+    const places = steps.flatMap((step) => scene.stars.get(step)?.to ?? []);
+    if (places.length === 0) return;
+    const [xs, ys] = [places.map(({ x }) => x), places.map(({ y }) => y)];
+    camera.reveal(
+      { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) },
+      { seconds: 0.6, margin: ROOM },
+    );
     this.wake();
   }
 
@@ -349,8 +472,7 @@ export class Stage {
   }
 
   private land(flow: FlowActor, flux: number): void {
-    const most = Math.max(1e-9, ...this.scene.flowRows.map((f) => (f === flow ? f.goal.width : 0)));
-    if (flux > 0 && most > 3) this.ripple(flow.to.to, 0.4);
+    if (flux > 0 && flow.goal.width > 3) this.ripple(flow.to.to, 0.4);
   }
 
   // Pointer ------------------------------------------------------------------------------------
@@ -358,37 +480,57 @@ export class Stage {
   /** The star or flow at a screen position. Touch gets a wider reach. */
   pick(at: Point, touch = false): Target | null {
     const { camera, scene } = this;
-    const scale = bodyScale(camera.zoom);
-    let best: Target | null = null;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (const actor of scene.stars.values()) {
+    const { zoom } = camera;
+    // Everything is compared in map units, so only the pointer has to be converted.
+    const { x, y } = camera.toMap(at);
+    const body = bodyScale(zoom) / zoom;
+    let found: StarActor | null = null;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const actor of scene.starRows) {
       if (actor.index < 0 || actor.presence < 0.4 || actor.quiet) continue;
-      const p = camera.toScreen(actor);
-      const r = actor.radius * scale;
-      const distance = Math.hypot(p.x - at.x, p.y - at.y) - r;
-      const moons = fleetSize(actor.fleet) > 0 ? footprint(actor.radius, actor.fleet) * scale - r : 0;
-      const slack = Math.max(touch ? 15 : 7, moons * 0.7);
-      if (distance < slack && distance < bestDistance) {
-        bestDistance = distance;
-        best = { type: "star", id: actor.id };
+      const r = actor.radius * body;
+      const orbits = actor.moons.length > 0 ? actor.moons.at(-1)!.radius * body * 0.7 : 0;
+      const slack = Math.max((touch ? 15 : 7) / zoom, orbits);
+      const dx = Math.abs(actor.x - x);
+      const dy = Math.abs(actor.y - y);
+      if (dx > r + slack || dy > r + slack) continue;
+      const distance = Math.sqrt(dx * dx + dy * dy) - r;
+      if (distance < slack && distance < nearest) {
+        nearest = distance;
+        found = actor;
       }
     }
-    if (best) return best;
-    let nearest = touch ? 13 : 7;
-    for (const flow of scene.flows.values()) {
+    if (found) return { type: "star", id: found.id };
+
+    let link: FlowActor | null = null;
+    nearest = (touch ? 13 : 7) / zoom;
+    for (const flow of scene.flowRows) {
       if (flow.index < 0 || flow.goal.alpha <= 0 || flow.reveal < 0.9) continue;
-      let previous = camera.toScreen(pointOnFlow(flow, 0));
-      for (let i = 1; i <= 18; i++) {
-        const next = camera.toScreen(pointOnFlow(flow, i / 18));
-        const distance = segmentDistance(at, previous, next);
+      // Faint ties cross the whole map, so they only answer once a star has lit them.
+      if (flow.role !== "trail" && flow.emphasis < 0.3) continue;
+      const { from: a, to: b, bend } = flow;
+      const cx = (a.x + b.x) / 2 + (b.y - a.y) * bend;
+      const cy = (a.y + b.y) / 2 - (b.x - a.x) * bend;
+      // The curve never leaves the triangle of its two ends and the point it bends towards.
+      if (x < Math.min(a.x, b.x, cx) - nearest || x > Math.max(a.x, b.x, cx) + nearest) continue;
+      if (y < Math.min(a.y, b.y, cy) - nearest || y > Math.max(a.y, b.y, cy) + nearest) continue;
+      let px = a.x;
+      let py = a.y;
+      for (let i = 1; i <= PIECES; i++) {
+        const t = i / PIECES;
+        const u = 1 - t;
+        const qx = u * u * a.x + 2 * u * t * cx + t * t * b.x;
+        const qy = u * u * a.y + 2 * u * t * cy + t * t * b.y;
+        const distance = segmentDistance(x, y, px, py, qx, qy);
         if (distance < nearest) {
           nearest = distance;
-          best = this.linkOf(flow);
+          link = flow;
         }
-        previous = next;
+        px = qx;
+        py = qy;
       }
     }
-    return best;
+    return link && this.linkOf(link);
   }
 
   /** A flow as a pair of stars, the one nearer the centre first. */
@@ -400,11 +542,26 @@ export class Stage {
   hoverAt(at: Point | null): void {
     const target = at && !this.replay ? this.pick(at) : null;
     this.sky.style.cursor = target ? "pointer" : this.movable ? "grab" : "default";
+    const place = at ?? { x: 0, y: 0 };
+    if (same(target, this.scene.hover)) {
+      clearTimeout(this.intent);
+      this.pointed = target;
+      if (target) this.events.onHover?.(target, place);
+      return;
+    }
+    if (this.pointed !== null && same(target, this.pointed)) return;
+    this.pointed = target;
+    clearTimeout(this.intent);
+    this.intent = setTimeout(() => this.hoverOn(target, place), INTENT[target?.type ?? "nothing"]);
+  }
+
+  private hoverOn(target: Target | null, at: Point): void {
+    if (this.disposed) return;
     if (this.scene.setHover(target)) {
       this.labels.refresh();
       this.wake();
     }
-    this.events.onHover?.(target, at ?? { x: 0, y: 0 });
+    this.events.onHover?.(target, at);
   }
 
   selectAt(at: Point, touch: boolean): void {
@@ -473,6 +630,7 @@ export class Stage {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.intent);
     cancelAnimationFrame(this.frame);
     this.resizing.disconnect();
     this.detachInput();
@@ -506,9 +664,11 @@ export class Stage {
     // A long gap (a busy tab, a breakpoint) must not fling things across the screen.
     const dt = Math.min(0.05, Math.max(0, elapsed));
     this.time += dt;
+    const { stirred } = this;
     this.stirred = false;
 
     this.replay?.update(dt, this.camera.zoom, this.comets, this.still);
+    const moving = !this.scene.settled;
     this.scene.update(dt);
     this.camera.update(dt);
     this.selectedFor += dt;
@@ -519,23 +679,7 @@ export class Stage {
     this.ambient += (ambientGoal - this.ambient) * (this.still ? 1 : 1 - Math.exp(-dt * 3));
 
     this.renderer.draw(this.compose(this.dpr * this.sharpness));
-    const { ink } = this;
-    ink.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ink.clearRect(0, 0, this.camera.width, this.camera.height);
-    if (this.framed) {
-      const { insets, height } = this.camera;
-      const beside = insets.right > 160;
-      const right = { x: this.edge, from: beside ? 112 : 0, to: beside ? height - insets.bottom - 6 : height };
-      this.drawChartFrame(ink, this.camera, right, this.taken);
-    }
-    this.labels.draw(ink, {
-      scene: this.scene,
-      camera: this.camera,
-      dt,
-      limit: this.labelLimit,
-      taken: this.taken,
-      announcements: this.replay?.announcements ?? [],
-    });
+    this.drawText(dt, stirred || moving);
     if (this.replay) {
       if (this.replay.done && this.replay.playing) {
         this.replay.playing = false;
@@ -556,6 +700,34 @@ export class Stage {
       this.ended !== null;
     if (busy && !this.paused) this.frame = requestAnimationFrame(this.tick);
   };
+
+  /** Redraws names and rules, unless they would come out the same: a map at rest costs no text. */
+  private drawText(dt: number, changed: boolean): void {
+    const { ink, camera, drawn, labels, edge } = this;
+    const { x, y, zoom } = camera;
+    const moved = drawn.x !== x || drawn.y !== y || drawn.zoom !== zoom || Math.abs(drawn.edge - edge) > 0.05;
+    if (!changed && !moved && !labels.restless && !this.replay && this.selectedFor > 1.2) return;
+    drawn.x = x;
+    drawn.y = y;
+    drawn.zoom = zoom;
+    drawn.edge = edge;
+    ink.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ink.clearRect(0, 0, camera.width, camera.height);
+    if (this.framed) {
+      const { insets, height } = camera;
+      const beside = insets.right > 160;
+      const right = { x: edge, from: beside ? 112 : 0, to: beside ? height - insets.bottom - 6 : height };
+      this.drawChartFrame(ink, camera, right, this.taken);
+    }
+    labels.draw(ink, {
+      scene: this.scene,
+      camera,
+      dt,
+      limit: this.labelLimit,
+      taken: this.taken,
+      announcements: this.replay?.announcements ?? NONE,
+    });
+  }
 
   private drawChartFrame(
     ink: CanvasRenderingContext2D,
@@ -587,36 +759,43 @@ export class Stage {
     }
   }
 
+  /** Gathers what the renderer needs. The frame is the same object every time, filled anew. */
   private compose(dpr: number, camera = this.camera): Frame {
-    const { scene } = this;
+    const { scene, shot, waves, waveTable } = this;
     this.drawRings();
-    this.waveTable.fill(0);
-    this.waves.forEach((wave, i) => {
+    waveTable.fill(0);
+    for (let i = 0; i < waves.length; i++) {
+      const wave = waves[i]!;
       const fade = Math.max(0, 1 - wave.age / WAVE_LIFE);
-      this.waveTable.set([wave.x, wave.y, wave.age * WAVE_SPEED, wave.strength * fade ** 1.6], i * 4);
-    });
-    const focus = scene.focus;
-    return {
-      width: camera.width,
-      height: camera.height,
-      dpr,
-      camera,
-      time: this.time,
-      stars: scene.starTable,
-      starCount: scene.starRows.length,
-      flows: scene.flowTable,
-      flowCount: scene.flowRows.length,
-      comets: this.comets.table,
-      cometCount: this.replay ? this.comets.count : 0,
-      rings: this.rings,
-      ringCount: this.ringCount,
-      waves: this.waveTable,
-      heart: focus ? camera.toScreen(focus) : { x: camera.width / 2, y: camera.height / 2 },
-      ambient: this.ambient,
-      arrows: this.still ? 0.8 : 0,
-      lattice: 0.11,
-      still: this.still,
-    };
+      waveTable[i * 4] = wave.x;
+      waveTable[i * 4 + 1] = wave.y;
+      waveTable[i * 4 + 2] = wave.age * WAVE_SPEED;
+      waveTable[i * 4 + 3] = wave.strength * fade ** 1.6;
+    }
+    const { focus } = scene;
+    shot.width = camera.width;
+    shot.height = camera.height;
+    shot.dpr = dpr;
+    shot.camera = camera;
+    shot.time = this.time;
+    shot.stars = scene.starTable;
+    shot.starCount = scene.starRows.length;
+    shot.flows = scene.flowTable;
+    shot.flowCount = scene.flowRows.length;
+    shot.version = scene.version;
+    shot.since = scene.since;
+    shot.orbits = scene.orbitTable;
+    shot.orbitCount = this.framed ? scene.orbitCount : 0;
+    shot.comets = this.comets.table;
+    shot.cometCount = this.replay ? this.comets.count : 0;
+    shot.rings = this.rings;
+    shot.ringCount = this.ringCount;
+    shot.heart.x = focus ? (focus.x - camera.x) * camera.zoom + camera.width / 2 : camera.width / 2;
+    shot.heart.y = focus ? (focus.y - camera.y) * camera.zoom + camera.height / 2 : camera.height / 2;
+    shot.ambient = this.ambient;
+    shot.arrows = this.still ? 0.8 : 0;
+    shot.still = this.still;
+    return shot;
   }
 
   private ring(
@@ -626,9 +805,10 @@ export class Stage {
     line: number,
     tint: Rgb,
     alpha: number,
-    plane: { squash: number; tilt: number },
-    shape: 0 | 1 | 2 | 3,
+    shape: Shape,
     turn = 0,
+    squash = 1,
+    tilt = 0,
   ): void {
     if (alpha < 0.004) return;
     if ((this.ringCount + 1) * RING_FLOATS > this.rings.length) {
@@ -636,8 +816,20 @@ export class Stage {
       bigger.set(this.rings);
       this.rings = bigger;
     }
-    const at = this.ringCount++ * RING_FLOATS;
-    this.rings.set([actor.row, beyond, pixels, line, ...tint, alpha, plane.squash, plane.tilt, shape, turn], at);
+    const { rings } = this;
+    const o = this.ringCount++ * RING_FLOATS;
+    rings[o] = actor.row;
+    rings[o + 1] = beyond;
+    rings[o + 2] = pixels;
+    rings[o + 3] = line;
+    rings[o + 4] = tint[0];
+    rings[o + 5] = tint[1];
+    rings[o + 6] = tint[2];
+    rings[o + 7] = alpha;
+    rings[o + 8] = squash;
+    rings[o + 9] = tilt;
+    rings[o + 10] = shape;
+    rings[o + 11] = turn;
   }
 
   private drawRings(): void {
@@ -645,51 +837,63 @@ export class Stage {
     const { snapshot } = scene;
     this.ringCount = 0;
     if (!snapshot) return;
-    const flat = { squash: 1, tilt: 0 };
-    for (const actor of scene.starRows) {
+    // Any star can flash while things change. At rest only those with something around them matter.
+    for (const actor of scene.settled ? scene.ringed : scene.starRows) {
       const quiet = 1 - actor.dim * 0.82;
-      if (actor.fleet && !actor.quiet) {
-        const plane = orbitPlane(actor.id);
-        for (const { tier, radius } of orbitRadii(actor.fleet, 0)) {
-          this.ring(actor, radius, 0, 0.8, palette[tier], (0.24 + 0.2 * actor.emphasis) * quiet, plane, 0);
+      const { size } = actor;
+      if (!actor.quiet) {
+        for (const { tier, radius } of actor.moons) {
+          const alpha = (0.24 + 0.2 * actor.emphasis) * quiet;
+          this.ring(actor, radius, 0, 0.8, palette[tier], alpha, Shape.ellipse, 0, actor.squash, actor.tilt);
         }
-      }
-      if (addressLabel(actor.id) && !actor.quiet) {
-        this.ring(actor, 3.6, 0, 1.1, palette.blue200, 0.62 * quiet, flat, 1);
+        if (actor.landmark) this.ring(actor, 3.6 * size, 0, 1.1, palette.blue200, 0.62 * quiet, Shape.hexagon);
+        if (actor.star.busy) {
+          const beyond = footprint(0, actor.fleet, size) + 4.4 * size;
+          this.ring(actor, beyond, 1, 2, palette.blue200, 0.66 * quiet, Shape.dots, still ? 0 : time * 0.012);
+        }
       }
       if (actor.charging) {
         // Listening: hexagons travel outwards while the history is read.
-        for (const offset of still ? [0.4] : [0, 0.5]) {
-          const t = still ? offset : (time * 0.75 + offset) % 1;
-          this.ring(actor, 0, 4 + t * 46, 1.3, palette.blue200, (1 - t) ** 1.6 * 0.85, flat, 1);
+        for (let i = 0; i < (still ? 1 : 2); i++) {
+          const t = still ? 0.4 : (time * 0.75 + i * 0.5) % 1;
+          this.ring(actor, 0, 4 + t * 46, 1.3, palette.blue200, (1 - t) ** 1.6 * 0.85, Shape.hexagon);
         }
       }
       if (actor.flash > 0.02) {
         const out = 1 - actor.flash;
-        this.ring(actor, 0, 5 + out * 34, 1.2, palette.text1, actor.flash * 0.5, flat, 1);
+        this.ring(actor, 0, 5 + out * 34, 1.2, palette.text1, actor.flash * 0.5, Shape.hexagon);
       }
     }
     const { focus } = scene;
     if (focus && this.framed) {
       const turn = still ? 0 : time * 0.0035;
-      const reach = focus.fleet ? footprint(0, focus.fleet) : 0;
-      this.ring(focus, reach, 34, 1, palette.blue300, 0.34 * (1 - focus.dim * 0.6), flat, 3, turn);
+      const reach = footprint(0, focus.fleet);
+      this.ring(focus, reach, 34, 1, palette.blue300, 0.34 * (1 - focus.dim * 0.6), Shape.dial, turn);
     }
     const { selection } = snapshot;
-    const marks = selection ? (selection.type === "star" ? [selection.id] : [selection.a, selection.b]) : [];
-    const closing = still ? 1 : 1 - Math.exp(-this.selectedFor * 9);
-    for (const id of marks) {
-      const actor = scene.stars.get(id);
-      if (!actor) continue;
-      const orbits = actor.fleet ? footprint(0, actor.fleet) : 0;
-      this.ring(actor, orbits, 8 + (1 - closing) * 26, 1.7, palette.text1, closing, flat, 2);
+    if (selection?.type === "star") this.mark(selection.id);
+    else if (selection) {
+      this.mark(selection.a);
+      this.mark(selection.b);
     }
+  }
+
+  /** Four corners that close in on a selected star. */
+  private mark(id: string): void {
+    const actor = this.scene.stars.get(id);
+    if (!actor) return;
+    const closing = this.still ? 1 : 1 - Math.exp(-this.selectedFor * 9);
+    const orbits = footprint(0, actor.fleet, actor.size);
+    this.ring(actor, orbits, 8 + (1 - closing) * 26, 1.7, this.palette.text1, closing, Shape.corners);
   }
 }
 
-function segmentDistance(p: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+/** Distance from a point to a straight piece of line, all in plain numbers. */
+function segmentDistance(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  const px = x - ax - t * dx;
+  const py = y - ay - t * dy;
+  return Math.sqrt(px * px + py * py);
 }

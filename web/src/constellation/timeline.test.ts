@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Transfer } from "./ledger";
-import { histogram, Pace, spanOf, timeMarks } from "./timeline";
+import { histogram, Pace, timeMarks } from "./timeline";
 
 const move = (txid: string, time: number, flux = 1): Transfer => ({
   txid,
@@ -32,11 +32,10 @@ describe("histogram", () => {
     expect(bins[0]).toMatchObject({ other: 10, count: 3 });
   });
 
-  it("finds the span of what is on the map", () => {
-    expect(spanOf(list)).toEqual({ from: 0, to: 100 });
-    expect(spanOf(list, (i) => i === 1 || i === 2)).toEqual({ from: 10, to: 55 });
-    expect(spanOf([])).toBeNull();
-    expect(spanOf([move("x", 50)])).toEqual({ from: 50, to: 51 });
+  it("marks where ties begin of which only the sum is known", () => {
+    const bins = histogram(list, { from: 0, to: 100 }, 4, () => 0, [0, 30, 31, 100, 400]);
+    expect(bins.map((b) => b.formed)).toEqual([1, 2, 0, 1]);
+    expect(bins.map((b) => b.count)).toEqual([2, 0, 1, 1]);
   });
 });
 
@@ -95,8 +94,11 @@ describe("timeMarks", () => {
 
 describe("Pace", () => {
   // A burst, a long silence, then one more.
-  const list = [move("a", 0), move("b", 1), move("c", 2), move("c", 2), move("d", 1000)];
-  const pace = new Pace(list, { from: 0, to: 1000 });
+  const list = Object.entries({ a: 0, b: 1, c: 2, c2: 2, d: 1000 });
+  const pace = new Pace(
+    list.map(([beat, time]) => ({ beat: beat.charAt(0), time })),
+    { from: 0, to: 1000 },
+  );
 
   it("only ever moves forward and covers the whole span", () => {
     expect(pace.timeAt(0)).toBe(0);

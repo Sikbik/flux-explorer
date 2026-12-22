@@ -244,6 +244,7 @@ export const SPARK = {
 layout(location = 0) in vec4 aSpark;   // flow, progress (or phase), size, light
 layout(location = 1) in vec2 aPace;    // speed factor, stretch
 uniform float uAmbient;                // 1: progress follows the flow's own clock
+uniform float uSince;                  // seconds since the table was written
 out vec2 vP;
 flat out vec4 vTint;
 flat out float vStretch;
@@ -251,8 +252,9 @@ void main() {
   int i = int(aSpark.x);
   vec4 g = flow(i, 2);
   vec4 tint = flow(i, 1);
-  float t = uAmbient > 0.5 ? fract(aSpark.y + g.z * aPace.x) : aSpark.y;
-  float light = aSpark.w;
+  // The table says where the stream was when it was written, and how fast it goes on.
+  float t = uAmbient > 0.5 ? fract(aSpark.y + (g.z + uSince * g.w) * aPace.x) : aSpark.y;
+  float light = aSpark.w * (1.0 + 0.5 * g.y);
   if (uAmbient > 0.5) light *= uAmbient * tint.a * smoothstep(0.0, 0.07, t) * smoothstep(1.0, 0.93, t) * step(t, g.x);
   if (light < 0.004) { gl_Position = NOWHERE; return; }
   Curve q = curve(flow(i, 0));
@@ -376,7 +378,7 @@ export const RING = {
   vertex: `${HEAD}${WORLD}
 layout(location = 0) in vec4 aRing;    // star, radius beyond the body (map units), extra pixels, line width
 layout(location = 1) in vec4 aTint;
-layout(location = 2) in vec4 aPlane;   // squash, tilt, shape (0 ellipse, 1 hexagon, 2 corners, 3 dial), turn
+layout(location = 2) in vec4 aPlane;   // squash, tilt, shape (0 ellipse, 1 hexagon, 2 corners, 3 dial, 4 dots), turn
 out vec2 vP;
 flat out vec4 vTint;
 flat out vec4 vShape;                  // radius, half line width, squash, shape
@@ -406,7 +408,13 @@ out vec4 color;
 void main() {
   float d;
   float mask = 1.0;
-  if (vShape.w > 2.5) {
+  if (vShape.w > 3.5) {
+    // A swarm: dots all around, for an address that deals with a crowd.
+    const float SECTOR = 6.2831853 / 14.0;
+    float a = atan(vP.y, vP.x) + vTurn * 6.2831853;
+    a = (fract(a / SECTOR) - 0.5) * SECTOR;
+    d = distance(length(vP) * vec2(cos(a), sin(a)), vec2(vShape.x, 0.0));
+  } else if (vShape.w > 2.5) {
     // A graduated circle: a tick every five degrees, a long one every thirty.
     float l = length(vP);
     float turns = atan(vP.y, vP.x) / 6.2831853 + vTurn;
@@ -432,6 +440,72 @@ void main() {
   }
   float a = smoothstep(vShape.y + 0.6 * uDpr, max(0.0, vShape.y - 0.6 * uDpr), d) * mask * vTint.a;
   color = vec4(vTint.rgb * a, a * 0.55);
+}`,
+};
+
+export const ORBIT_STEPS = 96;
+
+/**
+ * Orbits around the centre, one for each hop: a hairline with ticks like the limb of a sextant. Each half is a
+ * thin strip along its line, so only the pixels near it cost anything.
+ */
+export const ORBIT = {
+  vertex: `${HEAD}${WORLD}
+layout(location = 0) in vec4 aOrbit;   // middle (map x, y), radius (map units), degrees between ticks
+layout(location = 1) in vec4 aShape;   // how much longer it is along x and y, half (-1, 1), light
+// half the angle it covers, half the length of the gap at its start (pixels), money runs down, middle of the angle
+layout(location = 2) in vec4 aSpan;
+const float STEPS = ${ORBIT_STEPS}.0;
+const float ROOM = 9.0;
+out float vAcross;
+out float vAngle;
+out float vOff;                        // the angle from the middle of the arc
+flat out vec4 vRule;                   // degrees between ticks, light, half angle, half gap (pixels)
+out float vScale;                      // pixels per radian here
+out float vEnd;                        // pixels to the end where the name is
+void main() {
+  float off = mix(-aSpan.x, aSpan.x, float(gl_VertexID / 2) / STEPS);
+  float angle = aSpan.w + off;
+  float s = sin(angle), c = cos(angle) * aShape.z;
+  float ds = cos(angle), dc = -sin(angle) * aShape.z;
+  bool down = aSpan.z > 0.5;
+  vec2 at = (down ? vec2(s, c) : vec2(c, s)) * aShape.xy * aOrbit.z * uCamera.z;
+  vec2 along = (down ? vec2(ds, dc) : vec2(dc, ds)) * aShape.xy * aOrbit.z * uCamera.z;
+  vScale = length(along);
+  vec2 out_ = vec2(along.y, -along.x) / max(vScale, 1e-3);
+  out_ *= sign(dot(out_, at) + 1e-4);
+  float side = gl_VertexID % 2 == 0 ? -1.5 : ROOM;
+  vAcross = side * uDpr;
+  vAngle = degrees(angle);
+  vOff = degrees(off);
+  vRule = vec4(aOrbit.w, aShape.w, degrees(aSpan.x), aSpan.y * uDpr);
+  // The arc is flat where it begins, so its length there is as good as straight.
+  vEnd = (angle + 1.5707963) * aOrbit.z * uCamera.z * (down ? aShape.y : aShape.x);
+  gl_Position = clip(project(aOrbit.xy) + at + out_ * vAcross);
+}`,
+  fragment: `${HEAD}
+uniform float uDpr;
+uniform vec3 uTint;
+in float vAcross;
+in float vAngle;
+in float vOff;
+in float vScale;
+in float vEnd;
+flat in vec4 vRule;
+out vec4 color;
+float rule(float every, float reach) {
+  float off = abs(fract(vAngle / every + 0.5) - 0.5) * every * 0.0174532925 * vScale;
+  return smoothstep(0.9 * uDpr, 0.2 * uDpr, off) * step(0.0, vAcross) * step(vAcross, reach * uDpr);
+}
+void main() {
+  float line = smoothstep(1.0 * uDpr, 0.25 * uDpr, abs(vAcross));
+  float marks = max(rule(vRule.x, 3.5) * 0.8, rule(vRule.x * 6.0, 7.5) * 1.5);
+  float a = max(line, marks) * vRule.y;
+  a *= smoothstep(vRule.w, vRule.w + 14.0 * uDpr, vEnd);
+  // An arc that stops somewhere fades out.
+  a *= vRule.z > 89.0 ? 1.0 : smoothstep(vRule.z, vRule.z - 7.0, abs(vOff));
+  if (a < 0.002) discard;
+  color = vec4(uTint * a, a * 0.25);
 }`,
 };
 

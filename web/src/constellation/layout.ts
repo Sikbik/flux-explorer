@@ -1,12 +1,13 @@
 /**
- * Where stars go. Places mean something: money runs left to right, so whoever pays a hub sits on its
- * left and whoever it pays sits on its right, and the longer ago they last dealt with it, the further
- * out they are. On tall screens the same map runs top to bottom.
+ * Where stars go. Every hop has an orbit around the centre, so how far out a star is says how many steps away it
+ * is. Money runs left to right: payers are on the left half, payees on the right. On tall screens the same map
+ * runs top to bottom.
  *
- * Nothing on the map ever jumps. New stars take free places around the hub they belong to, and only a
- * newly opened hub moves, outwards along its own line, to make room for them.
+ * Families stay together. Whoever was found from a star sits right behind it, the strongest in the middle. It is
+ * a tidy tree bent around the centre: each branch knows the room it needs on every orbit it reaches, and moves
+ * as close to its neighbour as those allow, so a branch that ends early leaves its place further out to others.
  */
-import { forceCollide, forceSimulation, type SimulationNodeDatum } from "d3-force";
+import type { Side } from "./reach";
 
 export interface Point {
   x: number;
@@ -16,38 +17,77 @@ export interface Point {
 /** The direction money runs on screen. */
 export type Axis = "x" | "y";
 
+/** A star as the layout sees it. */
 export interface Body {
   id: string;
   /** radius it needs, including anything in orbit around it */
   r: number;
-  /** the hub it is placed around */
+  hop: number;
+  side: Side;
+  /** the star it was found from */
   home: string | null;
-  hub: boolean;
-  /** 1 only pays its home, -1 only gets paid by it */
-  balance: number;
-  volume: number;
-  /** time of its latest transfer */
-  last: number;
-  /** other hubs it deals with, which it leans towards */
-  bridges: readonly string[];
-  /** folds go on the outside, special stars at a bearing of their own (radians, clockwise from right) */
-  fold?: boolean;
+  /** closes the line of its siblings, whatever its size */
+  last?: boolean;
+  /** a place of its own between the halves: radians, clockwise from where money goes */
   bearing?: number;
-  /** it needs more room than when it was placed */
-  grown?: boolean;
 }
 
-const TAU = Math.PI * 2;
-/** Distance between neighbours on a shell, and between shells. */
-const SPACING = 58;
-const SHELL_GAP = 52;
-const FIRST_SHELL = 66;
-/** Labels are wide, so places are further apart sideways. */
-const STRETCH: Record<Axis, Point> = { x: { x: 1.28, y: 1 }, y: { x: 1.16, y: 1 } };
-/** Room kept clear along the line between two hubs. */
-const CORRIDOR = 30;
-/** How far from a new star others may still have to make room. */
-const NEARBY = 90;
+/** Part of an orbit, as angles from the direction of money; negative ones are above it, or left on tall screens. */
+export interface Arc {
+  from: number;
+  to: number;
+}
+
+export interface Orbit {
+  hop: number;
+  /** of its innermost row, in map units across the direction of money */
+  radius: number;
+  /** what payers and payees take up of it; null without any */
+  arcs: [payers: Arc | null, payees: Arc | null];
+}
+
+/** The plane the orbits lie in. */
+export interface Plane {
+  /** the middle of all orbits */
+  middle: Point;
+  /** how much longer they are along x and y */
+  stretch: Point;
+  axis: Axis;
+}
+
+export interface Layout extends Plane {
+  places: Map<string, Point>;
+  orbits: Orbit[];
+}
+
+export interface LayoutOptions {
+  axis: Axis;
+  /** where the centre stays */
+  middle: Point;
+  /** Places so far. Siblings keep their order, so what is on the map moves over but never changes places. */
+  before: ReadonlyMap<string, Point>;
+  /** how much longer than wide the map may be, along the direction of money */
+  shape?: number;
+}
+
+/** Between neighbours on an orbit, between its rows, and from the outermost row to the next orbit; by hop. */
+const SPACING = [0, 58, 34, 26, 22];
+const ROW = [0, 44, 27, 22, 19];
+const GAP = [0, 0, 92, 78, 68];
+const by = (list: readonly number[], hop: number) => list[Math.min(hop, list.length - 1)]!;
+/** The first orbit is at least this far out. */
+const FIRST = 122;
+/** Most of a half circle: the rest separates payers from payees, and has room for the orbits' names. */
+const SPREAD = (78 / 180) * Math.PI;
+/** An arc goes on for a bit beyond its last stars, and has some length even for a single one. */
+const BEYOND = 0.13;
+const SHORTEST = 0.32;
+/** A small family spreads out a little, but stays a family. */
+const LOOSE = 1.7;
+/** Extra room between two families, in neighbours. */
+const APART = 0.55;
+/** Neighbours are on different rows, in an order that keeps them furthest apart. */
+const ROWS = [[0], [0], [0, 1], [0, 2, 1], [0, 2, 1, 3], [0, 3, 1, 4, 2], [0, 3, 1, 4, 2, 5]];
 
 /** A small stable number in 0..1 from an id, so the same map always looks the same. */
 export function hash01(text: string, salt = 0): number {
@@ -59,250 +99,212 @@ export function hash01(text: string, salt = 0): number {
   return (h >>> 0) / 4294967296;
 }
 
-interface Seat {
+/** Where an angle of an orbit is on the map, on the half of the payers (-1) or that of the payees (1). */
+export function onOrbit({ middle, stretch, axis }: Plane, half: -1 | 1, angle: number, radius: number): Point {
+  const along = half * Math.cos(angle) * radius;
+  const across = Math.sin(angle) * radius;
+  return axis === "x"
+    ? { x: middle.x + along * stretch.x, y: middle.y + across * stretch.y }
+    : { x: middle.x + across * stretch.x, y: middle.y + along * stretch.y };
+}
+
+interface Branch {
+  body: Body;
+  branches: Branch[];
+  /** angle to the line of its home */
   angle: number;
-  radius: number;
-  /** 0 on the innermost shell, 1 on the outermost */
-  depth: number;
+  /** its number among its siblings, counted from the strongest */
+  turn: number;
+  /** how far it reaches to both sides of its own line, on its own orbit and on each one further out */
+  low: number[];
+  high: number[];
 }
 
-function segmentDistance(p: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const length2 = dx * dx + dy * dy || 1;
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
-}
-
-const shellRadius = (hubRadius: number, shell: number) => hubRadius + FIRST_SHELL + shell * SHELL_GAP;
-const shellSeats = (radius: number) => Math.max(5, Math.floor((TAU * radius) / SPACING));
-
-/** How far a hub's own stars reach when it has `count` of them. */
-function reach(hubRadius: number, count: number): number {
-  if (count <= 5) return shellRadius(hubRadius, 0);
-  let seats = 0;
-  for (let shell = 0; ; shell++) {
-    const radius = shellRadius(hubRadius, shell);
-    seats += shellSeats(radius) * 0.86;
-    if (seats >= count * 1.15 && shell > 0) return radius;
-  }
-}
-
-/** Finds a place for a newly opened hub: straight out from its home, unless something is in the way. */
-function findSite(hub: Body, from: Point, home: Point, homeReach: number, own: number, others: Point[]): Point {
-  const out = Math.atan2(from.y - home.y, from.x - home.x);
-  const base = Math.max(Math.hypot(from.x - home.x, from.y - home.y), homeReach + own + 26);
-  let best = from;
-  let bestCost = Number.POSITIVE_INFINITY;
-  for (const swing of [0, 0.18, -0.18, 0.36, -0.36, 0.58, -0.58, 0.85, -0.85, 1.2, -1.2, 1.6, -1.6]) {
-    for (const stretch of [1, 1.12, 1.28, 1.5, 1.85, 2.3]) {
-      const site = {
-        x: home.x + Math.cos(out + swing) * base * stretch,
-        y: home.y + Math.sin(out + swing) * base * stretch,
-      };
-      let cost = Math.abs(swing) * 0.7 + (stretch - 1) * 1.6;
-      for (const p of others) {
-        const overlap = own + hub.r + 18 - Math.hypot(p.x - site.x, p.y - site.y);
-        if (overlap > 0) cost += (overlap / own) ** 2 * 5;
-      }
-      if (cost < bestCost) {
-        bestCost = cost;
-        best = site;
-      }
+/** Puts siblings in line: the strongest in the middle, the others alternately to both sides of it. */
+function lineUp(siblings: Branch[], angleOf: (branch: Branch) => number | undefined): Branch[] {
+  const free = siblings.filter(({ body }) => !body.last);
+  const known = new Map(free.map((branch) => [branch, angleOf(branch)]));
+  const line = free.filter((branch) => known.get(branch) !== undefined);
+  line.sort((x, y) => known.get(x)! - known.get(y)!);
+  // Siblings come strongest first, so the first one that has a place already marks the middle.
+  let middle = Math.max(0, line.indexOf(free.find((branch) => known.get(branch) !== undefined)!));
+  for (const branch of free) {
+    if (known.get(branch) !== undefined) continue;
+    if (line.length - 1 - middle <= middle) line.push(branch);
+    else {
+      line.unshift(branch);
+      middle++;
     }
   }
-  return best;
+  line.push(...siblings.filter(({ body }) => body.last));
+  line.forEach((branch, i) => {
+    branch.turn = i - middle;
+  });
+  return line;
 }
 
-/** How badly a seat suits a star; lower is better. `age` is 0 for the most recent, 1 for the oldest. */
-function misfit(star: Body, seat: Seat, age: number, lean: number | null): number {
-  if (star.bearing !== undefined) return (1 - Math.cos(seat.angle - star.bearing)) * 2 + (1 - seat.depth);
-  const left = -Math.cos(seat.angle);
-  const strength = Math.abs(star.balance);
-  const side = (strength * (1 - Math.sign(star.balance) * left)) / 2 + (1 - strength) * Math.abs(left) * 0.6;
-  const depth = Math.abs(seat.depth - (star.fold ? 1 : age)) * (star.fold ? 1.2 : 0.42);
-  const towards = lean === null ? 0 : (1 - Math.cos(seat.angle - lean)) * 0.9;
-  return side + depth + towards;
-}
+export function arrange(bodies: readonly Body[], options: LayoutOptions): Layout {
+  const { axis, middle, before, shape = 1.8 } = options;
+  const branches = new Map(
+    bodies.map((body): [string, Branch] => [body.id, { body, branches: [], angle: 0, turn: 0, low: [0], high: [0] }]),
+  );
+  const centre = bodies.find((body) => body.home === null);
+  const halves: Record<-1 | 1, Branch[]> = { [-1]: [], 1: [] };
+  let deepest = 0;
+  for (const branch of branches.values()) {
+    const { hop, side, home, bearing } = branch.body;
+    if (home === null || bearing !== undefined) continue;
+    deepest = Math.max(deepest, hop);
+    if (hop === 1) halves[side < 0 ? -1 : 1].push(branch);
+    else branches.get(home)?.branches.push(branch);
+  }
 
-interface Node extends SimulationNodeDatum {
-  id: string;
-  x: number;
-  y: number;
-  r: number;
-  goal: Point;
-  hold: number;
-}
+  // A map with one half only has twice the width for it, and so twice the rows.
+  const oneSided = halves[-1].length === 0 || halves[1].length === 0;
+  const long = shape * (oneSided ? 1.9 : 1);
+  const plane: Plane = { middle: { ...middle }, stretch: axis === "x" ? { x: long, y: 1 } : { x: 1, y: long }, axis };
 
-/** Nudges stars apart where they touch, while each stays as close as it can to its own place. */
-function relax(nodes: Node[]): void {
-  const hold = (alpha: number) => {
-    for (const node of nodes) {
-      node.vx = (node.vx ?? 0) + (node.goal.x - node.x) * node.hold * alpha;
-      node.vy = (node.vy ?? 0) + (node.goal.y - node.y) * node.hold * alpha;
+  const sides = [-1, 1] as const;
+  const angleOf = (side: -1 | 1) => (branch: Branch) => {
+    const place = before.get(branch.body.id);
+    if (!place) return undefined;
+    const x = place.x - middle.x;
+    const y = place.y - middle.y;
+    const [along, across] = axis === "x" ? [x / long, y] : [y / long, x];
+    // A star that comes over from the other half has no place in this one yet.
+    return along * side > 0 ? Math.atan2(across, along * side) : undefined;
+  };
+  for (const side of sides) {
+    halves[side] = lineUp(halves[side], angleOf(side));
+    const order = (branch: Branch) => {
+      branch.branches = lineUp(branch.branches, angleOf(side));
+      branch.branches.forEach(order);
+    };
+    halves[side].forEach(order);
+  }
+
+  const rows: number[] = new Array(deepest + 1).fill(1);
+  const extra: number[] = new Array(deepest + 1).fill(0);
+  const radius: number[] = new Array(deepest + 1).fill(0);
+  const crowd = [0, ...rows.slice(1)];
+  for (const side of sides) {
+    const counts = new Array(deepest + 1).fill(0);
+    const count = (branch: Branch) => {
+      counts[branch.body.hop]++;
+      branch.branches.forEach(count);
+    };
+    halves[side].forEach(count);
+    counts.forEach((n, hop) => {
+      crowd[hop] = Math.max(crowd[hop]!, n);
+    });
+  }
+  const first = Math.max(FIRST, (centre?.r ?? 0) + 80);
+  const mostRows = (hop: number) => {
+    const few = hop === 1 ? (crowd[1]! > 40 ? 4 : crowd[1]! > 22 ? 3 : 2) : hop === 2 ? 4 : 5;
+    return Math.min(6, oneSided ? few + (hop === 1 ? 2 : 1) : few);
+  };
+  const space = () => {
+    for (let hop = 1; hop <= deepest; hop++) {
+      const inner = hop === 1 ? first : radius[hop - 1]! + (rows[hop - 1]! - 1) * by(ROW, hop - 1) + by(GAP, hop);
+      radius[hop] = inner + extra[hop]!;
     }
   };
-  const simulation = forceSimulation(nodes)
-    .stop()
-    .randomSource(() => 0.5)
-    .alphaDecay(0.05)
-    .velocityDecay(0.45)
-    .force(
-      "apart",
-      forceCollide<Node>((node) => node.r)
-        .strength(0.85)
-        .iterations(2),
-    )
-    .force("hold", hold);
-  simulation.tick(70);
-}
+  /** Half the room of a star on its orbit, as an angle. Big ones need it on all rows. */
+  const half = ({ r, hop }: Body) =>
+    Math.max(by(SPACING, hop) / rows[hop]! / 2, r > by(ROW, hop) * 0.42 ? r + 5 : 0) / radius[hop]!;
 
-/**
- * Places every star. `placed` holds the places stars already have; the result keeps them, give or take
- * a small nudge, and adds the new ones. The same input always gives the same map.
- */
-export function arrange(
-  bodies: readonly Body[],
-  placed: ReadonlyMap<string, Point>,
-  axis: Axis,
-  /** widens the map further along the way money runs */
-  widen = 1,
-): Map<string, Point> {
-  const stretch = { x: STRETCH[axis].x * widen, y: STRETCH[axis].y };
-  // Work in a frame where money runs along x and places are evenly spaced in every direction.
-  const inward = (p: Point): Point =>
-    axis === "x" ? { x: p.x / stretch.x, y: p.y / stretch.y } : { x: p.y / stretch.x, y: p.x / stretch.y };
-  const outward = (p: Point): Point =>
-    axis === "x" ? { x: p.x * stretch.x, y: p.y * stretch.y } : { x: p.y * stretch.y, y: p.x * stretch.x };
+  /** Moves branches together as far as they fit, and tells how much room they take on each orbit from `hop` on. */
+  const pack = (line: Branch[], hop: number): { low: number[]; high: number[] } => {
+    const low: number[] = [];
+    const high: number[] = [];
+    line.forEach((branch, i) => {
+      let at = 0;
+      if (i > 0) {
+        at = Number.NEGATIVE_INFINITY;
+        for (let k = 0; k < Math.min(high.length, branch.low.length); k++) {
+          const apart = k === 0 ? 0 : (APART * by(SPACING, hop + k)) / rows[hop + k]! / radius[hop + k]!;
+          at = Math.max(at, high[k]! - branch.low[k]! + apart);
+        }
+      }
+      branch.angle = at;
+      for (let k = 0; k < branch.low.length; k++) {
+        low[k] = Math.min(low[k] ?? Number.POSITIVE_INFINITY, at + branch.low[k]!);
+        high[k] = Math.max(high[k] ?? Number.NEGATIVE_INFINITY, at + branch.high[k]!);
+      }
+    });
+    return { low, high };
+  };
+  const measure = (branch: Branch) => {
+    const { body, branches: line } = branch;
+    const own = half(body);
+    if (line.length === 0) {
+      branch.low = [-own];
+      branch.high = [own];
+      return;
+    }
+    line.forEach(measure);
+    const { low, high } = pack(line, body.hop + 1);
+    const shift = (line[0]!.angle + line.at(-1)!.angle) / 2;
+    for (const child of line) child.angle -= shift;
+    branch.low = [-own, ...low.map((v) => v - shift)];
+    branch.high = [own, ...high.map((v) => v - shift)];
+  };
 
-  const byId = new Map(bodies.map((body) => [body.id, body]));
-  const spot = new Map<string, Point>();
-  for (const body of bodies) {
-    const p = placed.get(body.id);
-    if (p) spot.set(body.id, inward(p));
-  }
-  const fresh = new Set(bodies.filter((body) => !spot.has(body.id)).map((body) => body.id));
-  const hubs = bodies.filter((body) => body.hub || body.home === null);
-  const leavesOf = (hub: string) => bodies.filter((body) => !body.hub && body.home === hub);
-
-  for (const hub of hubs) {
-    const leaves = leavesOf(hub.id);
-    const incoming = leaves.filter((leaf) => fresh.has(leaf.id));
-    const parent = hub.home ?? hub.bridges.find((id) => spot.has(id)) ?? null;
-    const home = parent === null ? undefined : spot.get(parent);
-    const at = spot.get(hub.id);
-    if (!at && !home) spot.set(hub.id, { x: 0, y: 0 });
-    else if (home && incoming.length > 0 && (!at || incoming.length === leaves.length)) {
-      const homeBody = byId.get(parent!)!;
-      const own = reach(hub.r, leaves.length);
-      const angle = hub.balance >= 0 ? Math.PI : 0;
-      const from = at ?? { x: home.x + Math.cos(angle) * 80, y: home.y + Math.sin(angle) * 80 };
-      const others = [...spot].filter(([id]) => id !== hub.id && id !== parent).map(([, p]) => p);
-      const homeReach = reach(homeBody.r, leavesOf(parent!).filter((leaf) => spot.has(leaf.id)).length);
-      spot.set(hub.id, findSite(hub, from, home, homeReach, own, others));
-    } else if (!at) spot.set(hub.id, { x: home!.x + 120, y: home!.y });
-
-    if (incoming.length > 0) seat(hub, incoming, leaves.length);
-  }
-
-  function seat(hub: Body, incoming: Body[], count: number) {
-    const centre = spot.get(hub.id)!;
-    const taken = [...spot]
-      .filter(([id]) => id !== hub.id)
-      .map(([id, p]) => ({ x: p.x, y: p.y, r: byId.get(id)?.r ?? 10 }));
-    // Lines to other hubs stay clear of stars.
-    const lines = hubs
-      .filter((other) => other.id !== hub.id && spot.has(other.id))
-      .filter((other) => other.home === hub.id || hub.home === other.id || hub.bridges.includes(other.id))
-      .map((other) => spot.get(other.id)!);
-
-    const seats: Seat[] = [];
-    const wanted = Math.ceil(incoming.length * 1.18) + 2;
-    let shells = 0;
-    for (; shells < 40 && (seats.length < wanted || shells < 2); shells++) {
-      const radius = shellRadius(hub.r, shells);
-      const n = shellSeats(radius);
-      const twist = hash01(hub.id, 7) * TAU + shells * 2.399963;
-      for (let i = 0; i < n; i++) {
-        const angle = twist + (i / n) * TAU;
-        const p = { x: centre.x + Math.cos(angle) * radius, y: centre.y + Math.sin(angle) * radius };
-        if (taken.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < t.r + 34)) continue;
-        if (lines.some((line) => segmentDistance(p, centre, line) < CORRIDOR)) continue;
-        seats.push({ angle, radius, depth: shells });
+  // Widen the orbit that is most crowded, first by more rows and then outwards, until both halves fit.
+  const reach = { [-1]: { low: 0, high: 0 }, 1: { low: 0, high: 0 } };
+  for (let turn = 0; turn < 60; turn++) {
+    space();
+    let width = 0;
+    for (const side of sides) {
+      halves[side].forEach(measure);
+      const { low, high } = pack(halves[side], 1);
+      reach[side] = { low: Math.min(0, ...low), high: Math.max(0, ...high) };
+      width = Math.max(width, reach[side].high - reach[side].low);
+    }
+    const over = width / (2 * SPREAD);
+    if (over <= 1) break;
+    let tight = 1;
+    let most = 0;
+    for (let hop = 1; hop <= deepest; hop++) {
+      const demand = (crowd[hop]! * by(SPACING, hop)) / rows[hop]! / radius[hop]!;
+      if (demand > most) {
+        most = demand;
+        tight = hop;
       }
     }
-    for (const s of seats) s.depth /= Math.max(1, shells - 1);
-
-    const byAge = [...incoming].sort((a, b) => b.last - a.last || (a.id < b.id ? -1 : 1));
-    const age = new Map(byAge.map((leaf, i) => [leaf.id, count > 1 ? i / Math.max(1, byAge.length - 1) : 0]));
-    // Special stars choose first, then folds: they stand for the crowd on their side, so they get the far
-    // middle of it. The rest go by strength.
-    const order = [...incoming].sort(
-      (a, b) =>
-        Number(a.bearing === undefined) - Number(b.bearing === undefined) ||
-        Number(b.fold ?? false) - Number(a.fold ?? false) ||
-        b.volume - a.volume ||
-        (a.id < b.id ? -1 : 1),
-    );
-    for (const leaf of order) {
-      const pulls = leaf.bridges.map((id) => spot.get(id)).filter((p) => p !== undefined);
-      const lean =
-        pulls.length === 0
-          ? null
-          : Math.atan2(
-              pulls.reduce((sum, p) => sum + p.y, 0) / pulls.length - centre.y,
-              pulls.reduce((sum, p) => sum + p.x, 0) / pulls.length - centre.x,
-            );
-      let best = 0;
-      let bestCost = Number.POSITIVE_INFINITY;
-      seats.forEach((s, i) => {
-        const cost = misfit(leaf, s, age.get(leaf.id)!, lean);
-        if (cost < bestCost) {
-          bestCost = cost;
-          best = i;
-        }
-      });
-      const [chosen] = seats.splice(best, 1);
-      if (!chosen) continue;
-      // A little irregularity, so shells do not read as rings.
-      const radius = chosen.radius + (hash01(leaf.id, 1) - 0.5) * 22;
-      const angle = chosen.angle + ((hash01(leaf.id, 2) - 0.5) * 16) / chosen.radius;
-      spot.set(leaf.id, { x: centre.x + Math.cos(angle) * radius, y: centre.y + Math.sin(angle) * radius });
-    }
+    if (rows[tight]! < mostRows(tight)) rows[tight]!++;
+    else extra[tight]! += radius[tight]! * Math.min(0.25, Math.max(0.02, over - 1));
   }
 
-  // Only the neighbourhood of what is new can touch, so only that part is relaxed.
-  const moved = bodies
-    .filter((body) => fresh.has(body.id) || body.grown || strayed(body.id))
-    .map((body) => spot.get(body.id)!);
-  const nodes: Node[] = [];
-  for (const body of bodies) {
-    const p = spot.get(body.id);
-    if (!p || !moved.some((m) => Math.abs(m.x - p.x) < NEARBY && Math.abs(m.y - p.y) < NEARBY)) continue;
-    const node: Node = {
-      id: body.id,
-      x: p.x,
-      y: p.y,
-      r: body.r + 13,
-      goal: { ...p },
-      hold: fresh.has(body.id) ? 0.12 : 0.5,
+  const places = new Map<string, Point>();
+  if (centre) places.set(centre.id, { ...middle });
+  const nearest = (deepest === 0 ? first : radius[1]!) * 0.7;
+  for (const { id, bearing } of bodies) if (bearing !== undefined) places.set(id, onOrbit(plane, 1, bearing, nearest));
+  const orbits = radius.slice(1).map((radius, i): Orbit => ({ hop: i + 1, radius, arcs: [null, null] }));
+  for (const side of sides) {
+    const { low, high } = reach[side];
+    const loose = Math.min(LOOSE, (2 * SPREAD) / Math.max(1e-6, high - low));
+    const put = (branch: Branch, from: number) => {
+      const { body, turn } = branch;
+      const { hop } = body;
+      const count = rows[hop]!;
+      const angle = from + branch.angle * loose;
+      const out = radius[hop]! + ROWS[count]![((turn % count) + count) % count]! * by(ROW, hop);
+      places.set(body.id, onOrbit(plane, side, angle, out));
+      const { arcs } = orbits[hop - 1]!;
+      const half = side < 0 ? 0 : 1;
+      const arc = arcs[half] ?? { from: angle, to: angle };
+      arcs[half] = { from: Math.min(arc.from, angle), to: Math.max(arc.to, angle) };
+      for (const child of branch.branches) put(child, angle);
     };
-    if (body.hub || body.home === null) {
-      node.fx = p.x;
-      node.fy = p.y;
-    }
-    nodes.push(node);
+    for (const branch of halves[side]) put(branch, (-(low + high) / 2) * loose);
   }
-  if (nodes.length > 1) relax(nodes);
-  for (const node of nodes) spot.set(node.id, node);
-  return new Map(bodies.map((body) => [body.id, outward(spot.get(body.id) ?? { x: 0, y: 0 })]));
 
-  /** A hub that was given a new place. */
-  function strayed(id: string): boolean {
-    const before = placed.get(id);
-    if (!before) return false;
-    const was = inward(before);
-    const now = spot.get(id)!;
-    return Math.hypot(was.x - now.x, was.y - now.y) > 1;
+  for (const arc of orbits.flatMap(({ arcs }) => arcs)) {
+    if (!arc) continue;
+    const beyond = Math.max(BEYOND, SHORTEST - (arc.to - arc.from) / 2);
+    arc.from = Math.max(-SPREAD, arc.from - beyond);
+    arc.to = Math.min(SPREAD, arc.to + beyond);
   }
+  return { ...plane, places, orbits };
 }

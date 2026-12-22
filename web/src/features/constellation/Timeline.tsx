@@ -10,7 +10,7 @@ import { Scene } from "@/constellation/scene";
 import type { Session, Snapshot } from "@/constellation/session";
 import type { Signal } from "@/constellation/signal";
 import type { Stage } from "@/constellation/stage";
-import { weigh } from "@/constellation/structure";
+import { LUMP, type Structure, weigh } from "@/constellation/structure";
 import { type Bin, histogram, type Span, timeMarks } from "@/constellation/timeline";
 import { useElementSize } from "@/lib/hooks";
 import { formatDate } from "@/lib/time";
@@ -103,14 +103,15 @@ export function Timeline({
   if (!span) return <div ref={plot} className={s.plot} style={{ height: HEIGHT }} />;
 
   // The histogram always shows all of time; the window only marks a part of it.
-  const { passes } = filter.window ? weigh(structure, { window: null, min: filter.min }) : snapshot.weights;
+  const { passes, lumps } = filter.window ? weigh(structure, { window: null, min: filter.min }) : snapshot.weights;
   const star = structure.indexOf.get(reference);
   const count = Math.max(24, Math.min(230, Math.floor(width / 6.5)));
-  const bins = histogram(structure.transfers, span, count, (i) => {
+  const side = (i: number) => {
     if (!passes[i]) return null;
     const flow = structure.flows[structure.flowOf[i]!]!;
     return flow.to === star ? 1 : flow.from === star ? -1 : 0;
-  });
+  };
+  const bins = histogram(structure.transfers, span, count, side, beginnings(structure, lumps));
 
   return (
     <div ref={plot} className={s.plot} style={{ height: HEIGHT + 18 }}>
@@ -128,7 +129,7 @@ export function Timeline({
             onHover={(x) => setHover(x === null ? null : Math.min(count - 1, Math.floor((x / width) * count)))}
           />
           <Playhead span={span} width={width} replay={replay} />
-          {hover !== null && playing === "off" && bins[hover]!.count > 0 && (
+          {hover !== null && playing === "off" && bins[hover]!.count + bins[hover]!.formed > 0 && (
             <BinNote
               bin={bins[hover]!}
               x={((hover + 0.5) / count) * width}
@@ -141,6 +142,10 @@ export function Timeline({
     </div>
   );
 }
+
+/** When the ties began that are known only as sums. Their transactions are nowhere else on the timeline. */
+const beginnings = ({ strands }: Structure, lumps: Uint8Array): number[] =>
+  strands.flatMap(({ tie: { lump } }, i) => (lump && lumps[i] !== LUMP.out ? [lump.first] : []));
 
 function Horizon({
   bins,
@@ -158,6 +163,7 @@ function Horizon({
   // Payments differ by orders of magnitude, so heights follow the square root.
   const most = Math.max(1e-9, ...bins.map((b) => Math.max(b.received, b.sent, b.other)));
   const tall = (flux: number) => (flux > 0 ? Math.max(1.5, Math.sqrt(flux / most) * REACH) : 0);
+  const mostFormed = Math.max(1, ...bins.map((b) => b.formed));
   const step = width / bins.length;
   const bar = Math.max(1, step - Math.min(2, step * 0.3));
   return (
@@ -177,6 +183,16 @@ function Horizon({
               height={tall(b.received)}
             />
             <rect className={s.barOut} x={x} y={HORIZON + 0.5} width={bar} height={tall(b.sent)} />
+            {b.formed > 0 && (
+              <rect
+                className={s.formed}
+                x={x}
+                y={HEIGHT - 5}
+                width={bar}
+                height={3}
+                opacity={0.3 + 0.7 * Math.sqrt(b.formed / mostFormed)}
+              />
+            )}
           </g>
         );
       })}
@@ -211,7 +227,10 @@ function BinNote({ bin, x, width, name }: { bin: Bin; x: number; width: number; 
         </span>
       )}
       {bin.other > 0 && <span>{value(bin.other)} between others</span>}
-      <span className={s.faint}>{plural(bin.count, "transfer")}</span>
+      {bin.count > 0 && <span className={s.faint}>{plural(bin.count, "transfer")}</span>}
+      {bin.formed > 0 && (
+        <span className={s.faint}>{plural(bin.formed, "relationship")} known as a sum began here</span>
+      )}
     </div>
   );
 }

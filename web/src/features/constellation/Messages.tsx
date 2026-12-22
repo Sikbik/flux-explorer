@@ -1,5 +1,5 @@
 /** What the map says about itself in words: its totals, what is being read, and why it is empty. */
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { formatCount, formatFlux } from "@/chain/units";
 import type { ReplayStatus } from "@/constellation/replay";
 import type { Session, Snapshot } from "@/constellation/session";
@@ -11,19 +11,13 @@ import { Button, cx, isUnsupported } from "@/ui/primitives";
 import s from "./map.module.css";
 import { amount, nameOf, plural } from "./words";
 
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function Totals({ snapshot }: { snapshot: Snapshot }) {
   const { relationships, transfers, value } = snapshot.weights.totals;
-  const centre = snapshot.expansions.get(snapshot.focus);
-  const mapped = snapshot.whole.totals.transfers > 0;
-  if (!mapped && (centre?.state === "error" || centre?.coverage?.read === 0)) return null;
-  if (!mapped && centre?.state === "loading") {
-    return (
-      <p className={s.totals}>
-        <span>Reading transactions {centre.read > 0 && <b>{formatCount(centre.read)}</b>}</span>
-      </p>
-    );
+  if (snapshot.whole.totals.relationships === 0) {
+    const asking = snapshot.expansions.get(snapshot.focus)?.state === "loading";
+    return asking && <p className={s.totals}>Asking with whom it dealt</p>;
   }
   return (
     <p className={s.totals}>
@@ -44,44 +38,77 @@ const Total = ({ n, one }: { n: number; one: string }) => (
 
 /** Why there is nothing, or nobody, to see around the centre. */
 export function Notice({ session, snapshot }: { session: Session; snapshot: Snapshot }) {
-  const { focus, weights, whole, filter, expansions } = snapshot;
+  const { focus, structure, expansions, trace } = snapshot;
   const centre = expansions.get(focus);
-  if (centre?.state === "error" && whole.totals.transfers === 0) {
+  // Rewards come from no one, so whoever only gets those is alone.
+  if (structure.stars.some((star) => star.hop > 0 && star.kind !== "protocol")) return null;
+  if (centre?.state === "error") {
     if (isUnsupported(centre.error)) return <NeedsIndex what="The constellation" />;
     return (
-      <div className={s.message} role="alert">
-        <p className={s.messageTitle}>Could not read this address</p>
-        <p>{reasonOf(centre.error)}</p>
+      <Message title="Could not read this address" text={reasonOf(centre.error)} alert>
         <Button onClick={() => void session.retry(focus)}>Try again</Button>
-      </div>
+      </Message>
     );
   }
-  const coverage = centre?.coverage;
-  if (!coverage || expansions.size > 1) return null;
-  const { read, others, complete, rewards } = coverage;
-  const onlyRewards = rewards.count > 0 && others === 0;
-  const filtered = filter.window !== null || filter.min > 0n;
-  if (!onlyRewards && (filtered || weights.totals.transfers > 0 || centre.state === "loading")) return null;
-  const nothing = !onlyRewards && read === 0 && complete;
-  const [title, text] = onlyRewards
-    ? complete
-      ? ["This address only has block rewards", "The protocol pays them, so nobody else is on this map."]
-      : ["Only block rewards so far", "The protocol pays them. Payments to other addresses lie further back."]
-    : nothing
-      ? ["Nothing has reached this address yet", "It has no transactions, so there is no one to map."]
-      : [
-          complete ? "No payments with other addresses" : "No payments found yet",
-          "Nobody else can be seen in what was read.",
-        ];
+  const circle = structure.stars[0]?.circle;
+  if (!circle || !centre?.coverage) return null;
+  if (circle.named > 0) {
+    const [title, text] =
+      trace.way === "sources"
+        ? ["No other address paid this one", "All its payments went out."]
+        : ["This address paid no other", "All its payments came in."];
+    return (
+      <Message title={title} text={text}>
+        <Button small onClick={() => session.setTrace({ way: "both" })}>
+          Show both ways
+        </Button>
+      </Message>
+    );
+  }
+  const { read, rewards, complete } = centre.coverage;
+  if (complete) {
+    if (rewards.count > 0) {
+      const text = "The protocol pays them, so nobody else is on this map.";
+      return <Message brief title="This address only has block rewards" text={text} />;
+    }
+    return read === 0 ? (
+      <Message title="Nothing has reached this address yet" text="It has no transactions, so there is no one to map." />
+    ) : (
+      <Message brief title="No payments with other addresses" text="Its transactions name nobody else." />
+    );
+  }
+  const [title, text] =
+    rewards.count > 0
+      ? ["Only block rewards so far", "The protocol pays them. Payments to other addresses lie further back."]
+      : ["No payments found yet", "Nobody else can be seen in what was read."];
   return (
-    <div className={cx(s.message, !nothing && s.messageBrief)}>
+    <Message brief title={title} text={text}>
+      <Button small disabled={centre.state === "loading"} onClick={() => void session.readOlder(focus)}>
+        {centre.state === "loading" ? "Reading" : "Read older"}
+      </Button>
+    </Message>
+  );
+}
+
+function Message({
+  title,
+  text,
+  brief,
+  alert,
+  children,
+}: {
+  title: string;
+  text: string;
+  /** one line where there is little room, because the map still shows something */
+  brief?: boolean;
+  alert?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={cx(s.message, brief && s.messageBrief)} role={alert ? "alert" : undefined}>
       <p className={s.messageTitle}>{title}</p>
       <p className={s.messageText}>{text}</p>
-      {!complete && (
-        <Button small disabled={centre.state === "loading"} onClick={() => void session.readOlder(focus)}>
-          {centre.state === "loading" ? "Reading" : "Read older"}
-        </Button>
-      )}
+      {children}
     </div>
   );
 }
@@ -92,13 +119,12 @@ export function Progress({ session, snapshot }: { session: Session; snapshot: Sn
   const failed = [...snapshot.expansions].find(([, e]) => e.state === "error");
   return (
     <span className={s.status} role="status">
-      {reading.map(([id, { read }]) => (
+      {reading.map(([id]) => (
         <span key={id} className={s.reading}>
-          Reading {nameOf(snapshot, id)}
-          {read > 0 && `, ${formatCount(read)}`}
+          Reading the transactions of {nameOf(snapshot, id)}
         </span>
       ))}
-      {failed && snapshot.whole.totals.transfers > 0 && (
+      {failed && snapshot.whole.totals.relationships > 0 && (
         <span className={s.failed}>
           Could not read {nameOf(snapshot, failed[0])}: {reasonOf(failed[1].error)}{" "}
           <button type="button" className={s.inline} onClick={() => void session.retry(failed[0])}>

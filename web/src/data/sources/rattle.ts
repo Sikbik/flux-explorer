@@ -7,6 +7,7 @@
  * again) and "unsupported". The status says how it stands, and `capabilities` follows it.
  */
 import {
+  type AddressGraph,
   type AddressSummary,
   type AddressTx,
   type BalanceHistory,
@@ -22,6 +23,9 @@ import {
   type DayStats,
   type Distribution,
   type FluxNodeOp,
+  type GraphEdge,
+  type GraphNode,
+  type GraphQuery,
   type Hash,
   type Height,
   type HistoryQuery,
@@ -258,6 +262,30 @@ const counterpartiesShape = is.shape<Counterparties>({
     }),
   ),
   next: is.optional(textOrNull),
+});
+
+const graphShape = is.shape<AddressGraph>({
+  nodes: is.list(
+    is.shape<GraphNode>({
+      address: is.text,
+      hop: is.count,
+      balance: is.amount,
+      txCount: is.count,
+      counterparties: is.count,
+      expanded: is.flag,
+    }),
+  ),
+  edges: is.list(
+    is.shape<GraphEdge>({
+      from: is.text,
+      to: is.text,
+      value: is.amount,
+      txCount: is.count,
+      firstSeen: seenAt,
+      lastSeen: seenAt,
+    }),
+  ),
+  complete: is.flag,
 });
 
 const balanceShape = is.shape<BalanceHistory>({
@@ -534,6 +562,14 @@ export class RattleSource implements ChainSource {
     const cursor = query.cursor ?? undefined;
     const path = withQuery(`/address/${encodeURIComponent(address)}/counterparties`, { txs, limit, cursor });
     return this.read(path, counterpartiesShape, "counterparties", signal);
+  }
+
+  addressGraph(address: string, query: GraphQuery, signal?: AbortSignal): Promise<AddressGraph> {
+    const hops = query.hops && Math.min(4, query.hops);
+    const fanout = query.fanout && Math.min(50, query.fanout);
+    const { direction } = query;
+    const path = withQuery(`/address/${encodeURIComponent(address)}/graph`, { hops, fanout, direction });
+    return this.read(path, graphShape, "graph", signal);
   }
 
   addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory> {

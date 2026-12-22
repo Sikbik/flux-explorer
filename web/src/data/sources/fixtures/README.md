@@ -10,7 +10,7 @@ these files, so they need no network.
 | `transactions.json` | one transaction of each kind | `explorer.runonflux.io/api/tx/<txid>` |
 | `answers.json` | short answers of the other endpoints, two addresses among them, one with a transaction that waits for a block; and packets from the explorer's websocket | both |
 
-| `rattle.json` | some answers of the explorer API with the path of each: transactions without a fee, nodes that left or have no IP, histories with and without rewards, counterparties | a fluxd-rattle node with its index |
+| `rattle.json` | some answers of the explorer API with the path of each: transactions without a fee, nodes that left or have no IP, histories with and without rewards, counterparties, a graph | a fluxd-rattle node with its index |
 
 They are shortened, never altered: `nodes.json` keeps the nodes that take part in the blocks and those at
 both ends of the payment queues, transactions come without signatures and proofs, and long lists keep

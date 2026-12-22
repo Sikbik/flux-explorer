@@ -7,7 +7,7 @@ sources implement it, and the rest of the app does not know which one it is talk
 | -------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `rattle` | A fluxd-rattle node, at `/api/v1` next to the site      | Without the node's optional index: transactions, addresses, statistics, node history                       |
 | `public` | Today's public Flux APIs, straight from the browser     | Blocks and payouts per node, counterparties, empty slots; see [its limits](#the-limits-of-the-public-apis) |
-| `demo`   | A simulated network that runs in the page, also offline | Nothing. None of it is real, and the interface says so                                                     |
+| `demo`   | A simulated network that runs in the page, also offline | Graphs. None of it is real, and the interface says so                                                      |
 
 ## Using it
 
@@ -42,6 +42,10 @@ the choice saved with `saveSourceId`, then `rattle` if its API answers, and othe
   can be short or even empty though there is more. Only `next: null` is the end, and a cursor belongs to its filter.
 - **Counterparties** are added up from the newest transactions of an address, 200 of them unless you ask for others.
   Where several paid together, the sums are estimates.
+- **Graphs** have the addresses around one of them in a single answer, up to four steps away. Only fluxd-rattle makes
+  them (`capabilities.graph`). They follow the largest sums and leave out what does not lie on the way, so they do not
+  replace asking an address for its counterparties. How the constellation makes do without them is in
+  `src/constellation/walk.ts`.
 
 ## The limits of the public APIs
 

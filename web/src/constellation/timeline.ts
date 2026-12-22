@@ -8,18 +8,6 @@ export interface Span {
   to: number;
 }
 
-/** The first and last moment of a list of transfers in time order, or null when it is empty. */
-export function spanOf(transfers: readonly Transfer[], onMap?: (index: number) => boolean): Span | null {
-  let from = -1;
-  let to = -1;
-  transfers.forEach((t, i) => {
-    if (onMap && !onMap(i)) return;
-    if (from < 0) from = t.time;
-    to = t.time;
-  });
-  return from < 0 ? null : { from, to: Math.max(to, from + 1) };
-}
-
 export interface Bin extends Span {
   /** FLUX the reference star received and sent */
   received: number;
@@ -28,17 +16,21 @@ export interface Bin extends Span {
   other: number;
   /** transfers, of any star */
   count: number;
+  /** ties that begin here, of which only the sum is known */
+  formed: number;
 }
 
 /**
  * Sorts transfers into equal slices of time. `side` says what a transfer means to the star the
- * histogram is about: 1 it received, -1 it sent, 0 it was not involved, null leave it out.
+ * histogram is about: 1 it received, -1 it sent, 0 it was not involved, null leave it out. `beginnings` are the
+ * first dates of ties whose transactions nobody read.
  */
 export function histogram(
   transfers: readonly Transfer[],
   span: Span,
   bins: number,
   side: (index: number) => 1 | 0 | -1 | null,
+  beginnings: readonly number[] = [],
 ): Bin[] {
   const width = (span.to - span.from) / bins;
   const out: Bin[] = Array.from({ length: bins }, (_, i) => ({
@@ -48,16 +40,19 @@ export function histogram(
     sent: 0,
     other: 0,
     count: 0,
+    formed: 0,
   }));
+  const at = (time: number) => out[Math.min(bins - 1, Math.floor((time - span.from) / width))]!;
   transfers.forEach((t, i) => {
     const which = side(i);
     if (which === null || t.time < span.from || t.time > span.to) return;
-    const bin = out[Math.min(bins - 1, Math.floor((t.time - span.from) / width))]!;
+    const bin = at(t.time);
     if (which === 1) bin.received += t.flux;
     else if (which === -1) bin.sent += t.flux;
     else bin.other += t.flux;
     bin.count++;
   });
+  for (const time of beginnings) if (time >= span.from && time <= span.to) at(time).formed++;
   return out;
 }
 
@@ -113,6 +108,13 @@ function markLabel(time: number, step: number, before: number | null): string {
 /** How much of the replay's pace follows the clock; the rest gives every transaction its moment. */
 const CLOCK_SHARE = 0.34;
 
+/** Something that happens in the replay. What shares a beat happens together. */
+export interface Happening {
+  time: number;
+  /** the transaction, or whatever else it belongs to */
+  beat: string;
+}
+
 /**
  * Turns replay progress (0..1) into moments and back. Activity comes in bursts, so playing at a
  * constant clock would be mostly silence: the replay hurries through quiet stretches and slows down
@@ -120,25 +122,25 @@ const CLOCK_SHARE = 0.34;
  */
 export class Pace {
   readonly span: Span;
-  /** progress at which each transfer plays, in the order given */
+  /** progress at which each happening plays, in the order given */
   readonly cues: Float64Array;
-  /** transactions, which set the length of the replay */
+  /** how many there are one after the other, which sets the length of the replay */
   readonly beats: number;
   private readonly knots: { at: number; time: number }[];
 
-  constructor(transfers: readonly Transfer[], span: Span) {
+  constructor(happenings: readonly Happening[], span: Span) {
     this.span = span;
-    this.cues = new Float64Array(transfers.length);
+    this.cues = new Float64Array(happenings.length);
     const length = span.to - span.from;
     let beats = 0;
-    transfers.forEach((t, i) => {
-      if (i === 0 || t.txid !== transfers[i - 1]!.txid) beats++;
+    happenings.forEach((t, i) => {
+      if (i === 0 || t.beat !== happenings[i - 1]!.beat) beats++;
     });
     this.beats = beats;
     this.knots = [{ at: 0, time: span.from }];
     let beat = -1;
-    transfers.forEach((t, i) => {
-      const fresh = i === 0 || t.txid !== transfers[i - 1]!.txid;
+    happenings.forEach((t, i) => {
+      const fresh = i === 0 || t.beat !== happenings[i - 1]!.beat;
       if (fresh) beat++;
       const at =
         (CLOCK_SHARE * (t.time - span.from)) / length + ((1 - CLOCK_SHARE) * (beat + 0.5)) / Math.max(1, beats);
@@ -161,7 +163,7 @@ export class Pace {
     return this.between("time", "at", time);
   }
 
-  /** How many transfers have played by then. */
+  /** How many of the happenings have played by then. */
   playedBy(progress: number): number {
     let lo = 0;
     let hi = this.cues.length;

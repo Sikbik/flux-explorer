@@ -94,7 +94,8 @@ describe("createSource", () => {
     expect(createSource("public")).toMatchObject({ id: "public", label: "Public Flux APIs" });
     expect(createSource("public").capabilities.nodeHistory).toBe(false);
     expect(createSource("demo")).toMatchObject({ id: "demo", label: "Simulation" });
-    expect(new Set(Object.values(createSource("demo").capabilities))).toEqual(new Set([true]));
+    const { graph, ...rest } = createSource("demo").capabilities;
+    expect([graph, ...new Set(Object.values(rest))]).toEqual([false, true]);
   });
 
   it("knows from the start whether fluxd-rattle has its index, and notices when it gets one", async () => {

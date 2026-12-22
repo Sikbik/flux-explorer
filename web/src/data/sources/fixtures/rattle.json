@@ -487,5 +487,81 @@
         }
       ]
     }
+  },
+  "graph": {
+    "path": "/address/t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L/graph?hops=2&fanout=2&direction=both",
+    "answer": {
+      "nodes": [
+        {
+          "address": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
+          "hop": 0,
+          "balance": "8549443214951",
+          "txCount": 1104,
+          "counterparties": 13,
+          "expanded": true
+        },
+        {
+          "address": "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do",
+          "hop": 1,
+          "balance": "1299996048",
+          "txCount": 14,
+          "counterparties": 1,
+          "expanded": true
+        },
+        {
+          "address": "t1abAp9oZenibGLFuZKyUjmL6FiATTaCYaj",
+          "hop": 1,
+          "balance": "38119083411587",
+          "txCount": 135510,
+          "counterparties": 24406,
+          "expanded": false
+        }
+      ],
+      "edges": [
+        {
+          "from": "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do",
+          "to": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
+          "value": "17200000000000",
+          "txCount": 9,
+          "firstSeen": {
+            "height": 1984267,
+            "time": 1757088634
+          },
+          "lastSeen": {
+            "height": 2844799,
+            "time": 1786227124
+          }
+        },
+        {
+          "from": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
+          "to": "t3KHkNELNk4cLXzEg99YJ2rxSUu7Mk6L3do",
+          "value": "17201300000000",
+          "txCount": 5,
+          "firstSeen": {
+            "height": 1984267,
+            "time": 1757088634
+          },
+          "lastSeen": {
+            "height": 2844799,
+            "time": 1786227124
+          }
+        },
+        {
+          "from": "t1abAp9oZenibGLFuZKyUjmL6FiATTaCYaj",
+          "to": "t3NLsEy4X4SHRMYQYYp3678GY7r2dsrcW4L",
+          "value": "2464309318729",
+          "txCount": 2,
+          "firstSeen": {
+            "height": 2319950,
+            "time": 1770459124
+          },
+          "lastSeen": {
+            "height": 2665136,
+            "time": 1780828504
+          }
+        }
+      ],
+      "complete": true
+    }
   }
 }

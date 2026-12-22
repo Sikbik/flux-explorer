@@ -37,15 +37,14 @@ export class Program {
     return this;
   }
 
-  /** Sets a uniform by the number of values given. Names the program does not use are ignored. */
-  set(name: string, ...v: number[]): this {
+  /** Sets a uniform of one, two or three numbers. Names the program does not use are ignored. */
+  set(name: string, x: number, y?: number, z?: number): this {
     const { gl } = this;
     const at = this.place(name);
     if (at === null) return this;
-    if (v.length === 1) gl.uniform1f(at, v[0]!);
-    else if (v.length === 2) gl.uniform2f(at, v[0]!, v[1]!);
-    else if (v.length === 3) gl.uniform3f(at, v[0]!, v[1]!, v[2]!);
-    else gl.uniform4f(at, v[0]!, v[1]!, v[2]!, v[3]!);
+    if (y === undefined) gl.uniform1f(at, x);
+    else if (z === undefined) gl.uniform2f(at, x, y);
+    else gl.uniform3f(at, x, y, z);
     return this;
   }
 
@@ -96,13 +95,14 @@ export class Instances {
     gl.bindVertexArray(null);
   }
 
-  fill(data: Float32Array, count: number): void {
+  /** `data` holds at least `used` floats, by default all of it, and may be longer. */
+  fill(data: Float32Array, count: number, used = data.length): void {
     const { gl } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     if (data.byteLength > this.capacity) {
       this.capacity = data.byteLength;
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    } else if (data.byteLength > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    } else if (used > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, used);
     this.count = count;
   }
 
@@ -117,6 +117,7 @@ export class Table {
   private readonly texture: WebGLTexture;
   private readonly width: number;
   private rows = 0;
+  private version = -1;
 
   constructor(gl: WebGL2RenderingContext, width: number) {
     this.gl = gl;
@@ -129,12 +130,13 @@ export class Table {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  /** `data` holds at least `rows` rows and may be longer. */
-  fill(unit: number, data: Float32Array, rows: number): void {
+  /** Makes it available, after filling it if there is something new. `data` has at least `rows` rows. */
+  bind(unit: number, data: Float32Array, rows: number, version: number): void {
     const { gl, width } = this;
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    if (rows === 0) return;
+    if (rows === 0 || version === this.version) return;
+    this.version = version;
     const room = Math.floor(data.length / (width * 4));
     if (room !== this.rows) {
       this.rows = room;

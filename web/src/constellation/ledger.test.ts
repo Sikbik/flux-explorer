@@ -1,24 +1,33 @@
 import { describe, expect, it } from "vitest";
-import type { AddressTx, TxKind } from "@/data/contract";
-import { Ledger, PROTOCOL, resolveTransfers, SHIELDED, splitEvenly } from "./ledger";
+import type { AddressTx, GraphEdge } from "@/data/contract";
+import { byTime, Ledger, PROTOCOL, SHIELDED, splitEvenly } from "./ledger";
+import { tx as entry } from "./testkit";
+import { testimonyOf } from "./walk";
 
+/** Amounts in zatoshis, so shares are easy to follow. */
 const tx = (
   txid: string,
   delta: number,
   counterparties: string[],
   time = 1000,
-  kind: TxKind = "transfer",
-): AddressTx => ({
-  txid,
-  height: time,
-  time,
-  kind,
-  delta: String(delta),
-  counterparties,
-});
+  kind: AddressTx["kind"] = "transfer",
+) => ({ ...entry(0, counterparties, time, { txid, kind }), delta: String(delta) });
 
-const brief = (list: ReturnType<typeof resolveTransfers>) =>
-  list.map((t) => `${t.from}>${t.to} ${t.value}${t.estimated ? " est" : ""}`);
+function ledgerOf(histories: Record<string, AddressTx[]>): Ledger {
+  const ledger = new Ledger();
+  for (const [address, items] of Object.entries(histories)) ledger.add(address, { items, next: null });
+  return ledger;
+}
+
+/** Every transfer in the books of these addresses, once, oldest first. */
+const movesOf = (ledger: Ledger, ...addresses: string[]) => {
+  const ties = new Set(addresses.flatMap((address) => [...ledger.book(address).values()]));
+  return [...ties].flatMap((tie) => tie.transfers).sort((x, y) => byTime(x, y) || (x.to < y.to ? -1 : 1));
+};
+const brief = (histories: Record<string, AddressTx[]>) =>
+  movesOf(ledgerOf(histories), ...Object.keys(histories)).map(
+    (t) => `${t.from}>${t.to} ${t.value}${t.estimated ? " est" : ""}`,
+  );
 
 describe("splitEvenly", () => {
   it("adds up to the whole amount", () => {
@@ -29,82 +38,226 @@ describe("splitEvenly", () => {
   });
 });
 
-describe("resolveTransfers", () => {
-  it("reads direction from the sign of the change", () => {
-    const list = resolveTransfers([["A", [tx("t1", 500, ["B"]), tx("t2", -300, ["C"], 2000)]]]);
-    expect(brief(list)).toEqual(["B>A 500", "A>C 300"]);
+describe("transfers in a history", () => {
+  it("take their direction from the sign of the change", () => {
+    expect(brief({ A: [tx("t1", 500, ["B"]), tx("t2", -300, ["C"], 2000)] })).toEqual(["B>A 500", "A>C 300"]);
   });
 
-  it("splits an amount evenly between several parties and says it is an estimate", () => {
-    const list = resolveTransfers([["A", [tx("t1", -100, ["B", "C", "D"])]]]);
-    expect(brief(list)).toEqual(["A>B 34 est", "A>C 33 est", "A>D 33 est"]);
+  it("split an amount evenly between several parties and say it is an estimate", () => {
+    expect(brief({ A: [tx("t1", -100, ["B", "C", "D"])] })).toEqual(["A>B 34 est", "A>C 33 est", "A>D 33 est"]);
   });
 
-  it("ignores repeated parties, the address itself and changes of zero", () => {
-    const list = resolveTransfers([["A", [tx("t1", -100, ["B", "B", "A"]), tx("t2", 0, ["C"]), tx("t3", -5, ["A"])]]]);
-    expect(brief(list)).toEqual(["A>B 100"]);
-  });
-
-  it("takes block rewards from the protocol", () => {
-    const list = resolveTransfers([["A", [tx("t1", 900, [], 1000, "coinbase")]]]);
-    expect(brief(list)).toEqual([`${PROTOCOL}>A 900`]);
-  });
-
-  it("sends shielded money with no visible party to the shielded pool", () => {
-    const list = resolveTransfers([
-      [
-        "A",
-        [
-          tx("t1", -70, [], 1000, "shielded"),
-          tx("t2", 30, [], 2000, "shielded"),
-          tx("t3", -9, ["B"], 3000, "shielded"),
-        ],
-      ],
+  it("ignore repeated parties, the address itself and changes of zero", () => {
+    expect(brief({ A: [tx("t1", -100, ["B", "B", "A"]), tx("t2", 0, ["C"]), tx("t3", -5, ["A"])] })).toEqual([
+      "A>B 100",
     ]);
-    expect(brief(list)).toEqual([`A>${SHIELDED} 70`, `${SHIELDED}>A 30`, "A>B 9"]);
   });
 
-  it("counts a transfer once when both sides were read, without the sender's fee", () => {
-    const list = resolveTransfers([
-      ["A", [tx("t1", -101, ["B"])]],
-      ["B", [tx("t1", 100, ["A"])]],
+  it("take block rewards from the protocol", () => {
+    expect(brief({ A: [tx("t1", 900, [], 1000, "coinbase")] })).toEqual([`${PROTOCOL}>A 900`]);
+  });
+
+  it("send shielded money with no visible party to the shielded pool", () => {
+    const list = [
+      tx("t1", -70, [], 1000, "shielded"),
+      tx("t2", 30, [], 2000, "shielded"),
+      tx("t3", -9, ["B"], 3000, "shielded"),
+    ];
+    expect(brief({ A: list })).toEqual([`A>${SHIELDED} 70`, `${SHIELDED}>A 30`, "A>B 9"]);
+  });
+
+  it("count once when both sides were read, without the sender's fee", () => {
+    expect(brief({ A: [tx("t1", -101, ["B"])], B: [tx("t1", 100, ["A"])] })).toEqual(["A>B 100"]);
+  });
+
+  it("replace an estimate once the receiver's own record is read, and correct the others", () => {
+    const A = [tx("t1", -100, ["B", "C", "D"])];
+    expect(brief({ A, B: [tx("t1", 90, ["A"])] })).toEqual(["A>B 90", "A>C 5 est", "A>D 5 est"]);
+  });
+
+  it("treat the last open share as exact, unless the list of parties was cut short", () => {
+    const B = [tx("t1", 90, ["A"])];
+    expect(brief({ A: [tx("t1", -100, ["B", "C"])], B })).toEqual(["A>B 90", "A>C 10"]);
+    const A = [tx("t1", -100, ["B", "C", "D", "E"])];
+    expect(brief({ A, B, C: [tx("t1", 4, ["A"])], D: [tx("t1", 1, ["A"])] })).toEqual([
+      "A>B 90",
+      "A>C 4",
+      "A>D 1",
+      "A>E 5 est",
     ]);
-    expect(brief(list)).toEqual(["A>B 100"]);
   });
 
-  it("replaces an estimate once the receiver's own record is read, and corrects the others", () => {
-    const sender = ["A", [tx("t1", -100, ["B", "C", "D"])]] as const;
-    expect(brief(resolveTransfers([sender]))).toEqual(["A>B 34 est", "A>C 33 est", "A>D 33 est"]);
-    const list = resolveTransfers([sender, ["B", [tx("t1", 90, ["A"])]]]);
-    expect(brief(list)).toEqual(["A>B 90", "A>C 5 est", "A>D 5 est"]);
+  it("prefer the record shared by fewer parties when both are split", () => {
+    const list = brief({ A: [tx("t1", -90, ["B", "C", "D"])], B: [tx("t1", 50, ["A", "X"])] });
+    expect(list.filter((line) => line.startsWith("A>B"))).toEqual(["A>B 25 est"]);
+  });
+});
+
+const seen = (height: number) => ({ height, time: height });
+const edge = (from: string, to: string, value: number, txCount: number, first: number, last: number): GraphEdge => ({
+  from,
+  to,
+  value: String(value),
+  txCount,
+  firstSeen: seen(first),
+  lastSeen: seen(last),
+});
+const tell = (ledger: Ledger, address: string, ...edges: GraphEdge[]) =>
+  ledger.learn({ address, counterparties: edges.length, edges, next: null });
+/** A graph that follows the money one way. Whoever is in `expanded` brought others along. */
+const chart = (ledger: Ledger, way: "sources" | "destinations", expanded: string[], ...edges: GraphEdge[]) =>
+  ledger.chart(way, {
+    nodes: [...new Set(edges.flatMap(({ from, to }) => [from, to]))].map((address, hop) => ({
+      address,
+      hop,
+      balance: String(hop * 7),
+      txCount: 9,
+      counterparties: 300,
+      expanded: expanded.includes(address),
+    })),
+    edges,
+    complete: true,
+  });
+const tieOf = (ledger: Ledger, a: string, b: string) => ledger.book(a).get(b)!;
+
+describe("sums", () => {
+  it("are money that moved between two dates", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("B", "A", 500, 3, 100, 900));
+    expect(tieOf(ledger, "A", "B")).toMatchObject({
+      a: "A",
+      b: "B",
+      transfers: [],
+      lump: { paid: 0n, back: 500n, count: 3, first: 100, last: 900 },
+      count: 3,
+      first: 100,
+      last: 900,
+    });
+    expect(tieOf(ledger, "B", "A")).toBe(tieOf(ledger, "A", "B"));
   });
 
-  it("treats the last open share as exact, unless the list of parties was cut short", () => {
-    const b = ["B", [tx("t1", 90, ["A"])]] as const;
-    expect(brief(resolveTransfers([["A", [tx("t1", -100, ["B", "C"])]], b]))).toEqual(["A>B 90", "A>C 10"]);
-    const four = resolveTransfers([
-      ["A", [tx("t1", -100, ["B", "C", "D", "E"])]],
-      b,
-      ["C", [tx("t1", 4, ["A"])]],
-      ["D", [tx("t1", 1, ["A"])]],
+  it("of both sides are never added up: whoever counted more transactions knows more", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("A", "B", 500, 3, 400, 900));
+    tell(ledger, "B", edge("A", "B", 800, 5, 100, 900));
+    expect(tieOf(ledger, "A", "B").lump).toEqual({ paid: 800n, back: 0n, count: 5, first: 100, last: 900 });
+  });
+
+  it("lose what was read as single transactions, so nothing counts twice", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("A", "B", 1000, 4, 100, 900), edge("B", "A", 50, 1, 500, 500));
+    ledger.add("A", { items: [tx("t9", -300, ["B"], 900), tx("t5", 50, ["B"], 500)], next: "more" });
+    const tie = tieOf(ledger, "A", "B");
+    expect(tie.lump).toMatchObject({ paid: 700n, back: 0n, count: 3 });
+    expect(tie.transfers.map((t) => t.value)).toEqual([50n, 300n]);
+    expect(tie.count).toBe(5);
+    ledger.add("A", {
+      items: [tx("t4", -200, ["B"], 400), tx("t2", -400, ["B"], 200), tx("t1", -100, ["B"], 100)],
+      next: null,
+    });
+    expect(tieOf(ledger, "A", "B")).toMatchObject({ lump: null, count: 5 });
+    expect(tieOf(ledger, "A", "B").paid).toBeCloseTo(1000 / 1e8, 12);
+  });
+
+  it("put an even split right, because they know who paid how much of a shared transaction", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("A", "B", 90, 1, 100, 100), edge("A", "C", 10, 1, 100, 100));
+    ledger.add("A", { items: [tx("t1", -100, ["B", "C"], 100)], next: null });
+    expect(tieOf(ledger, "A", "B").transfers).toMatchObject([{ value: 90n, estimated: true }]);
+    expect(tieOf(ledger, "A", "C").transfers).toMatchObject([{ value: 10n, estimated: true }]);
+  });
+
+  it("leave out the fee, which is part of what a sender has on record", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("A", "B", 900, 2, 100, 900));
+    ledger.add("A", { items: [tx("t2", -503, ["B"], 900)], next: "more" });
+    // One is missing, so the difference may have moved in that one.
+    expect(tieOf(ledger, "A", "B")).toMatchObject({ transfers: [{ value: 503n }], lump: { paid: 397n } });
+    ledger.add("A", { items: [tx("t1", -400, ["B"], 100)], next: null });
+    const tie = tieOf(ledger, "A", "B");
+    expect(tie.transfers.map(({ value, estimated }) => [value, estimated])).toEqual([
+      [398n, false],
+      [502n, false],
     ]);
-    expect(brief(four)).toEqual(["A>B 90", "A>C 4", "A>D 1", "A>E 5 est"]);
+    expect(tie.lump).toBeNull();
   });
 
-  it("prefers the record shared by fewer parties when both are split", () => {
-    const list = resolveTransfers([
-      ["A", [tx("t1", -90, ["B", "C", "D"])]],
-      ["B", [tx("t1", 50, ["A", "X"])]],
-    ]);
-    expect(brief(list)).toContain("A>B 25 est");
-    expect(list.filter((t) => t.from === "A" && t.to === "B")).toHaveLength(1);
+  it("do not cover transactions from after they end", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("A", "B", 900, 2, 100, 900));
+    // Two were read, but one of them is newer than the sum, so one of the two it speaks of is still missing.
+    ledger.add("A", { items: [tx("t3", -700, ["B"], 950), tx("t2", -500, ["B"], 900)], next: "more" });
+    const tie = tieOf(ledger, "A", "B");
+    expect(tie.transfers.map(({ value }) => value)).toEqual([500n, 700n]);
+    expect(tie.lump).toMatchObject({ paid: 400n, count: 1 });
+    expect(tie.count).toBe(3);
   });
 
-  it("orders transfers by time", () => {
-    const list = resolveTransfers([
-      ["A", [tx("late", 1, ["B"], 3000), tx("early", 2, ["C"], 1000), tx("mid", 3, ["D"], 2000)]],
+  it("do not cover transactions from before they begin", () => {
+    const ledger = new Ledger();
+    tell(ledger, "A", edge("A", "B", 100, 2, 500, 900));
+    ledger.add("B", { items: [tx("t9", 60, ["A"], 900), tx("t1", 7, ["A"], 100)], next: null });
+    const tie = tieOf(ledger, "A", "B");
+    expect(tie.lump).toMatchObject({ paid: 40n, count: 1 });
+    expect(tie).toMatchObject({ count: 3, first: 100, last: 900 });
+  });
+});
+
+describe("graphs", () => {
+  it("say what went one way, and two of them what went both ways", () => {
+    const ledger = new Ledger();
+    chart(ledger, "sources", ["A"], edge("B", "A", 500, 3, 100, 900));
+    expect(tieOf(ledger, "A", "B").lump).toEqual({ paid: 0n, back: 500n, count: 3, first: 100, last: 900 });
+    chart(ledger, "destinations", ["A"], edge("A", "B", 200, 2, 100, 900));
+    const both = { paid: 200n, back: 500n, count: 5, first: 100, last: 900 };
+    expect(tieOf(ledger, "A", "B").lump).toEqual(both);
+    // The next graph goes further and has the same again.
+    chart(ledger, "sources", ["A"], edge("B", "A", 500, 3, 100, 900));
+    expect(tieOf(ledger, "A", "B").lump).toEqual(both);
+  });
+
+  it("are not added to what an address says itself, which is all of it", () => {
+    const ledger = new Ledger();
+    chart(ledger, "sources", ["A"], edge("B", "A", 500, 3, 100, 900));
+    // Two of the five went back.
+    tell(ledger, "B", edge("B", "A", 500, 5, 100, 900), edge("A", "B", 200, 0, 100, 900));
+    expect(tieOf(ledger, "A", "B").lump).toEqual({ paid: 200n, back: 500n, count: 5, first: 100, last: 900 });
+    // And when nothing did, that is known as well.
+    chart(ledger, "sources", ["C"], edge("D", "C", 5, 1, 1, 1));
+    tell(ledger, "D", edge("D", "C", 5, 1, 1, 1));
+    ledger.add("C", { items: [tx("t2", -8, ["D", "E"], 1)], next: null });
+    expect(tieOf(ledger, "C", "D")).toMatchObject({ paid: 0, transfers: [{ value: 0n }] });
+  });
+
+  it("leave transactions alone that went the way they say nothing about", () => {
+    const ledger = new Ledger();
+    chart(ledger, "sources", ["A"], edge("B", "A", 500, 3, 100, 900));
+    ledger.add("A", { items: [tx("t1", -90, ["B", "C"], 400), tx("t2", 100, ["B"], 500)], next: "more" });
+    const tie = tieOf(ledger, "A", "B");
+    expect(tie.transfers.map(({ from, value }) => [from, value])).toEqual([
+      ["A", 45n],
+      ["B", 100n],
     ]);
-    expect(list.map((t) => t.txid)).toEqual(["early", "mid", "late"]);
+    expect(tie.lump).toMatchObject({ paid: 0n, back: 400n, count: 2 });
+    expect(tie.count).toBe(4);
+  });
+
+  it("make an address known in the direction they followed, but do not replace asking it", () => {
+    const ledger = new Ledger();
+    chart(ledger, "sources", ["A", "B"], edge("B", "A", 500, 3, 100, 900), edge("C", "B", 5, 1, 1, 1));
+    expect(["sources", "destinations", "both", undefined].map((way) => ledger.knows("B", way as "both"))).toEqual([
+      true,
+      false,
+      false,
+      true,
+    ]);
+    chart(ledger, "destinations", ["B"], edge("B", "D", 1, 1, 1, 1));
+    expect(ledger.knows("B", "both")).toBe(true);
+    expect(ledger.heard("B")).toBe(false);
+    // At the last step nobody brought anyone along, but it is known how many there would be, and what it holds.
+    expect(ledger.knows("C")).toBe(false);
+    expect(ledger.circle("C")).toMatchObject({ total: 300, named: 1 });
+    expect([ledger.balance("C"), ledger.balance("nobody")]).toEqual([14n, null]);
   });
 });
 
@@ -122,20 +275,26 @@ describe("Ledger", () => {
     });
     ledger.add("A", { items: [tx("t2", 2, ["B"], 2000), tx("t1", 1, ["B"], 1000)], next: null });
     expect(ledger.coverage("A")).toMatchObject({ read: 3, total: 3, complete: true, cursor: null, oldest: 1000 });
-    expect(brief(ledger.transfers())).toEqual(["B>A 1", "B>A 2", "B>A 3"]);
+    expect(movesOf(ledger, "A").map((t) => t.txid)).toEqual(["t1", "t2", "t3"]);
+  });
+
+  it("only makes those ties again that have news", () => {
+    const ledger = ledgerOf({ A: [tx("t1", 1, ["B"]), tx("t2", 1, ["C"])] });
+    const [b, c] = [tieOf(ledger, "A", "B"), tieOf(ledger, "A", "C")];
+    ledger.add("A", { items: [tx("t3", 1, ["C"], 3000)], next: null });
+    expect(tieOf(ledger, "A", "B")).toBe(b);
+    expect(tieOf(ledger, "A", "C")).not.toBe(c);
+    expect(tieOf(ledger, "A", "C").count).toBe(2);
   });
 
   it("reports rewards and money without a visible other side", () => {
-    const ledger = new Ledger();
-    ledger.add("A", {
-      items: [
-        tx("t1", 900, [], 1, "coinbase"),
-        tx("t2", 810, [], 2, "coinbase"),
-        tx("t3", -7, [], 3),
-        tx("t4", 5, ["B"], 4),
-      ],
-      next: null,
-    });
+    const items = [
+      tx("t1", 900, [], 1, "coinbase"),
+      tx("t2", 810, [], 2, "coinbase"),
+      tx("t3", -7, [], 3),
+      tx("t4", 5, ["B"], 4),
+    ];
+    const ledger = ledgerOf({ A: items });
     expect(ledger.coverage("A")).toMatchObject({
       rewards: { count: 2, value: 1710n },
       unattributed: { count: 1, value: 7n },
@@ -144,8 +303,7 @@ describe("Ledger", () => {
   });
 
   it("counts rewards read apart without adding them to the history", () => {
-    const ledger = new Ledger();
-    ledger.add("A", { items: [tx("t1", -5, ["B"], 1000)], next: null });
+    const ledger = ledgerOf({ A: [tx("t1", -5, ["B"], 1000)] });
     ledger.addRewards("A", [tx("r1", 900, [], 2000, "coinbase"), tx("r2", 900, [], 3000, "coinbase")], false);
     expect(ledger.coverage("A")).toMatchObject({
       read: 1,
@@ -156,9 +314,23 @@ describe("Ledger", () => {
       newest: 3000,
       rewards: { count: 2, value: 1800n },
     });
-    expect(brief(ledger.transfers())).toEqual(["A>B 5", `${PROTOCOL}>A 900`, `${PROTOCOL}>A 900`]);
+    expect(movesOf(ledger, "A").map((t) => t.value)).toEqual([5n, 900n, 900n]);
     // Read again with the pages, a reward is still one.
     ledger.add("A", { items: [tx("r1", 900, [], 2000, "coinbase")], next: null });
     expect(ledger.coverage("A")).toMatchObject({ read: 2, others: 1, rewards: { count: 2, value: 1800n } });
+  });
+
+  it("says with how many others an address deals, and how that is known", () => {
+    const ledger = new Ledger();
+    expect(ledger.circle("A")).toBeNull();
+    const item = { address: "B", received: "5", sent: "0", txCount: 1, firstSeen: seen(1), lastSeen: seen(1) };
+    ledger.learn(testimonyOf("A", { txs: 1000, complete: false, total: 335, items: [item] }));
+    expect(ledger.circle("A")).toEqual({ total: 335, named: 1, newest: 1000 });
+    expect(ledger.knows("A")).toBe(true);
+    // B is in A's book, but was never asked itself.
+    expect(ledger.knows("B")).toBe(false);
+    expect(ledger.circle("B")).toBeNull();
+    ledger.add("C", { items: [entry(1, ["D"]), entry(1, ["E"])], next: "more" });
+    expect(ledger.circle("C")).toEqual({ total: 2, named: 2, newest: 2 });
   });
 });

@@ -12,6 +12,7 @@
  *   ?source=demo&seed=7       another network
  */
 import {
+  type AddressGraph,
   type AddressSummary,
   type AddressTx,
   type BalanceHistory,
@@ -230,6 +231,10 @@ export class DemoSource implements LocatedSource {
         lastSeen: { height: partner.last, time: chain.timeOf(partner.last) },
       })),
     };
+  }
+
+  async addressGraph(): Promise<AddressGraph> {
+    throw new SourceError("unsupported", "The simulation only knows with whom each address dealt.");
   }
 
   async addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory> {

@@ -78,7 +78,7 @@ export function StartPage() {
         <p className={s.caption}>Constellation</p>
         <h1 className={s.startTitle}>Follow the money</h1>
         <p className={s.startLede}>
-          Every address is a star. Start from one and see who pays it, who it pays, and how those ties formed over time.
+          Every address is a star. Start from one and trace, hop by hop, where its FLUX came from and where it went.
         </p>
         {indexMissing ? (
           <div className={s.startMissing}>

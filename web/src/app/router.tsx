@@ -1,5 +1,6 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from "@tanstack/react-router";
 import { parseAppsSearch } from "@/features/apps/search";
+import { parseMapSearch } from "@/features/constellation/search";
 import { NotFound } from "@/features/NotFound";
 import { PageError } from "@/features/PageError";
 import { PageLoading } from "./PageLoading";
@@ -52,11 +53,13 @@ const routes = [
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/constellation",
+    validateSearch: parseMapSearch,
     component: lazyRouteComponent(() => import("@/features/constellation/ConstellationPage"), "ConstellationPage"),
   }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/constellation/$address",
+    validateSearch: parseMapSearch,
     component: lazyRouteComponent(() => import("@/features/constellation/ConstellationPage"), "ConstellationPage"),
   }),
   createRoute({

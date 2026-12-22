@@ -60,5 +60,13 @@ export const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
   a[2] + (b[2] - a[2]) * t,
 ];
 
-export const css = ([r, g, b]: Rgb, alpha = 1): string =>
-  `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)} / ${alpha})`;
+/** The canvas asks for the same few colours in every frame. */
+const opaque = new WeakMap<Rgb, string>();
+
+export function css(color: Rgb, alpha = 1): string {
+  const known = alpha === 1 ? opaque.get(color) : undefined;
+  if (known) return known;
+  const text = `rgb(${color.map((part) => Math.round(part * 255)).join(" ")} / ${alpha})`;
+  if (alpha === 1) opaque.set(color, text);
+  return text;
+}

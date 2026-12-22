@@ -257,6 +257,48 @@ export interface Counterparties {
   next?: string | null;
 }
 
+export interface GraphQuery {
+  /** how many steps to go, 1 to 4 (default 2) */
+  hops?: number;
+  /** how many others each address brings along, those with the largest sums, 1 to 50 (default 10) */
+  fanout?: number;
+  /** "in" follows what came in, back to where it came from, "out" what went out (default "both") */
+  direction?: "in" | "out" | "both";
+}
+
+export interface GraphNode {
+  address: string;
+  /** how many steps it is away; the one that was asked about has 0 */
+  hop: number;
+  balance: Zat;
+  txCount: number;
+  /** with how many others it ever dealt, in the graph or not */
+  counterparties: number;
+  /** it brought others along; one with very many does not, nor do those at the last step */
+  expanded: boolean;
+}
+
+/** Everything one address ever gave another. */
+export interface GraphEdge {
+  from: string;
+  to: string;
+  value: Zat;
+  txCount: number;
+  /** of all transactions between the two, whichever way they went */
+  firstSeen: SeenAt;
+  lastSeen: SeenAt;
+}
+
+/** The addresses around one of them: with whom it dealt, with whom those dealt, and so on. */
+export interface AddressGraph {
+  /** the nearest first */
+  nodes: GraphNode[];
+  /** what the search went along; with "in" or "out", what went the other way is not among them */
+  edges: GraphEdge[];
+  /** false when the search ended early for lack of room */
+  complete: boolean;
+}
+
 /** The balance of an address after one block; it holds until the next point. */
 export interface BalancePoint {
   height: Height;
@@ -375,6 +417,8 @@ export interface Capabilities {
   producerStats: boolean;
   /** with whom an address dealt, and how much */
   counterparties: boolean;
+  /** the addresses around one of them, several steps in one answer */
+  graph: boolean;
   /** what an address held over time */
   balanceHistory: boolean;
   /** outputs know whether they are spent */
@@ -399,6 +443,7 @@ export interface ChainSource {
   address(address: string, signal?: AbortSignal): Promise<AddressSummary>;
   addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
   addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties>;
+  addressGraph(address: string, query: GraphQuery, signal?: AbortSignal): Promise<AddressGraph>;
   addressBalance(address: string, points: number, signal?: AbortSignal): Promise<BalanceHistory>;
   addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>>;
   nodes(signal?: AbortSignal): Promise<Registry>;

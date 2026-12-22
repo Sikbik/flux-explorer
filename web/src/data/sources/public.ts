@@ -13,6 +13,7 @@ import { DEV_FUND_ADDRESS, mintedBetween, tierFromCollateral } from "@/chain/pro
 import { ZAT_PER_FLUX } from "@/chain/units";
 import { parsePonHeader, verifySignature } from "@/chain/verify";
 import {
+  type AddressGraph,
   type AddressSummary,
   type AddressTx,
   type BalanceHistory,
@@ -641,6 +642,10 @@ export class PublicSource implements ChainSource {
 
   async addressCounterparties(): Promise<Counterparties> {
     throw new SourceError("unsupported", "The public APIs do not add up with whom an address dealt.");
+  }
+
+  async addressGraph(): Promise<AddressGraph> {
+    throw new SourceError("unsupported", "The public APIs do not know the addresses around another one.");
   }
 
   async addressBalance(): Promise<BalanceHistory> {

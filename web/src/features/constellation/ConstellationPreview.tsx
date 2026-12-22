@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useIndexMissing } from "@/app/queries";
 import { useSource } from "@/app/source";
-import { Session, type Snapshot } from "@/constellation/session";
+import { type Room, Session, type Snapshot } from "@/constellation/session";
 import { Stage } from "@/constellation/stage";
 import { useDocumentVisible, useElementSize, useOnScreen, useReducedMotion } from "@/lib/hooks";
 import { cx } from "@/ui/primitives";
@@ -11,9 +11,9 @@ import s from "./preview.module.css";
 import { useFleets } from "./useSession";
 import { amount, nameOf, plural } from "./words";
 
-/** Enough for the main ties, and only one or two requests. */
-const DEPTH = { enough: 80, atMost: 200 };
-const ROOM = { centre: 9, others: 0 };
+const ROOM: Room = { fanout: [10], opened: 0, asks: 0, stars: 12 };
+/** Where the data source does not add up counterparties: enough for the main ties, in one or two requests. */
+const GLANCE = { enough: 80, atMost: 200 };
 
 export function ConstellationPreview(props: { address: string; className?: string }) {
   return useIndexMissing() ? null : <Preview {...props} />;
@@ -45,7 +45,8 @@ function Miniature({ address, onLead }: { address: string; onLead: (text: string
   const fleets = useFleets();
   const [session, setSession] = useState<Session | null>(null);
   useEffect(() => {
-    const created = new Session({ source, focus: address, axis: "x", room: ROOM, depth: DEPTH, widen: 1.7 });
+    const history = source.capabilities?.counterparties ? null : GLANCE;
+    const created = new Session({ source, focus: address, axis: "x", room: ROOM, history, shape: 2.6 });
     setSession(created);
     void created.open(address);
     return () => created.dispose();
@@ -100,20 +101,17 @@ function leadOf(snapshot: Snapshot): string {
   const { focus, expansions, weights, structure } = snapshot;
   const centre = expansions.get(focus);
   if (centre?.state === "error") return "Its payments could not be read just now.";
-  if (centre?.state !== "ready") return "Reading who it deals with";
-  const { totals } = weights;
-  if (totals.transfers === 0) {
-    const coverage = centre.coverage;
-    if (!coverage || coverage.rewards.count === 0 || coverage.others > 0)
-      return "No payments with other addresses yet.";
-    return coverage.complete ? "It only ever received block rewards." : "Lately it only received block rewards.";
+  if (centre?.state !== "ready") return "Asking with whom it dealt";
+  const circle = structure.stars[0]?.circle;
+  if (!circle || circle.total === 0) {
+    if (!snapshot.rewards) return "No payments with other addresses yet.";
+    return circle?.newest || !centre.coverage?.complete
+      ? "Lately it only received block rewards."
+      : "It only ever received block rewards.";
   }
+  const dealt = `Dealt with ${plural(circle.total, "address", "addresses")}${circle.newest ? " lately" : ""}`;
   const strongest = structure.stars.find((star) => star.kind === "address" && star.id !== focus);
-  // The map then shows where the rewards come from, which is not an address it deals with.
-  if (!strongest && snapshot.rewards) return "Lately it only received block rewards.";
-  const most = strongest ? structure.indexOf.get(strongest.id) : undefined;
-  const weight = most === undefined ? undefined : weights.stars[most];
-  return strongest && weight
-    ? `Dealt with ${plural(totals.relationships, "address", "addresses")} lately, most with ${nameOf(snapshot, strongest.id)}: ${amount(weight.received + weight.sent)}.`
-    : `Dealt with ${plural(totals.relationships, "address", "addresses")} lately.`;
+  const weight = strongest && weights.stars[structure.indexOf.get(strongest.id)!];
+  if (!strongest || !weight) return `${dealt}.`;
+  return `${dealt}, most with ${nameOf(snapshot, strongest.id)}: ${amount(weight.received + weight.sent)}.`;
 }
