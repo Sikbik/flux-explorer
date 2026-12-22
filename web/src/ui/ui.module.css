@@ -606,3 +606,22 @@
   background: repeating-linear-gradient(90deg, var(--meter, var(--accent-500)) 0 2px, transparent 2px 5px);
   transition: width var(--dur-slow) var(--ease-out);
 }
+
+/* A fleet beside an address: quiet figures, tier hexagons. */
+.fleet {
+  display: inline-flex;
+  gap: var(--sp-3);
+  margin-left: var(--sp-3);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.fleet > span[aria-hidden] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

@@ -6,6 +6,7 @@ import { useSource } from "@/app/source";
 import { addZat, fluxNumber, formatCompact, formatCount, formatPercent } from "@/chain/units";
 import type { Distribution } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
+import { FleetMarks, useFleetTallies } from "@/ui/FleetMarks";
 import { NeedsIndex } from "@/ui/NeedsIndex";
 import { PageHeader } from "@/ui/PageHeader";
 import { Amount, Badge, Button, cx, ErrorState, Meter, Panel, Skeleton, shorten } from "@/ui/primitives";
@@ -131,6 +132,7 @@ function Concentration() {
 
 function Table() {
   const list = useRichList();
+  const fleets = useFleetTallies();
   const status = useStatus();
   const supply = status.data?.supply;
   const total = supply?.transparent ? fluxNumber(addZat(supply.transparent, supply.sprout, supply.sapling)) : null;
@@ -168,6 +170,7 @@ function Table() {
           <tbody>
             {items.map((entry) => {
               const label = addressLabel(entry.address);
+              const fleet = fleets.get(entry.address);
               return (
                 <tr key={entry.address}>
                   <td className="num">{formatCount(entry.rank)}</td>
@@ -180,6 +183,7 @@ function Table() {
                         <Badge tone="info">{label}</Badge>
                       </span>
                     )}
+                    <FleetMarks tally={fleet} />
                   </td>
                   <td className={table.right}>
                     <Amount value={entry.balance} unit={false} />

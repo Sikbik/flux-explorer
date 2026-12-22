@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { useCounterparties } from "@/app/queries";
 import { formatCount, zat } from "@/chain/units";
 import { addressLabel } from "@/lib/labels";
+import { FleetMarks, useFleetTallies } from "@/ui/FleetMarks";
 import { Amount, cx, EmptyState, ErrorState, Skeleton, shorten, TimeAgo } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import block from "../block/block.module.css";
@@ -23,6 +24,7 @@ function Side({ value, largest, color }: { value: string; largest: bigint; color
 
 export function Counterparties({ address }: { address: string }) {
   const query = useCounterparties(address);
+  const fleets = useFleetTallies();
   if (query.isPending) return <Skeleton height={220} />;
   if (query.isError) return <ErrorState error={query.error} retry={() => query.refetch()} />;
   const { items, total, txs, complete } = query.data;
@@ -70,6 +72,7 @@ export function Counterparties({ address }: { address: string }) {
                     {shorten(c.address, 8, 5)}
                   </Link>
                   {addressLabel(c.address) && <span className={s.knownAs}>{addressLabel(c.address)}</span>}
+                  <FleetMarks tally={fleets.get(c.address)} />
                 </td>
                 <td className={table.right}>
                   <Side value={c.received} largest={largest} color="var(--viz-1)" />
