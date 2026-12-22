@@ -34,6 +34,7 @@ export function ColumnsChart({
   reference,
   onSelect,
   label,
+  title,
   yTicks = 3,
 }: {
   data: ColumnDatum[];
@@ -43,6 +44,8 @@ export function ColumnsChart({
   reference?: { value: number; label: string };
   onSelect?: (key: string) => void;
   label: string;
+  /** shown above, where nothing else says what this chart counts */
+  title?: string;
   yTicks?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -67,6 +70,7 @@ export function ColumnsChart({
 
   return (
     <ChartFrame
+      title={title}
       label={label}
       legend={series}
       table={() => ({

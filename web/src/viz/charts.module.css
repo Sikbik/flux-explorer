@@ -13,6 +13,14 @@
   min-height: 22px;
 }
 
+.title {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;

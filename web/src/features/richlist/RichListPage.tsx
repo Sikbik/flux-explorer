@@ -109,9 +109,10 @@ function Concentration() {
         <Panel title="Who holds it" subtitle="Shares of all transparent FLUX, by the size of the holder">
           <Holders data={data} held={held} />
         </Panel>
-        <Panel title="Balance sizes" subtitle="Addresses and FLUX in each range, in FLUX">
+        <Panel title="Balance sizes" subtitle="By what an address holds: how many there are, and what they hold">
           <div className={s.sizeCharts}>
             <ColumnsChart
+              title="Addresses"
               label="Addresses by balance size"
               data={buckets.map((b) => ({
                 key: b.min,
@@ -123,6 +124,7 @@ function Concentration() {
               format={(v) => formatCompact(v)}
             />
             <ColumnsChart
+              title="FLUX they hold"
               label="FLUX held by balance size"
               data={buckets.map((b) => ({
                 key: b.min,

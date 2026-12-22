@@ -19,12 +19,15 @@ export function ChartFrame({
   legend,
   table,
   label,
+  title,
   children,
 }: {
   legend?: LegendItem[];
   table: () => TableData;
   /** names the table for assistive technology */
   label: string;
+  /** in place of a legend, for a chart of one series that needs naming */
+  title?: string;
   children: ReactNode;
 }) {
   const [asTable, setAsTable] = useState(false);
@@ -42,7 +45,7 @@ export function ChartFrame({
             ))}
           </ul>
         ) : (
-          <span />
+          <span className={s.title}>{title}</span>
         )}
         <button type="button" className={s.tableToggle} onClick={() => setAsTable((v) => !v)} aria-pressed={asTable}>
           {asTable ? <ChartColumn size={13} /> : <Table2 size={13} />}
