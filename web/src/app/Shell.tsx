@@ -1,0 +1,285 @@
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import {
+  Activity,
+  Blocks,
+  Boxes,
+  ChartNoAxesCombined,
+  CircleDollarSign,
+  Cloud,
+  Network,
+  Orbit,
+  Search,
+  Settings2,
+} from "lucide-react";
+import { motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import { BLOCK_SECONDS } from "@/chain/protocol";
+import { useReducedMotion } from "@/lib/hooks";
+import { type MotionSetting, useSettings } from "@/lib/settings";
+import { useNow } from "@/lib/time";
+import { cx, Kbd, RollingNumber, Segmented } from "@/ui/primitives";
+import { useLive } from "./live";
+import { useStatus } from "./queries";
+import { SearchPalette } from "./Search";
+import s from "./shell.module.css";
+import { SOURCES, switchSource, useSource } from "./source";
+import { titleFor } from "./titles";
+
+const NAV = [
+  { to: "/", label: "Pulse", icon: Activity },
+  { to: "/blocks", label: "Blocks", icon: Blocks },
+  { to: "/nodes", label: "FluxNodes", icon: Network },
+  { to: "/cloud", label: "Cloud", icon: Cloud },
+  { to: "/constellation", label: "Constellation", icon: Orbit },
+  { to: "/rich-list", label: "Rich list", icon: Boxes },
+  { to: "/observatory", label: "Observatory", icon: ChartNoAxesCombined },
+  { to: "/supply", label: "Supply", icon: CircleDollarSign },
+] as const;
+
+function isActive(path: string, to: string): boolean {
+  if (to === "/") return path === "/";
+  if (to === "/blocks") return path.startsWith("/block") || path.startsWith("/tx");
+  if (to === "/nodes") return path.startsWith("/node");
+  return path.startsWith(to);
+}
+
+function ViewMenu() {
+  const source = useSource();
+  const { motion: motionSetting, setMotion, globeQuality, setGlobeQuality } = useSettings();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (!wrap.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className={s.menuWrap} ref={wrap}>
+      <button
+        type="button"
+        className={s.menuButton}
+        aria-label="View options"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Settings2 size={16} />
+      </button>
+      {open && (
+        <div className={s.menu} role="dialog" aria-label="View options">
+          <span className={s.menuTitle}>Data source</span>
+          {SOURCES.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={s.sourceOption}
+              aria-pressed={option.id === source.id}
+              onClick={() => switchSource(option.id)}
+            >
+              <span className={s.sourceName}>{option.name}</span>
+              <span className={s.sourceText}>{option.text}</span>
+            </button>
+          ))}
+          <span className={s.menuTitle}>Motion</span>
+          <Segmented<MotionSetting>
+            label="Motion"
+            value={motionSetting}
+            onChange={setMotion}
+            options={[
+              { value: "system", label: "System" },
+              { value: "full", label: "Full" },
+              { value: "reduced", label: "Reduced" },
+            ]}
+          />
+          <span className={s.menuTitle}>Globe quality</span>
+          <Segmented
+            label="Globe quality"
+            value={globeQuality}
+            onChange={setGlobeQuality}
+            options={[
+              { value: "auto", label: "Auto" },
+              { value: "low", label: "Low" },
+              { value: "high", label: "High" },
+            ]}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Fills over the 30 second slot after each block; turns amber while the next block is late. */
+function SlotBar({ time }: { time: number }) {
+  const now = useNow();
+  const age = now - time;
+  if (age > BLOCK_SECONDS + 8) {
+    return (
+      <div className={s.slot} aria-hidden="true">
+        <div className={s.slotLate} style={{ height: "100%" }} />
+      </div>
+    );
+  }
+  return (
+    <div className={s.slot} aria-hidden="true">
+      {/* Keyed by block time, so the animation restarts with each block. */}
+      <SlotFill key={time} age={age} />
+    </div>
+  );
+}
+
+function SlotFill({ age }: { age: number }) {
+  const [delay] = useState(() => -Math.max(0, Math.min(BLOCK_SECONDS, age)));
+  return (
+    <div className={s.slotFill} style={{ animationDelay: `${delay}s`, ["--slot" as string]: `${BLOCK_SECONDS}s` }} />
+  );
+}
+
+function NetworkPill() {
+  const connection = useLive((state) => state.connection);
+  const latest = useLive((state) => state.latest);
+  const status = useStatus();
+  const height = Math.max(latest?.block.height ?? 0, status.data?.height ?? 0);
+  const source = useSource();
+  return (
+    <Link
+      to="/block/$id"
+      params={{ id: String(height) }}
+      className={s.network}
+      disabled={!height}
+      title={`${source.label}: ${connection}`}
+    >
+      <span
+        key={latest?.block.height ?? "idle"}
+        className={cx(
+          s.liveDot,
+          connection === "live" && s.beat,
+          connection === "polling" && s.polling,
+          connection === "offline" && s.offline,
+        )}
+      />
+      {height ? <RollingNumber value={height} /> : "…"}
+      <span className="sr-only">latest block, connection {connection}</span>
+    </Link>
+  );
+}
+
+export function Shell() {
+  const path = useRouterState({ select: (state) => state.location.pathname });
+
+  useEffect(() => {
+    document.title = titleFor(path);
+  }, [path]);
+  const source = useSource();
+  const latest = useLive((state) => state.latest);
+  const status = useStatus();
+  const reduced = useReducedMotion();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const time = latest?.block.time ?? status.data?.time;
+
+  useEffect(() => {
+    document.documentElement.dataset.motion = reduced ? "reduced" : "full";
+  }, [reduced]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const typing = event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]");
+      if ((event.key === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <div className={s.shell}>
+      <div className="backdrop" aria-hidden="true" />
+      <a className="sr-only" href="#main">
+        Skip to content
+      </a>
+      <header className={s.header}>
+        <Link to="/" className={s.brand} aria-label="Flux Explorer">
+          <img src="/brand/flux-symbol.svg" alt="" />
+          <span>
+            <span className={s.brandName}>Flux</span> <span className={s.brandSub}>Explorer</span>
+          </span>
+        </Link>
+        <nav className={s.nav} aria-label="Sections">
+          {NAV.map((item) => {
+            const active = isActive(path, item.to);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={cx(s.navLink, active && s.navActive)}
+                aria-current={active ? "page" : undefined}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="nav-pill"
+                    className={s.navPill}
+                    transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 36 }}
+                  />
+                )}
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className={s.tools}>
+          <button type="button" className={s.searchButton} onClick={() => setSearchOpen(true)}>
+            <Search size={15} aria-hidden="true" />
+            <span className="sr-only">Search:</span>
+            <span className={s.searchLabel}>Height, hash, address, node</span>
+            <Kbd>⌘K</Kbd>
+          </button>
+          <NetworkPill />
+          <ViewMenu />
+        </div>
+        {time ? <SlotBar time={time} /> : null}
+      </header>
+
+      <main id="main" className={s.main}>
+        <Outlet />
+      </main>
+
+      <footer className={s.footer}>
+        <span>
+          {source.id === "rattle" && "Data from fluxd-rattle, which checks every block from genesis."}
+          {source.id === "public" && "Live data from the public Flux APIs."}
+          {source.id === "demo" && "Simulated data. Nothing on this page is real."}
+        </span>
+        <span>
+          <a href="https://github.com/Sikbik/flux-explorer">Flux Explorer</a> and{" "}
+          <a href="https://github.com/Sikbik/fluxd-rattle">fluxd-rattle</a>, open source (
+          <a href="/licenses.txt">licences</a>)
+        </span>
+      </footer>
+
+      <nav className={s.tabbar} aria-label="Sections">
+        {NAV.map((item) => (
+          <Link key={item.to} to={item.to} className={cx(s.tab, isActive(path, item.to) && s.tabActive)}>
+            <item.icon />
+            {item.label}
+          </Link>
+        ))}
+        <button type="button" className={s.tab} onClick={() => setSearchOpen(true)}>
+          <Search />
+          Search
+        </button>
+      </nav>
+
+      <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
+    </div>
+  );
+}

@@ -1,0 +1,138 @@
+.dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(560px, calc(100dvh - 96px));
+  margin: 12vh auto auto;
+  padding: 0;
+  border: 1px solid var(--line-blue);
+  border-radius: var(--radius-lg);
+  background: var(--glass-strong);
+  backdrop-filter: blur(28px) saturate(1.4);
+  box-shadow: var(--shadow-float), var(--glow-accent);
+  color: var(--text-1);
+  overflow: hidden;
+}
+
+.dialog::backdrop {
+  background: rgb(2 3 8 / 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.dialog[open] {
+  animation: open 220ms var(--ease-out);
+}
+
+@keyframes open {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.985);
+  }
+}
+
+:global(:root[data-motion="reduced"]) .dialog[open] {
+  animation: none;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--accent-400);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-16);
+  color: var(--text-1);
+}
+
+.input:focus-visible {
+  box-shadow: none;
+}
+
+.input::placeholder {
+  color: var(--text-4);
+}
+
+.results {
+  overflow-y: auto;
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.empty {
+  padding: var(--sp-5);
+  text-align: center;
+  color: var(--text-3);
+}
+
+.option {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+}
+
+.option[aria-selected="true"]:not(:disabled) {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--line-blue);
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--accent-400);
+}
+
+.icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.arrow {
+  color: var(--text-4);
+}
+
+.option[aria-selected="true"] .arrow {
+  color: var(--text-1);
+}

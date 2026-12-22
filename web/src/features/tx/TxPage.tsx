@@ -1,0 +1,223 @@
+import { Link, useParams } from "@tanstack/react-router";
+import { CircleDashed, Lock } from "lucide-react";
+import { useTx } from "@/app/queries";
+import shell from "@/app/shell.module.css";
+import { formatBytes, formatCount, zat } from "@/chain/units";
+import { SourceError, type Transaction } from "@/data/contract";
+import { formatDateTime } from "@/lib/time";
+import { PageHeader } from "@/ui/PageHeader";
+import { Amount, Badge, EmptyState, ErrorState, Hash, KindChip, Panel, Skeleton, TimeAgo } from "@/ui/primitives";
+import table from "@/ui/table.module.css";
+import block from "../block/block.module.css";
+import { AppMessage, opReturnText } from "./AppMessage";
+import { Flow } from "./Flow";
+import { NodeOp } from "./NodeOp";
+import s from "./tx.module.css";
+
+function Outputs({ tx }: { tx: Transaction }) {
+  const known = tx.outputs.some((o) => o.spentBy !== undefined);
+  return (
+    <Panel title="Outputs" flush>
+      <div className={table.scroll}>
+        <table className={table.table}>
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">To</th>
+              <th scope="col" className={table.hideSm}>
+                Script
+              </th>
+              {known && <th scope="col">Spent</th>}
+              <th scope="col" className={table.right}>
+                FLUX
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {tx.outputs.map((output) => (
+              <tr key={output.n}>
+                <td className="muted">{output.n}</td>
+                <td>
+                  {output.address ? (
+                    <Hash value={output.address} lead={12} tail={10}>
+                      {(short) => (
+                        <Link to="/address/$address" params={{ address: output.address! }}>
+                          {short}
+                        </Link>
+                      )}
+                    </Hash>
+                  ) : output.data ? (
+                    <span className="mono" title={output.data}>
+                      {opReturnText(output.data)
+                        .replace(/[^\x20-\x7e]/g, "·")
+                        .slice(0, 64) || "data"}
+                    </span>
+                  ) : (
+                    <span className="muted">No address</span>
+                  )}
+                </td>
+                <td className={table.hideSm}>
+                  <span className="muted">{output.type === "opreturn" ? "OP_RETURN" : output.type.toUpperCase()}</span>
+                </td>
+                {known && (
+                  <td>
+                    {output.type === "opreturn" ? (
+                      <span className="muted">Data</span>
+                    ) : output.spentBy ? (
+                      <Link to="/tx/$txid" params={{ txid: output.spentBy.txid }}>
+                        at {formatCount(output.spentBy.height)}
+                      </Link>
+                    ) : output.spentBy === null ? (
+                      <Badge tone="ok">Unspent</Badge>
+                    ) : (
+                      <span className="muted">Unknown</span>
+                    )}
+                  </td>
+                )}
+                <td className={table.right}>
+                  <Amount value={output.value} unit={false} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function appHashOf(tx: Transaction): string | null {
+  if (tx.kind !== "app") return null;
+  const data = tx.outputs.find((o) => o.type === "opreturn" && o.data)?.data;
+  const hash = data ? opReturnText(data) : "";
+  return /^[0-9a-f]{64}$/i.test(hash) ? hash : null;
+}
+
+export function TxPage() {
+  const { txid } = useParams({ from: "/tx/$txid" });
+  const query = useTx(txid);
+
+  if (query.isPending) {
+    return (
+      <div className={shell.page}>
+        <Skeleton width={300} height={44} />
+        <Skeleton height={90} />
+        <Skeleton height={280} />
+      </div>
+    );
+  }
+
+  if (query.isError) {
+    return (
+      <div className={shell.page}>
+        <PageHeader title="Transaction">
+          <Hash value={txid} lead={32} tail={12} />
+        </PageHeader>
+        {query.error instanceof SourceError && query.error.kind === "notFound" ? (
+          <EmptyState title="No such transaction" icon={<CircleDashed size={44} strokeWidth={1.25} />}>
+            The chain holds no transaction with this ID. Pending transactions are not shown.
+          </EmptyState>
+        ) : (
+          <ErrorState error={query.error} retry={() => query.refetch()} />
+        )}
+      </div>
+    );
+  }
+
+  const tx = query.data;
+  const nodeOp = tx.fluxnode;
+  const appHash = appHashOf(tx);
+  const valueOut = tx.outputs.reduce((a, o) => a + zat(o.value), 0n);
+
+  return (
+    <div className={shell.page}>
+      <PageHeader
+        kicker={
+          <>
+            <KindChip kind={tx.kind} />
+            {tx.block ? (
+              <span>
+                {formatCount(tx.confirmations)} {tx.confirmations === 1 ? "confirmation" : "confirmations"}
+              </span>
+            ) : (
+              <Badge tone="warn">Not yet in a block</Badge>
+            )}
+            {tx.shielded && (
+              <Badge tone="info" icon={<Lock />}>
+                Shielded parts are private
+              </Badge>
+            )}
+          </>
+        }
+        title="Transaction"
+      >
+        <Hash value={tx.txid} lead={32} tail={32} />
+      </PageHeader>
+
+      <dl className={block.summary}>
+        <div>
+          <dt>Block</dt>
+          <dd>
+            {tx.block ? (
+              <Link to="/block/$id" params={{ id: String(tx.block.height) }}>
+                {formatCount(tx.block.height)}
+              </Link>
+            ) : (
+              "Pending"
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Time</dt>
+          <dd title={tx.block ? formatDateTime(tx.block.time) : undefined}>
+            {tx.block ? <TimeAgo time={tx.block.time} /> : "Now"}
+          </dd>
+        </div>
+        <div>
+          <dt>{nodeOp ? "FLUX moved" : "Output total"}</dt>
+          <dd>{nodeOp ? "None" : <Amount value={valueOut} unit={false} />}</dd>
+        </div>
+        <div>
+          <dt>Fee</dt>
+          <dd>{tx.fee === null ? "Unknown" : <Amount value={tx.fee} unit={false} />}</dd>
+        </div>
+        <div>
+          <dt>Size</dt>
+          <dd>{tx.size === null ? "Unknown" : formatBytes(tx.size)}</dd>
+        </div>
+      </dl>
+
+      {nodeOp ? (
+        <NodeOp op={nodeOp} />
+      ) : (
+        <Panel title="Value flow" subtitle={`Version ${tx.version}`}>
+          <Flow tx={tx} />
+        </Panel>
+      )}
+
+      {appHash && <AppMessage hash={appHash} />}
+
+      {tx.shielded && (
+        <Panel
+          title="Shielded activity"
+          subtitle="Amounts and addresses inside the shielded pools cannot be seen by anyone"
+        >
+          <dl className={s.kv}>
+            <dt>Sapling spends and outputs</dt>
+            <dd>
+              {formatCount(tx.shielded.saplingSpends)} spends, {formatCount(tx.shielded.saplingOutputs)} outputs
+            </dd>
+            <dt>Sprout JoinSplits</dt>
+            <dd>{formatCount(tx.shielded.joinSplits)}</dd>
+            <dt>Sapling value balance</dt>
+            <dd>
+              <Amount value={tx.shielded.saplingBalance} sign />
+            </dd>
+          </dl>
+        </Panel>
+      )}
+
+      {tx.outputs.length > 0 && <Outputs tx={tx} />}
+    </div>
+  );
+}

@@ -1,0 +1,110 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: var(--sp-5);
+  align-items: stretch;
+}
+
+.balance {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(2.6rem, 4.6vw, 4rem);
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.flowStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0 0;
+}
+
+.flowStats dt {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.flowStats dd {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--fs-22);
+  letter-spacing: -0.03em;
+}
+
+.fleetStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+/* In a half-width section, two to a row keeps long durations on one line. */
+@container (max-width: 760px) {
+  .fleetStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.hive {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.hive a {
+  display: block;
+  opacity: var(--shade, 1);
+  padding: 1px;
+  transition: transform var(--dur-fast);
+}
+
+.hive a:hover {
+  transform: scale(1.5);
+  opacity: 1;
+}
+
+.hiveNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--sp-3);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.counterparties {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+@media (max-width: 980px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.balanceLabel {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}

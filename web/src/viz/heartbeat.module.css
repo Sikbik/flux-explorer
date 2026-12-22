@@ -1,0 +1,111 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.heads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-5);
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-13);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-basis: 0;
+  min-width: max-content;
+  white-space: nowrap;
+}
+
+.aligned {
+  position: relative;
+  height: 1.55em;
+}
+
+.aligned .head {
+  position: absolute;
+  top: 0;
+}
+
+.plot {
+  position: relative;
+  width: 100%;
+}
+
+.canvas {
+  display: block;
+}
+
+.pointer {
+  cursor: pointer;
+}
+
+.tip {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 12px));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(12px);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tipTier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.tipRisk {
+  color: var(--status-warn);
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.keyNext,
+.keyPulse,
+.keyRisk {
+  width: 10px;
+  height: 10px;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.keyNext {
+  background: #ffffff;
+}
+
+.keyPulse {
+  background: linear-gradient(90deg, var(--tier-cumulus), var(--tier-nimbus), var(--tier-stratus));
+}
+
+.keyRisk {
+  background: var(--status-warn);
+}

@@ -1,0 +1,60 @@
+.boot {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--sp-4);
+  text-align: center;
+  padding: var(--sp-5);
+}
+
+.mark {
+  width: 120px;
+  height: 120px;
+}
+
+.cell {
+  fill: none;
+  stroke: var(--flux-blue-2);
+  stroke-width: 1.5;
+  opacity: 0.2;
+  animation: cell 1.6s var(--ease-in-out) infinite;
+}
+
+.core {
+  fill: var(--flux-blue);
+  animation: core 1.6s var(--ease-in-out) infinite;
+  transform-origin: center;
+}
+
+@keyframes cell {
+  40% {
+    opacity: 1;
+    fill: rgb(43 97 209 / 0.25);
+  }
+}
+
+@keyframes core {
+  50% {
+    transform: scale(0.86);
+    filter: drop-shadow(0 0 12px var(--accent-glow));
+  }
+}
+
+.text {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.detail {
+  color: var(--status-crit);
+  max-width: 56ch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cell,
+  .core {
+    animation: none;
+  }
+}

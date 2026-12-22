@@ -1,0 +1,56 @@
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-top: var(--sp-5);
+}
+
+.sectionHead h2 {
+  font-weight: 200;
+  font-size: clamp(1.6rem, 3vw, 2.4rem);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.sectionHead p {
+  max-width: 62ch;
+  margin-top: var(--sp-2);
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+
+.shares {
+  width: 100%;
+  margin-bottom: var(--sp-5);
+  font-size: var(--fs-13);
+}
+
+.shares th,
+.shares td {
+  padding: 6px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--line-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.shares thead th {
+  color: var(--text-3);
+  font-weight: 600;
+  font-size: var(--fs-12);
+}
+
+.shares tbody th {
+  font-weight: 600;
+}
+
+.shares tr > :first-child {
+  text-align: left;
+}
+
+.subhead {
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}

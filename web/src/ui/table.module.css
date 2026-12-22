@@ -1,0 +1,125 @@
+.scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  font-size: var(--fs-13);
+}
+
+.table th {
+  padding: 8px 12px;
+  text-align: left;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: var(--fs-11);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-1);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 8px;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 2px;
+}
+
+.table tbody tr {
+  transition: background var(--dur-fast);
+}
+
+.table tbody tr:hover {
+  background: rgb(79 122 212 / 0.07);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table th.right,
+.table td.right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.fresh {
+  animation: fresh 2.4s var(--ease-out);
+}
+
+@keyframes fresh {
+  0% {
+    background: rgb(79 122 212 / 0.32);
+    box-shadow: inset 3px 0 0 var(--hot);
+  }
+  100% {
+    background: transparent;
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-4);
+}
+
+@media (max-width: 720px) {
+  .hideSm {
+    display: none;
+  }
+
+  .table th:first-child,
+  .table td:first-child {
+    padding-left: 2px;
+  }
+
+  .table th:last-child,
+  .table td:last-child {
+    padding-right: 2px;
+  }
+}
+
+.table td.right,
+.table td:global(.num) {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.table tbody tr:hover td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent-500);
+}
+
+/* Row headers are data, not column headings. */
+.table tbody th:first-child {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  color: var(--text-1);
+  font-family: var(--font-body);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  border-bottom-color: var(--line-1);
+  vertical-align: middle;
+}
+
+.table tbody tr:last-child th:first-child {
+  border-bottom: 0;
+}

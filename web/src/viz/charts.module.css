@@ -1,0 +1,342 @@
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 22px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legendKey {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.legendLine {
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.tableToggle {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tableToggle:hover {
+  color: var(--text-1);
+}
+
+.plot {
+  position: relative;
+  width: 100%;
+  touch-action: pan-y;
+}
+
+.plot svg {
+  display: block;
+  overflow: visible;
+}
+
+.grid {
+  stroke: rgb(134 161 218 / 0.24);
+  stroke-width: 1;
+  stroke-dasharray: 1 5;
+  shape-rendering: crispEdges;
+}
+
+.axis {
+  stroke: var(--viz-axis);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.tick {
+  fill: var(--text-3);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.reference {
+  stroke: var(--text-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.referenceLabel {
+  fill: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+.marker {
+  stroke: var(--line-blue-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.crosshair {
+  stroke: rgb(255 255 255 / 0.35);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.hit {
+  fill: transparent;
+}
+
+.column {
+  transition: opacity var(--dur-fast);
+}
+
+.dimmed {
+  opacity: 0.45;
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  min-width: 150px;
+  max-width: 260px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-12);
+}
+
+.tooltipTitle {
+  color: var(--text-3);
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+
+.tooltipRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.tooltipValue {
+  font-weight: 650;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltipName {
+  color: var(--text-3);
+}
+
+.tableWrap {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.dataTable {
+  font-size: var(--fs-12);
+}
+
+.dataTable th,
+.dataTable td {
+  padding: 4px 10px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dataTable td {
+  border-top: 1px solid var(--line-1);
+}
+
+.dataTable th {
+  position: sticky;
+  top: 0;
+  background: var(--void);
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+.dataTable th:first-child,
+.dataTable td:first-child {
+  text-align: left;
+}
+
+.line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.drawIn {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 900ms var(--ease-out) forwards;
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.grow {
+  transform-origin: bottom;
+  transform-box: fill-box;
+  animation: grow 520ms var(--ease-out) both;
+}
+
+@keyframes grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+:global(:root[data-motion="reduced"]) .drawIn,
+:global(:root[data-motion="reduced"]) .grow {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+/* Ranked horizontal bars */
+.ranked {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rankedRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  align-items: baseline;
+}
+
+.rankedName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.rankedValue {
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.rankedTrack {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 8px;
+  padding-right: 4px;
+  background: linear-gradient(var(--line-2) 0 0) left center / 100% 1px no-repeat;
+}
+
+.rankedFill {
+  position: relative;
+  top: 3px;
+  height: 2px;
+  background: var(--viz-1);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+
+/* Each bar ends in a hexagon. */
+.rankedFill::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 7px;
+  height: 8px;
+  background: inherit;
+  clip-path: var(--hex);
+}
+
+/* Segmented composition bar */
+.composition {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.tall {
+  height: 28px;
+  border-radius: 0;
+}
+
+.thin {
+  height: 3px;
+  border-radius: 0;
+}
+
+.segment {
+  height: 100%;
+  min-width: 3px;
+  position: relative;
+  transition: flex-grow var(--dur-slow) var(--ease-out);
+}
+
+.tall .segment {
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  overflow: hidden;
+  font-size: var(--fs-12);
+  font-weight: 700;
+  color: #05070c;
+  white-space: nowrap;
+  container-type: inline-size;
+}
+
+.segmentLabel {
+  display: none;
+}
+
+@container (min-width: 46px) {
+  .segmentLabel {
+    display: inline;
+  }
+}

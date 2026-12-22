@@ -1,0 +1,215 @@
+.gauges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr);
+  gap: var(--sp-5);
+  align-items: center;
+}
+
+.gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0;
+  text-align: center;
+}
+
+.gaugeFrame {
+  position: relative;
+  width: min(100%, 190px);
+  aspect-ratio: 1;
+}
+
+.gaugeFrame svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.gaugeFill {
+  filter: drop-shadow(0 0 6px currentColor);
+  transition: stroke-dasharray 900ms var(--ease-out);
+}
+
+.gaugeCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.gaugeValue {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(2rem, 3vw, 2.8rem);
+  letter-spacing: -0.05em;
+  line-height: 1;
+}
+
+.gaugeWord {
+  margin-top: 4px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.gauge figcaption {
+  display: flex;
+  flex-direction: column;
+}
+
+.gauge figcaption strong {
+  font-family: var(--font-display);
+  font-weight: 250;
+  font-size: var(--fs-36);
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+}
+
+.gauge figcaption span {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.bandwidth {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-left: var(--sp-5);
+  border-left: 1px solid var(--line-1);
+}
+
+.bandwidthValue {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(2.2rem, 4.2vw, 3.8rem);
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.bandwidth span:last-child {
+  font-size: var(--fs-12);
+}
+
+.tier {
+  text-align: left;
+}
+
+.tierName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-5);
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.versions li {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.section {
+  margin-top: var(--sp-6);
+  font-weight: 200;
+  font-size: clamp(1.6rem, 3vw, 2.4rem);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.detail {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-weight: 500;
+  font-size: var(--fs-12);
+}
+
+.apps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.apps li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.apps li:last-child {
+  border-bottom: 0;
+}
+
+.apps li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.appName {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appText {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appMeta {
+  align-items: flex-end;
+  flex-shrink: 0;
+  font-size: var(--fs-12);
+}
+
+@media (max-width: 980px) {
+  .gauges {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bandwidth {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    padding-top: var(--sp-4);
+    border-left: 0;
+    border-top: 1px solid var(--line-1);
+  }
+}
+
+@media (max-width: 520px) {
+  .gauges {
+    gap: var(--sp-3);
+  }
+
+  .gaugeValue {
+    font-size: var(--fs-18);
+  }
+
+  .gauge figcaption strong {
+    font-size: var(--fs-16);
+  }
+}

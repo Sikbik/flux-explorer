@@ -1,0 +1,113 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.big {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(2.8rem, 6vw, 4.6rem);
+  line-height: 1;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+}
+
+.globe {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  margin-bottom: var(--sp-4);
+  border-radius: var(--radius-md);
+  background: radial-gradient(circle at 50% 50%, rgb(43 97 209 / 0.12), transparent 70%);
+  overflow: hidden;
+}
+
+.globeCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-3);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-size: var(--fs-13);
+}
+
+.blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.blocks a {
+  display: inline-block;
+  padding: 3px 0;
+  margin-right: var(--sp-3);
+  font-size: var(--fs-13);
+}
+
+.hardware {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+  margin: 0;
+}
+
+.hardware dt {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.hardware dd {
+  margin: 2px 0 var(--sp-2);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-18);
+}
+
+.hardware span {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--fs-12);
+}
+
+.speed {
+  display: flex;
+  gap: var(--sp-5);
+  margin-top: var(--sp-4);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .hardware {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The node's tier as a mark: an outlined hexagon around a lit core. */
+.crest {
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--tier) 55%, transparent));
+}
+
+.crest > * {
+  grid-area: 1 / 1;
+}

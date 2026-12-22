@@ -1,0 +1,259 @@
+.flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(30px, 0.55fr) 10px minmax(30px, 0.55fr) minmax(0, 1fr);
+  align-items: center;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.legsLeft,
+.legsRight {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legsLeft li,
+.legsRight li {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.legsLeft li {
+  align-items: flex-end;
+  padding-right: 10px;
+}
+
+.legsRight li {
+  align-items: flex-start;
+  padding-left: 10px;
+}
+
+.legTop {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--fs-13);
+}
+
+.legsLeft .legTop {
+  flex-direction: row-reverse;
+}
+
+.legDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.legNote {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.legValue {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-14);
+}
+
+.curves {
+  width: 100%;
+  overflow: visible;
+}
+
+.ribbon {
+  fill: none;
+  opacity: 0.34;
+  vector-effect: non-scaling-stroke;
+  transition: opacity var(--dur-fast);
+}
+
+.ribbon:hover {
+  opacity: 0.6;
+}
+
+.spark {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 3 19;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  animation: flow 1.5s linear infinite;
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+:global(:root[data-motion="reduced"]) .spark {
+  animation: none;
+}
+
+.core {
+  width: 10px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--accent-400), var(--accent-700));
+  box-shadow: 0 0 26px var(--accent-glow);
+}
+
+.dim {
+  opacity: 0.5;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px var(--sp-5);
+  margin: 0;
+}
+
+.kv dt {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.appName {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-16);
+}
+
+.appName span {
+  font-family: var(--font-body);
+  font-weight: 400;
+  font-size: var(--fs-13);
+}
+
+.image {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.op {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: center;
+}
+
+.beat {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 120px;
+}
+
+.beat svg {
+  filter: drop-shadow(0 0 14px var(--tier));
+  animation: beat 2s var(--ease-in-out) infinite;
+}
+
+.beat::before,
+.beat::after {
+  content: "";
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid var(--tier);
+  opacity: 0;
+  animation: ripple 2s var(--ease-out) infinite;
+}
+
+.beat::after {
+  animation-delay: 0.35s;
+}
+
+@keyframes beat {
+  12% {
+    transform: scale(1.14);
+  }
+  24% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ripple {
+  from {
+    opacity: 0.7;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+
+:global(:root[data-motion="reduced"]) .beat svg,
+:global(:root[data-motion="reduced"]) .beat::before,
+:global(:root[data-motion="reduced"]) .beat::after {
+  animation: none;
+}
+
+@media (max-width: 720px) {
+  .flow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
+
+  .curves,
+  .core {
+    display: none;
+  }
+
+  .legsLeft li {
+    align-items: flex-start;
+    padding: 0;
+  }
+
+  .legsRight li {
+    padding: 0;
+  }
+
+  .legsLeft .legTop {
+    flex-direction: row;
+  }
+
+  .legsRight {
+    border-top: 1px solid var(--line-1);
+    padding-top: var(--sp-3);
+  }
+
+  .op {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kv {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .kv dt {
+    margin-top: 6px;
+  }
+}

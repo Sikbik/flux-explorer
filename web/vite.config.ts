@@ -22,6 +22,8 @@ export default defineConfig({
   build: {
     target: "es2024",
     sourcemap: false,
+    // The licences of everything bundled, served beside the site.
+    license: { fileName: "licenses.txt" },
     chunkSizeWarningLimit: 900,
   },
   worker: { format: "es" },

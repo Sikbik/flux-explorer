@@ -1,0 +1,58 @@
+.height {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-14);
+}
+
+.producer {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.mix {
+  min-width: 190px;
+  width: 26%;
+}
+
+.count {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 5px;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.under,
+.narrow {
+  display: none;
+}
+
+/* On phones the age moves under the height and labels shorten, so every column fits. */
+@media (max-width: 720px) {
+  .mix {
+    min-width: 56px;
+    width: auto;
+  }
+
+  .tierName {
+    display: none;
+  }
+
+  .height {
+    font-size: var(--fs-13);
+  }
+
+  .under {
+    display: block;
+    font-size: var(--fs-11);
+  }
+
+  .wide {
+    display: none;
+  }
+
+  .narrow {
+    display: inline;
+  }
+}

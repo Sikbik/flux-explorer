@@ -1,0 +1,26 @@
+.tier {
+  text-align: left;
+}
+
+.tierName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.tierName span {
+  font-weight: 400;
+  font-size: var(--fs-12);
+}
+
+.past {
+  color: var(--text-3);
+}
+
+.next {
+  background: rgb(79 122 212 / 0.12);
+}
+
+.barHead {
+  width: 28%;
+}

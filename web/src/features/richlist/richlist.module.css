@@ -1,0 +1,37 @@
+.barHead {
+  width: 22%;
+  min-width: 140px;
+}
+
+.label {
+  margin-left: var(--sp-2);
+}
+
+.holders {
+  display: flex;
+  flex-direction: column;
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.holders li {
+  display: grid;
+  grid-template-columns: 10px 1fr auto minmax(12ch, max-content);
+  gap: var(--sp-3);
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.holders li > :last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.key {
+  width: 10px;
+  height: 11px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}

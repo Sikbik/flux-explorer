@@ -1,0 +1,89 @@
+import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from "@tanstack/react-router";
+import { NotFound } from "@/features/NotFound";
+import { PageLoading } from "./PageLoading";
+import { Shell } from "./Shell";
+
+const rootRoute = createRootRoute({ component: Shell, notFoundComponent: NotFound });
+
+const routes = [
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: lazyRouteComponent(() => import("@/features/pulse/Pulse"), "Pulse"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/blocks",
+    component: lazyRouteComponent(() => import("@/features/blocks/Blocks"), "Blocks"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/block/$id",
+    component: lazyRouteComponent(() => import("@/features/block/BlockPage"), "BlockPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/tx/$txid",
+    component: lazyRouteComponent(() => import("@/features/tx/TxPage"), "TxPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/address/$address",
+    component: lazyRouteComponent(() => import("@/features/address/AddressPage"), "AddressPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/cloud",
+    component: lazyRouteComponent(() => import("@/features/cloud/CloudPage"), "CloudPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/constellation",
+    component: lazyRouteComponent(() => import("@/features/constellation/ConstellationPage"), "ConstellationPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/constellation/$address",
+    component: lazyRouteComponent(() => import("@/features/constellation/ConstellationPage"), "ConstellationPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/nodes",
+    component: lazyRouteComponent(() => import("@/features/nodes/NodesPage"), "NodesPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/node/$collateral",
+    component: lazyRouteComponent(() => import("@/features/node/NodePage"), "NodePage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/rich-list",
+    component: lazyRouteComponent(() => import("@/features/richlist/RichListPage"), "RichListPage"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/observatory",
+    component: lazyRouteComponent(() => import("@/features/observatory/Observatory"), "Observatory"),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/supply",
+    component: lazyRouteComponent(() => import("@/features/supply/SupplyPage"), "SupplyPage"),
+  }),
+];
+
+export const router = createRouter({
+  routeTree: rootRoute.addChildren(routes),
+  defaultPreload: "intent",
+  defaultViewTransition: true,
+  defaultPendingComponent: PageLoading,
+  defaultPendingMs: 250,
+  scrollRestoration: true,
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}

@@ -147,6 +147,15 @@
   --page-max: 1440px;
   --gutter: clamp(1rem, 3vw, 2.5rem);
 
+  /* Instrument marks: a hairline with ticks every 8 px and longer ones every 48 px, and the hexagon. */
+  --ruler:
+    repeating-linear-gradient(90deg, rgb(134 161 218 / 0.55) 0 1px, transparent 1px 48px) left bottom / 100% 8px
+    no-repeat,
+    repeating-linear-gradient(90deg, rgb(134 161 218 / 0.3) 0 1px, transparent 1px 8px) left bottom / 100% 4px
+    no-repeat,
+    linear-gradient(rgb(134 161 218 / 0.3) 0 0) left bottom / 100% 1px no-repeat;
+  --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+
   /* Layers */
   --z-header: 40;
   --z-overlay: 60;

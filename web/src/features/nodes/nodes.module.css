@@ -1,0 +1,150 @@
+.tierTerm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A second description under the number, so it outranks the list's big figure style. */
+dl dd.tierHint {
+  margin: 0;
+  color: var(--text-3);
+  font-family: inherit;
+  font-weight: 400;
+  font-size: var(--fs-12);
+  letter-spacing: normal;
+  line-height: 1.6;
+}
+
+.coefficients {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.coefficient {
+  display: flex;
+  flex-direction: column;
+}
+
+.coefficient::before {
+  content: "";
+  width: 56px;
+  height: 8px;
+  margin-bottom: 14px;
+  background: var(--ruler);
+}
+
+.coefficientValue {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(3rem, 5.5vw, 4.5rem);
+  line-height: 1;
+  letter-spacing: -0.06em;
+}
+
+.coefficientLabel {
+  margin-top: 8px;
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.coefficientDetail {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-6);
+  margin: var(--sp-4) 0 0;
+}
+
+.spread dt {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.spread dd {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--fs-28);
+  letter-spacing: -0.03em;
+}
+
+.barDetail {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-weight: 500;
+  font-size: var(--fs-12);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+}
+
+.search {
+  min-width: min(260px, 100%);
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-0);
+  color: var(--text-1);
+  font-size: var(--fs-13);
+}
+
+.search:focus-visible {
+  border-color: var(--accent-400);
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(79 122 212 / 0.25);
+}
+
+.registryScroll {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.registry thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--void);
+}
+
+.row {
+  height: 44px;
+}
+
+.row td {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.spacer td {
+  padding: 0;
+  border: 0;
+}
+
+.clip {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stale {
+  color: var(--status-warn);
+}
+
+@media (max-width: 720px) {
+  .coefficients {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
