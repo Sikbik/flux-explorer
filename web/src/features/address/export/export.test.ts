@@ -107,10 +107,18 @@ describe("the files", () => {
       "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency," +
         "Net Worth Amount,Net Worth Currency,Tag,Description,TxHash",
     );
-    expect(reward).toBe(`2026-03-04 05:06:07,,,0.9,FLUX,,,0.45,USD,reward,Block reward,${"cd".repeat(32)}`);
+    expect(reward).toBe(
+      `2026-03-04 05:06:07,,,0.9,FLUX,,,0.45,USD,reward,Block reward (FLUX at $0.5000),${"cd".repeat(32)}`,
+    );
     expect(sent).toContain(",1.5,FLUX,,,,,0.75,USD,,");
-    expect(sent).toContain(`"To ${OTHER}, with a network fee of 0.0001 FLUX"`);
+    expect(sent).toContain(`"To ${OTHER}, with a network fee of 0.0001 FLUX (FLUX at $0.5000)"`);
+    // Cents, except for what is worth less than one.
     expect(fee).toContain(",0.0001,FLUX,,,,,0.00005,USD,cost,");
+  });
+
+  it("gives a spreadsheet the price and the value of each row in columns of their own", () => {
+    const [, reward] = csv("sheet");
+    expect(reward).toContain(",Block reward,In,0.9,,0.500000,0.45,");
   });
 
   it("follows CoinTracker", () => {
@@ -136,7 +144,7 @@ describe("the files", () => {
   it("follows Summ, which takes the fee apart", () => {
     const [, reward, sent] = csv("summ");
     expect(reward).toContain("2026-03-04 05:06:07,staking,FLUX,0.9,,,,,,,,");
-    expect(reward).toMatch(/,0\.5,USD$/);
+    expect(reward).toMatch(/,0\.500000,USD$/);
     expect(sent).toContain(`,send,FLUX,1.4999,,,FLUX,0.0001,,${OTHER},,`);
   });
 

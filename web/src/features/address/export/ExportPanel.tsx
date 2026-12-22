@@ -79,6 +79,7 @@ export function ExportPanel({
   const [state, setState] = useState<State>({ step: "idle" });
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  const chosen = FORMATS.find((f) => f.id === format)!;
 
   if (source.id === "public" && summary.txCount > MOST_FROM_PUBLIC) {
     return (
@@ -113,7 +114,7 @@ export function ExportPanel({
       const each = priced(entries, prices);
       const rows = daily ? combineRewards(each) : each;
       const name = `flux-${address.slice(0, 8)}-${year || "all-years"}-${format}.csv`;
-      download(name, toCsv(FORMATS.find((f) => f.id === format)!, rows));
+      download(name, toCsv(chosen, rows));
       const got = rows.filter((e) => e.type === "reward");
       setState({
         step: "saved",
@@ -145,6 +146,7 @@ export function ExportPanel({
           onChange={setFormat}
           options={FORMATS.map((f) => ({ value: f.id, label: f.label }))}
         />
+        <p className={s.hint}>{chosen.about}</p>
       </div>
       <div className={s.row}>
         <span className={s.name}>Years</span>
@@ -186,9 +188,10 @@ export function ExportPanel({
         {state.step === "saved" && <Summary saved={state.saved} />}
       </div>
       <p className={s.hint}>
-        Times are UTC. Prices are in US dollars, worked out every five minutes from FLUX trades on Gate and Base, from
-        May 20, 2021 on. They come from fluxprice.example.org, which is asked only for the months an export covers.
-        Check the file against your own records; this is not tax advice.
+        If you have more than one address, give each its own wallet in your tax tool, so that moves between them are not
+        counted as sales. Times are UTC. Prices are in US dollars, worked out every five minutes from FLUX trades on
+        Gate and Base, from May 20, 2021 on. They come from fluxprice.example.org, which is asked only for the months an
+        export covers. Check the file against your own records; this is not tax advice.
       </p>
     </div>
   );

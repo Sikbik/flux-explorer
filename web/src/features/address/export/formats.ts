@@ -5,6 +5,9 @@
  *
  * Koinly, CoinTracker and CoinLedger get the network fee inside the amount sent, which keeps their balances
  * right however they treat a separate fee. Summ has its fee columns, as its examples do.
+ *
+ * No template gets a column of our own, so where one has none for the price of one FLUX, the price goes in the
+ * row's description.
  */
 import { addressLabel } from "@/lib/labels";
 import type { Entry, EntryType } from "./entries";
@@ -14,6 +17,8 @@ export type FormatId = "koinly" | "cointracker" | "coinledger" | "summ" | "sheet
 export interface Format {
   id: FormatId;
   label: string;
+  /** what the file looks like, in a line */
+  about: string;
   header: readonly string[];
   row(entry: Entry): string[];
 }
@@ -27,8 +32,10 @@ export function flux(zat: bigint): string {
   return rest === 0n ? `${whole}` : `${whole}.${rest.toString().padStart(8, "0").replace(/0+$/, "")}`;
 }
 
-const money = (value: number): string => value.toFixed(8).replace(/\.?0+$/, "");
-const rate = (price: number): string => String(Number(price.toPrecision(7)));
+/** US dollars in cents, or with every digit for an amount under one cent. */
+const money = (value: number): string => (value >= 0.01 ? value.toFixed(2) : value.toFixed(8).replace(/\.?0+$/, ""));
+/** The price of one FLUX, for a column of its own. */
+const rate = (price: number): string => price.toFixed(6);
 
 /** "2026-03-04 05:06:07" in UTC. */
 const iso = (unix: number): string => new Date(unix * 1000).toISOString().replace("T", " ").slice(0, 19);
@@ -67,6 +74,13 @@ export function describe(e: Entry): string {
 const describeWithFee = (e: Entry): string =>
   e.fee > 0n && e.type !== "fee" ? `${describe(e)}, with a network fee of ${flux(e.fee)} ${COIN}` : describe(e);
 
+/** And what one FLUX cost at the time, for layouts with no column for that. */
+function describeWithPrice(e: Entry): string {
+  if (e.price === null) return describeWithFee(e);
+  const average = e.count > 1 ? " on average" : "";
+  return `${describeWithFee(e)} (${COIN} at $${e.price.toFixed(4)}${average})`;
+}
+
 /** [amount, currency] for one side of a row, or two empty cells. */
 const side = (zat: bigint | null): [string, string] => (zat === null ? ["", ""] : [flux(zat), COIN]);
 const received = (e: Entry) => side(incoming(e) ? e.amount : null);
@@ -100,6 +114,9 @@ export const FORMATS: readonly Format[] = [
   {
     id: "koinly",
     label: "Koinly",
+    about:
+      "Koinly's own columns: Sent and Received apart, and Net Worth for the row's total in US dollars. " +
+      "The price of one FLUX is in each description.",
     header: [
       "Date",
       "Sent Amount",
@@ -122,13 +139,14 @@ export const FORMATS: readonly Format[] = [
       "",
       ...(e.value === null ? ["", ""] : [money(e.value), "USD"]),
       e.type === "reward" ? "reward" : e.type === "fee" ? "cost" : "",
-      describeWithFee(e),
+      describeWithPrice(e),
       e.txid ?? "",
     ],
   },
   {
     id: "cointracker",
     label: "CoinTracker",
+    about: "CoinTracker's own columns: Received and Sent apart. It has none for prices or notes.",
     header: [
       "Date",
       "Received Quantity",
@@ -144,6 +162,7 @@ export const FORMATS: readonly Format[] = [
   {
     id: "coinledger",
     label: "CoinLedger",
+    about: "CoinLedger's own columns: Sent and Received apart. The price of one FLUX is in each description.",
     header: [
       "Date (UTC)",
       "Platform (Optional)",
@@ -171,7 +190,7 @@ export const FORMATS: readonly Format[] = [
         receivedAmount,
         ...(alone ? [COIN, flux(e.fee)] : ["", ""]),
         COINLEDGER[e.type],
-        describeWithFee(e),
+        describeWithPrice(e),
         e.txid ?? "",
       ];
     },
@@ -179,6 +198,7 @@ export const FORMATS: readonly Format[] = [
   {
     id: "summ",
     label: "Summ",
+    about: "Summ's own columns, with the price of one FLUX as the reference price.",
     header: [
       "Timestamp (UTC)",
       "Type",
@@ -219,6 +239,7 @@ export const FORMATS: readonly Format[] = [
   {
     id: "sheet",
     label: "Spreadsheet",
+    about: "For reading and your own sums: one amount a row, in or out, with its price and value.",
     header: [
       "Date (UTC)",
       "Type",
