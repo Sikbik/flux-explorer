@@ -355,7 +355,7 @@
 }
 
 /* Eight sections leave no room for the search field's hint on smaller screens. */
-@media (max-width: 1360px) {
+@media (max-width: 1439px) {
   .searchButton {
     min-width: 0;
     width: 34px;
@@ -366,6 +366,13 @@
   .searchLabel,
   .searchButton kbd {
     display: none;
+  }
+}
+
+/* Closer together before they are put away altogether, so they never run into the brand. */
+@media (max-width: 1240px) {
+  .navLink {
+    padding-inline: 7px;
   }
 }
 

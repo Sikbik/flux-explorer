@@ -15,6 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BLOCK_SECONDS } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import { useReducedMotion } from "@/lib/hooks";
+import { SEARCH_SHORTCUT } from "@/lib/platform";
 import { type MotionSetting, useSettings } from "@/lib/settings";
 import { useNow } from "@/lib/time";
 import { cx, Kbd, RollingNumber, Segmented } from "@/ui/primitives";
@@ -287,7 +288,7 @@ export function Shell() {
             <Search size={15} aria-hidden="true" />
             <span className="sr-only">Search:</span>
             <span className={s.searchLabel}>Height, hash, address, node</span>
-            <Kbd>⌘K</Kbd>
+            <Kbd>{SEARCH_SHORTCUT}</Kbd>
           </button>
           <NetworkPill />
           <ViewMenu />
