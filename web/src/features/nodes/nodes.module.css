@@ -130,6 +130,10 @@ dl dd.tierHint {
   padding-bottom: 0;
 }
 
+/*
+ * The empty rows that stand for those scrolled out of sight. They have one cell and no colSpan: a span as wide
+ * as all columns would keep room for the ones the table has given up.
+ */
 .spacer td {
   padding: 0;
   border: 0;

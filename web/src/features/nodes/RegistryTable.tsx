@@ -62,7 +62,7 @@ export function RegistryTable({
         <tbody>
           {before > 0 && (
             <tr className={s.spacer}>
-              <td colSpan={7} style={{ height: before }} />
+              <td style={{ height: before }} />
             </tr>
           )}
           {items.map((v) => {
@@ -102,7 +102,7 @@ export function RegistryTable({
           })}
           {after > 0 && (
             <tr className={s.spacer}>
-              <td colSpan={7} style={{ height: after }} />
+              <td style={{ height: after }} />
             </tr>
           )}
         </tbody>

@@ -165,6 +165,14 @@ g.dim {
   font-size: var(--fs-12);
 }
 
+/* An output's data is one long word as often as not: it wraps, so the amounts stay in view. */
+.data {
+  display: block;
+  max-width: 64ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .op {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);

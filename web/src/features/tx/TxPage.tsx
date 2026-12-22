@@ -53,7 +53,7 @@ function Outputs({ tx }: { tx: Transaction }) {
                       )}
                     </Hash>
                   ) : output.data ? (
-                    <span className="mono" title={output.data}>
+                    <span className={cx("mono", s.data)} title={output.data}>
                       {opReturnText(output.data)
                         .replace(/[^\x20-\x7e]/g, "·")
                         .slice(0, 64) || "data"}

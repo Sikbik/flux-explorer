@@ -118,7 +118,8 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
           <tr>
             <th scope="col">When</th>
             <th scope="col">Transaction</th>
-            <th scope="col" className={table.hideSm}>
+            {/* The kind is what a table of this width can do without: large balances need the room. */}
+            <th scope="col" className={table.hideUnder760}>
               Kind
             </th>
             <th scope="col" className={table.hideSm}>
@@ -151,7 +152,7 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
                   {shorten(tx.txid, 10, 6)}
                 </Link>
               </td>
-              <td className={table.hideSm}>
+              <td className={table.hideUnder760}>
                 <KindChip kind={tx.kind} />
               </td>
               <td className={table.hideSm}>

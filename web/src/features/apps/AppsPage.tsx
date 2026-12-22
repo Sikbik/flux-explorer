@@ -91,7 +91,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
         <tbody>
           {before > 0 && (
             <tr className={nodes.spacer}>
-              <td colSpan={6} style={{ height: before }} />
+              <td style={{ height: before }} />
             </tr>
           )}
           {items.map((v) => {
@@ -139,7 +139,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
           })}
           {after > 0 && (
             <tr className={nodes.spacer}>
-              <td colSpan={6} style={{ height: after }} />
+              <td style={{ height: after }} />
             </tr>
           )}
         </tbody>
