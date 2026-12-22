@@ -1,0 +1,70 @@
+/* The export form sits above the list it exports, set off by rules rather than a box. */
+.panel {
+  display: grid;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4) 0 var(--sp-5);
+  border-top: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-4);
+}
+
+.name {
+  min-width: 56px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.hint {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.row .hint {
+  flex-basis: 100%;
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: var(--accent-500);
+}
+
+.status {
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.result {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+.result:empty {
+  display: none;
+}
+
+.ok {
+  color: var(--status-ok);
+}
+
+.warn {
+  color: var(--status-warn);
+}

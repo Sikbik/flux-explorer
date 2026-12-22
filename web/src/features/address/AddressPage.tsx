@@ -43,6 +43,7 @@ import block from "../block/block.module.css";
 import { ConstellationPreview } from "../constellation/ConstellationPreview";
 import s from "./address.module.css";
 import { Counterparties } from "./Counterparties";
+import { ExportPanel } from "./export/ExportPanel";
 import { Fleet, useFleet } from "./Fleet";
 import { ParallelAssets } from "./ParallelAssets";
 import { recorded, trail } from "./trail";
@@ -255,12 +256,15 @@ function History({
   address,
   after,
   paysRewards,
+  summary,
 }: {
   address: string;
   after: Map<string, bigint>;
   paysRewards: boolean;
+  summary: AddressSummary | undefined;
 }) {
   const [view, setView] = useState<HistoryView>("all");
+  const [exporting, setExporting] = useState(false);
   const txs = useAddressTxs(address, view);
   const items = txs.data?.pages.flatMap((p) => p.items) ?? [];
   const pages = txs.data?.pages.length ?? 0;
@@ -275,8 +279,8 @@ function History({
 
   return (
     <>
-      {(paysRewards || view !== "all") && (
-        <div className={s.filter}>
+      <div className={s.filter}>
+        {(paysRewards || view !== "all") && (
           <Segmented<HistoryView>
             label="Show"
             value={view}
@@ -287,8 +291,14 @@ function History({
               { value: "only", label: "Block rewards" },
             ]}
           />
-        </div>
-      )}
+        )}
+        {!!summary?.txCount && (
+          <Button small aria-expanded={exporting} className={s.exportButton} onClick={() => setExporting((v) => !v)}>
+            Export for tax software
+          </Button>
+        )}
+      </div>
+      {exporting && summary && <ExportPanel address={address} summary={summary} rewards={paysRewards} />}
       {txs.isPending && <Skeleton height={220} />}
       {txs.isError && <ErrorState error={txs.error} retry={() => txs.refetch()} />}
       {items.length > 0 && <TransactionsTable txs={items} after={view === "all" ? after : null} />}
@@ -505,6 +515,7 @@ function Address({ address }: { address: string }) {
                 address={address}
                 after={balance.after ?? new Map()}
                 paysRewards={fleet.length > 0 || items.some((tx) => tx.kind === "coinbase")}
+                summary={data}
               />
             )}
             {tab === "peers" && <Counterparties address={address} />}

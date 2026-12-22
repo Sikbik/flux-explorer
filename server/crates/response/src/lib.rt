@@ -10,8 +10,9 @@ use ascii::Value;
 /// What the browser may load for the site, and what the site may talk to.
 ///
 /// Its scripts, workers, fonts and data come from this server. Its live data also
-/// comes from the public Flux services, and parallel asset balances from public nodes
-/// of those chains, all listed in `connect-src`. A page may start
+/// comes from the public Flux services, its prices from the FLUX price service, and
+/// parallel asset balances from public nodes of those chains, all listed in
+/// `connect-src`. A page may start
 /// a worker from a `blob:` that it made, run WebAssembly and set styles, but never
 /// run a script that is written into the page. No other site can show it in a frame.
 const CONTENT_SECURITY_POLICY: &[u8] = b"Content-Security-Policy: default-src 'self'; \
@@ -24,7 +25,8 @@ const CONTENT_SECURITY_POLICY: &[u8] = b"Content-Security-Policy: default-src 's
     wss://explorer.runonflux.io https://fusion.runonflux.io https://ethereum-rpc.publicnode.com \
     https://bsc-rpc.publicnode.com https://avalanche-c-chain-rpc.publicnode.com \
     https://polygon-bor-rpc.publicnode.com https://base-rpc.publicnode.com https://solana-rpc.publicnode.com \
-    https://api.trongrid.io https://mainnet-api.algonode.cloud https://api.chainweb-community.org; \
+    https://api.trongrid.io https://mainnet-api.algonode.cloud https://api.chainweb-community.org \
+    https://fluxprice.example.org; \
     object-src 'none'; \
     base-uri 'none'; \
     form-action 'self'; \

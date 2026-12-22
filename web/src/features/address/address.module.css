@@ -161,8 +161,15 @@
 
 .filter {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-start;
+  gap: var(--sp-3);
   margin-bottom: var(--sp-3);
+}
+
+.exportButton {
+  margin-left: auto;
 }
 
 /* Parallel assets */

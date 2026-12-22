@@ -12,6 +12,8 @@ links to it. Besides those packages:
 - **Web server**: links code of the Rattle toolchain, among it the verified zlib example that packs API
   answers (Apache-2.0, with ported parts under their own licences). `deploy/build.sh` puts those licences
   and notices into the image under `/licenses`.
+- **Prices**: read from the price service at [fluxprice.example.org](https://fluxprice.example.org), which works
+  them out from public trades on Gate and Base. They are for non-commercial use.
 - **Live data**: the `public` source reads the Flux project's public APIs from the browser. Node locations
   and capacity figures come from stats.runonflux.io, apps from api.runonflux.io, and parallel asset claims
   from fusion.runonflux.io. Balances on other chains come from publicnode (Ethereum, BNB Chain, Avalanche,
