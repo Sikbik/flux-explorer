@@ -1,12 +1,12 @@
 /**
  * One running simulation: the network from its first day to the present, kept up to date as time passes.
  */
-import { type DayStats, type NodeEntry, type Status, type Supply, TIERS } from "@/data/contract";
+import { type DayStats, type NodeEntry, type NodeHistory, type Status, type Supply, TIERS } from "@/data/contract";
 import { nextTask } from "../../net/time";
 import { Chain } from "./chain";
 import { Ledger } from "./ledger";
 import { Names } from "./names";
-import { CONFIRM_EVERY, DAY_SECONDS, type DayTotals, SLOT_SECONDS, World, type WorldConfig } from "./world";
+import { DAY_SECONDS, type DayTotals, SLOT_SECONDS, World, type WorldConfig } from "./world";
 
 export interface SimulationOptions extends WorldConfig {
   /** how many times faster than the real network new blocks arrive; the past is not affected */
@@ -128,11 +128,33 @@ export class Simulation {
     return TIERS.flatMap((_, tier) => Array.from(this.queue(tier), (node, rank) => this.entry(node, rank)));
   }
 
+  /** A node as it is, or as it was when it left, and what became of it since its first day. */
+  history(node: number): NodeHistory {
+    const { world, chain, ledger } = this;
+    const tier = world.nodeTier.at[node]!;
+    const left = world.nodeLeft.at[node]!;
+    const rank = left === 0 ? [...this.queue(tier)].indexOf(node) : -1;
+    const history: NodeHistory = {
+      ...this.entry(node, rank),
+      rank: rank < 0 ? null : rank,
+      left: left === 0 ? null : left,
+      producedBlocks: [],
+      payouts: [],
+    };
+    const paid = world.payees[tier]!.at;
+    for (let height = world.first + 1; height <= world.tip; height++) {
+      const i = height - world.first;
+      if (world.producers.at[i] === node) history.producedBlocks.push(height);
+      if (paid[i] === node) {
+        history.payouts.push({ height, time: chain.timeOf(height), value: String(ledger.tierReward(height, tier)) });
+      }
+    }
+    return history;
+  }
+
   private entry(node: number, rank: number): NodeEntry {
     const { world, names, chain } = this;
     const operator = world.nodeOperator.at[node]!;
-    const confirmed = world.nodeConfirmed.at[node]!;
-    const last = world.tip - ((world.tip - world.nodePhase.at[node]! + CONFIRM_EVERY) % CONFIRM_EVERY);
     return {
       collateral: names.collateral(node),
       tier: chain.tierOf(node),
@@ -141,8 +163,8 @@ export class Simulation {
       pubkey: names.publicKey(operator),
       amount: String(world.collateralOf(node)),
       added: world.nodeStarted.at[node]!,
-      confirmed,
-      lastConfirmed: Math.max(confirmed, last),
+      confirmed: world.nodeConfirmed.at[node]!,
+      lastConfirmed: world.lastConfirmation(node),
       lastPaid: world.nodePaid.at[node]!,
       rank,
     };

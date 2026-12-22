@@ -197,16 +197,33 @@ export function Hash({
   value,
   lead,
   tail,
+  keep,
   copy = true,
   children,
 }: {
   value: string;
   lead?: number;
   tail?: number;
+  /**
+   * Show the whole value, cut in the middle only as far as the width demands, always keeping
+   * this many characters at the end. For headline identifiers, where there is usually room.
+   */
+  keep?: number;
   copy?: boolean;
   /** replaces the text, e.g. with a link; receives the shortened form */
   children?: (short: string) => ReactNode;
 }) {
+  if (keep !== undefined) {
+    return (
+      <span className={cx(s.hash, s.fluid)}>
+        <span className={cx("mono", s.middle)} title={value}>
+          <span className={s.hashText}>{value.slice(0, -keep)}</span>
+          <span>{value.slice(-keep)}</span>
+        </span>
+        {copy && <CopyButton value={value} />}
+      </span>
+    );
+  }
   const short = shorten(value, lead, tail);
   return (
     <span className={s.hash}>
@@ -222,6 +239,9 @@ export function Amount({
   value,
   sign,
   compact,
+  exact,
+  decimals,
+  minor,
   unit = true,
   tone,
   className,
@@ -229,17 +249,23 @@ export function Amount({
   value: string | bigint;
   sign?: boolean;
   compact?: boolean;
+  /** every significant decimal, where figures must add up */
+  exact?: boolean;
+  /** most decimals to show, for estimates */
+  decimals?: number;
+  /** small decimals, for headline figures */
+  minor?: boolean;
   unit?: boolean;
   /** colour by sign, for balance changes */
   tone?: boolean;
   className?: string;
 }) {
-  const text = formatFlux(value, { sign, compact });
+  const text = formatFlux(value, { sign, compact, decimals: exact ? 8 : decimals });
   const [whole, fraction] = /^[^.]*\.\d+$/.test(text) ? text.split(".") : [text, undefined];
   const v = zat(value);
   return (
     <span
-      className={cx(s.amount, tone && v > 0n && s.positive, tone && v < 0n && s.negative, className)}
+      className={cx(s.amount, minor && s.minor, tone && v > 0n && s.positive, tone && v < 0n && s.negative, className)}
       title={`${formatFlux(value, { decimals: 8 })} FLUX`}
     >
       {whole}

@@ -5,6 +5,7 @@ import type {
   DayStats,
   Distribution,
   FluxNodeOp,
+  Hash,
   RichEntry,
   ScriptKind,
   ShieldedPart,
@@ -27,6 +28,7 @@ export interface InsightTx {
   blockheight?: number;
   confirmations?: number;
   size?: number;
+  /** the block's time; while unconfirmed the time of the answer */
   time?: number;
   blocktime?: number;
   vin?: {
@@ -72,13 +74,23 @@ export interface InsightAddress {
   totalReceived: number;
   totalSent: number;
   txApperances: number;
+  /** transactions that wait for a block; none of the numbers above includes them */
+  unconfirmedTxApperances: number;
+  /** the newest transactions, as many as asked for; those that wait for a block come first */
+  transactions: Hash[];
 }
+
+/** The transactions that the sums include, newest first. So they are as of the block of the first one. */
+export const countedIn = (address: Pick<InsightAddress, "transactions" | "unconfirmedTxApperances">): Hash[] =>
+  address.transactions.slice(address.unconfirmedTxApperances);
 
 export interface InsightUtxo {
   txid: string;
   vout: number;
   satoshis: number;
-  height: number;
+  /** missing while the transaction is unconfirmed */
+  height?: number;
+  /** true for block rewards too young to be spent; for older ones it is missing, as for payments */
   coinbase?: boolean;
 }
 
@@ -201,38 +213,49 @@ export function mapTx(tx: InsightTx): Transaction {
     outputs,
     shielded,
     fluxnode,
-    fee: coinbase ? null : (mapFee(tx, shielded)?.toString() ?? null),
+    fee: coinbase ? "0" : (mapFee(tx, shielded)?.toString() ?? null),
   };
 }
 
+/** How many others a line of an address history names. */
+export const PARTIES_SHOWN = 4;
+
+/** What a transaction paid to `address`, and what it took from there. */
+export function flowsOf(tx: Pick<Transaction, "inputs" | "outputs">, address: string) {
+  let received = 0n;
+  let spent = 0n;
+  for (const output of tx.outputs) if (output.address === address) received += BigInt(output.value);
+  for (const input of tx.inputs) if (input.address === address) spent += BigInt(input.value ?? 0);
+  return { received, spent };
+}
+
 /** One line of an address history: what the transaction changed for `address`, and who else took part. */
-export function mapAddressTx(tx: Transaction, address: string): AddressTx {
-  let delta = 0n;
-  for (const output of tx.outputs) if (output.address === address) delta += BigInt(output.value);
-  for (const input of tx.inputs) if (input.address === address) delta -= BigInt(input.value ?? 0);
+export function mapAddressTx(row: InsightTx, address: string): AddressTx {
+  const tx = mapTx(row);
+  const { received, spent } = flowsOf(tx, address);
+  const delta = received - spent;
   const others = new Set<string>();
   for (const side of delta < 0n ? tx.outputs : tx.inputs) {
     if (side.address && side.address !== address) others.add(side.address);
-    if (others.size === 4) break;
+    if (others.size === PARTIES_SHOWN) break;
   }
   return {
     txid: tx.txid,
-    height: tx.block?.height ?? 0,
-    time: tx.block?.time ?? 0,
+    height: tx.block?.height ?? null,
+    time: tx.block?.time ?? row.time ?? Math.floor(Date.now() / 1000),
     kind: tx.kind,
     delta: delta.toString(),
     counterparties: [...others],
   };
 }
 
-export function mapUtxo(row: InsightUtxo): Utxo {
-  return {
-    txid: row.txid,
-    vout: row.vout,
-    value: String(row.satoshis),
-    height: row.height,
-    coinbase: row.coinbase === true,
-  };
+/** The outputs that are in a block, newest first. */
+export function mapUtxos(rows: readonly InsightUtxo[]): Utxo[] {
+  return rows
+    .flatMap(({ txid, vout, satoshis, height = 0, coinbase }): Utxo[] =>
+      height > 0 ? [{ txid, vout, value: String(satoshis), height, coinbase: coinbase === true }] : [],
+    )
+    .sort((a, b) => b.height - a.height || a.vout - b.vout);
 }
 
 export interface InsightRichRow {
@@ -289,9 +312,6 @@ export interface InsightDays {
   pools: (date: string) => { sprout: bigint; sapling: bigint };
 }
 
-const SLOTS_PER_DAY = 2_880;
-/** First full UTC day of proof of node; the fork was at 18:00 on 2025-10-25. */
-const FIRST_PON_DAY = "2025-10-26";
 /**
  * The explorer adds up the subsidies of all blocks. The daemon counts this much less in unspent outputs
  * and the shielded pools: coins that were never claimed, or can never be spent. The difference was the
@@ -299,8 +319,8 @@ const FIRST_PON_DAY = "2025-10-26";
  */
 export const UNCLAIMED = 204_108_201_698n;
 
-/** The rows for `from` to `to`, oldest first. `today` is still running, so its slots are not counted. */
-export function mapDays(series: InsightDays, range: { from: string; to: string }, today: string): DayStats[] {
+/** The rows for `from` to `to`, oldest first. */
+export function mapDays(series: InsightDays, range: { from: string; to: string }): DayStats[] {
   const issued = new Map(series.supply.map((row) => [row.date, toZat(row.sum)]));
   const outputs = new Map(series.outputs.map((row) => [row.date, zatString(row.sum)]));
   const previousDay = new Map(series.supply.map((row, i, all) => [row.date, all[i + 1]?.date ?? ""]));
@@ -309,12 +329,12 @@ export function mapDays(series: InsightDays, range: { from: string; to: string }
     .map((row): DayStats => {
       const before = issued.get(previousDay.get(row.date) ?? "");
       const after = issued.get(row.date);
-      const whole = row.date >= FIRST_PON_DAY && row.date < today;
       const pools = series.pools(row.date);
       return {
         date: row.date,
         blocks: row.block_count,
-        missedSlots: whole ? Math.max(0, SLOTS_PER_DAY - row.block_count) : null,
+        // Not the slots of a day minus its blocks: two blocks can share a slot, which hides an empty one.
+        missedSlots: null,
         // Every block has exactly one coinbase; the explorer does not count the other kinds.
         txs: { total: row.transaction_count, coinbase: row.block_count },
         transferred: outputs.get(row.date) ?? null,

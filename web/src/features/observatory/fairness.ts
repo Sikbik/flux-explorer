@@ -1,6 +1,6 @@
 /**
  * Block production is a lottery: each slot, every confirmed node draws a hash from its collateral,
- * the previous block and the slot, and the lowest one under the target produces. Every node has the
+ * the previous block and the slot, and those under the target may produce, lowest first. Every node has the
  * same chance whatever its tier, so over n blocks the number each of m nodes produces follows a
  * Poisson distribution with mean n / m.
  */

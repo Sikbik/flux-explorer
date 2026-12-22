@@ -14,6 +14,7 @@ import {
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { BLOCK_SECONDS } from "@/chain/protocol";
+import { formatCount } from "@/chain/units";
 import { useReducedMotion } from "@/lib/hooks";
 import { type MotionSetting, useSettings } from "@/lib/settings";
 import { useNow } from "@/lib/time";
@@ -172,6 +173,19 @@ function NetworkPill() {
   );
 }
 
+/** A node still catching up describes the past; say so rather than pass it off as now. */
+function SyncNotice() {
+  const status = useStatus().data;
+  if (!status || status.synced) return null;
+  return (
+    <p className={s.syncing} role="status">
+      <span className={s.syncMark} aria-hidden="true" />
+      Still syncing: block {formatCount(status.height)} of {formatCount(status.headers)}. Figures describe that point in
+      the chain, not now.
+    </p>
+  );
+}
+
 export function Shell() {
   const path = useRouterState({ select: (state) => state.location.pathname });
 
@@ -250,6 +264,7 @@ export function Shell() {
       </header>
 
       <main id="main" className={s.main}>
+        <SyncNotice />
         <Outlet />
       </main>
 

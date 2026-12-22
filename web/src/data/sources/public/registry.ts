@@ -5,7 +5,7 @@
  *
  * The payment order is the daemon's own (FluxnodeListData in fluxnode.h).
  */
-import { CONFIRM_EXPIRY_BLOCKS, TIER_INFO } from "@/chain/protocol";
+import { CONFIRM_EXPIRY_BLOCKS, START_EXPIRY_BLOCKS, TIER_INFO } from "@/chain/protocol";
 import {
   type Block,
   type Height,
@@ -52,9 +52,13 @@ export const nodeRef = ({ collateral, tier, ip, address }: NodeEntry): NodeRef =
 const DRIFT_PER_PASS = 0.02;
 const MAX_DRIFT = 0.15;
 
+/** How far back payments are remembered, in blocks: more than three days, several passes of today's queues. */
+const PAID_KEPT = 10_000;
+/** Blocks this deep are not replaced any more. */
+const FOLLOWED_KEPT = 100;
+
 const isTier = (role: Payout["role"]): role is Tier => (TIERS as readonly string[]).includes(role);
 
-const paidKey = (tier: Tier, height: Height) => `${tier}@${height}`;
 const payeeKey = (tier: Tier, address: string | null) => `${tier}@${address}`;
 
 export class NodeRegistry {
@@ -62,28 +66,44 @@ export class NodeRegistry {
   private readonly nodes = new Map<string, NodeEntry>();
   private readonly queues: Record<Tier, NodeEntry[]> = { cumulus: [], nimbus: [], stratus: [] };
   /** who was paid at a height; survives the node being paid again or leaving */
-  private readonly paid = new Map<string, NodeEntry>();
-  /** start transactions seen, for the nodes that confirm later */
+  private readonly paid: Record<Tier, Map<Height, NodeEntry>> = {
+    cumulus: new Map(),
+    nimbus: new Map(),
+    stratus: new Map(),
+  };
+  /** start transactions seen, for the nodes that confirm later; kept until they lapse */
   private readonly started = new Map<string, { address: string | null; pubkey: string; height: Height }>();
   /** hashes of the blocks followed since the list was loaded */
   private readonly followed = new Map<Height, string>();
   private byPayee: Map<string, NodeEntry[]> | null = null;
   private snapshot: Registry | null = null;
 
+  /** `previous` followed the chain until now, and remembers what a list does not tell. */
   constructor(entries: readonly NodeEntry[], previous?: NodeRegistry) {
-    if (previous) {
-      for (const [key, node] of previous.paid) this.paid.set(key, node);
-      for (const [key, start] of previous.started) this.started.set(key, start);
-    }
     for (const entry of entries) {
       const node = { ...entry };
       this.nodes.set(node.collateral, node);
       this.queues[node.tier].push(node);
       // One node of each tier is paid in every block, so the newest payment dates the list.
       if (node.lastPaid > this.height) this.height = node.lastPaid;
-      if (node.lastPaid > 0) this.paid.set(paidKey(node.tier, node.lastPaid), node);
+      if (node.lastPaid > 0) this.paid[node.tier].set(node.lastPaid, node);
     }
+    if (previous) this.remember(previous);
     this.sort();
+  }
+
+  /**
+   * Takes over older payments, and starts. A new list can be some blocks behind the previous one. Those blocks
+   * are applied again, so their payments must not count as recorded: that would leave the paid nodes in front.
+   */
+  private remember(previous: NodeRegistry): void {
+    for (const tier of TIERS) {
+      for (const [height, node] of previous.paid[tier]) {
+        const recent = height <= this.height && height > this.height - PAID_KEPT;
+        if (recent && !this.paid[tier].has(height)) this.paid[tier].set(height, node);
+      }
+    }
+    for (const [collateral, start] of previous.started) this.started.set(collateral, start);
   }
 
   find(collateral: string): NodeEntry | undefined {
@@ -130,13 +150,14 @@ export class NodeRegistry {
     if (height > this.height + 1) return false;
     if (this.covers(height, raw.hash)) return true;
     this.followed.set(height, raw.hash);
+    this.forget(height);
 
     for (const { role: tier, address } of payouts) {
-      if (!isTier(tier) || this.paid.get(paidKey(tier, height))?.address === address) continue;
+      if (!isTier(tier) || this.paid[tier].get(height)?.address === address) continue;
       const node = this.queues[tier].find((n) => n.address === address);
       if (!node) continue;
       node.lastPaid = height;
-      this.paid.set(paidKey(tier, height), node);
+      this.paid[tier].set(height, node);
     }
 
     for (const tx of raw.txs) {
@@ -164,11 +185,19 @@ export class NodeRegistry {
     return true;
   }
 
+  /** Drops what is too old to matter, so that a page that stays open for weeks does not grow. */
+  private forget(height: Height): void {
+    this.followed.delete(height - FOLLOWED_KEPT);
+    for (const tier of TIERS) this.paid[tier].delete(height - PAID_KEPT);
+    for (const [collateral, start] of this.started) {
+      if (height - start.height > START_EXPIRY_BLOCKS) this.started.delete(collateral);
+    }
+  }
+
   /** A node whose start was not seen lacks its address, so it waits for the next full list. */
   private join(collateral: string, tier: Tier, ip: string, height: Height): void {
     const start = this.started.get(collateral);
     if (!start) return;
-    this.started.delete(collateral);
     const node: NodeEntry = {
       collateral,
       tier,
@@ -206,7 +235,7 @@ export class NodeRegistry {
    *   counting back from its latest payment in full passes of the queue leads to that very height.
    */
   payee(height: Height, tier: Tier, address: string | null): NodeRef | undefined {
-    const recorded = this.paid.get(paidKey(tier, height));
+    const recorded = this.paid[tier].get(height);
     if (recorded) return recorded.address === address ? nodeRef(recorded) : undefined;
     this.byPayee ??= Map.groupBy(this.nodes.values(), (n) => payeeKey(n.tier, n.address));
     const candidates = this.byPayee.get(payeeKey(tier, address));

@@ -2,6 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import { useCapabilities, useDistribution, useRichList, useStatus } from "@/app/queries";
 import shell from "@/app/shell.module.css";
+import { useSource } from "@/app/source";
 import { addZat, fluxNumber, formatCompact, formatCount, formatPercent } from "@/chain/units";
 import type { Distribution } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
@@ -98,28 +99,30 @@ function Concentration() {
           <Holders data={data} held={held} />
         </Panel>
         <Panel title="Balance sizes" subtitle="Addresses and FLUX in each range, in FLUX">
-          <ColumnsChart
-            label="Addresses by balance size"
-            data={buckets.map((b) => ({
-              key: b.min,
-              title: `${bucketLabel(b)} FLUX`,
-              tick: amountTick(b.min),
-              values: [b.count],
-            }))}
-            series={[{ name: "addresses", color: "var(--viz-1)" }]}
-            format={(v) => formatCompact(v)}
-          />
-          <ColumnsChart
-            label="FLUX held by balance size"
-            data={buckets.map((b) => ({
-              key: b.min,
-              title: `${bucketLabel(b)} FLUX`,
-              tick: amountTick(b.min),
-              values: [fluxNumber(b.total)],
-            }))}
-            series={[{ name: "FLUX", color: "var(--viz-3)" }]}
-            format={(v) => formatCompact(v)}
-          />
+          <div className={s.sizeCharts}>
+            <ColumnsChart
+              label="Addresses by balance size"
+              data={buckets.map((b) => ({
+                key: b.min,
+                title: `${bucketLabel(b)} FLUX`,
+                tick: amountTick(b.min),
+                values: [b.count],
+              }))}
+              series={[{ name: "addresses", color: "var(--viz-1)" }]}
+              format={(v) => formatCompact(v)}
+            />
+            <ColumnsChart
+              label="FLUX held by balance size"
+              data={buckets.map((b) => ({
+                key: b.min,
+                title: `${bucketLabel(b)} FLUX`,
+                tick: amountTick(b.min),
+                values: [fluxNumber(b.total)],
+              }))}
+              series={[{ name: "FLUX", color: "var(--viz-3)" }]}
+              format={(v) => formatCompact(v)}
+            />
+          </div>
         </Panel>
       </div>
     </>
@@ -214,11 +217,14 @@ function Table() {
 
 export function RichListPage() {
   const { richList, distribution } = useCapabilities();
+  // The public APIs list only the largest thousand.
+  const publicList = useSource().id === "public";
 
   return (
     <div className={shell.page}>
       <PageHeader title="Rich list">
-        Every transparent address with a balance, largest first. Shielded FLUX has no visible owner and is not counted.
+        {publicList ? "The thousand largest transparent addresses" : "Every transparent address with a balance"},
+        largest first. Shielded FLUX has no visible owner and is not counted.
       </PageHeader>
       {!richList && !distribution ? (
         <Panel>

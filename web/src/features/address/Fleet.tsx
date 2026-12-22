@@ -1,10 +1,10 @@
 /** The FluxNodes that pay their rewards to an address. */
 import { Link } from "@tanstack/react-router";
 import { hostOf, placeName, useLocations } from "@/app/locations";
-import { useRegistry, useStatus } from "@/app/queries";
-import { dailyEarnings, payoutEtaSeconds, TIER_INFO } from "@/chain/protocol";
+import { useRegistry, useStatus, useTip } from "@/app/queries";
+import { dailyEarnings, payoutEtaSeconds, queuePlace, TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
-import { type NodeEntry, TIERS } from "@/data/contract";
+import { type NodeEntry, TIERS, type Tier } from "@/data/contract";
 import { formatDuration } from "@/lib/time";
 import { Amount, HexMark, Panel, Stat, shorten, tierColor } from "@/ui/primitives";
 import s from "./address.module.css";
@@ -25,12 +25,19 @@ export function Fleet({
 }) {
   const status = useStatus();
   const locations = useLocations();
-  const height = status.data?.height;
+  const height = useTip() || undefined;
   const counts = status.data?.nodes;
   const collateral = nodes.reduce((a, n) => a + TIER_INFO[n.tier].collateral, 0n);
   const daily = height && counts ? nodes.reduce((a, n) => a + dailyEarnings(height, n.tier, counts), 0n) : null;
-  const next = nodes.reduce<NodeEntry | null>((best, n) => (!best || n.rank < best.rank ? n : best), null);
-  const sorted = [...nodes].sort((a, b) => a.rank - b.rank);
+  // Ranks are as of the registry's height; each block since has moved every queue up by one.
+  const registry = useRegistry();
+  const readAt = registry.data?.height;
+  const blocksSince = height && readAt ? height - readAt : 0;
+  const sizeOf = (tier: Tier) => registry.data?.nodes.filter((n) => n.tier === tier).length ?? counts?.[tier] ?? 0;
+  const sizes = { cumulus: sizeOf("cumulus"), nimbus: sizeOf("nimbus"), stratus: sizeOf("stratus") };
+  const placeOf = (n: NodeEntry) => queuePlace(n.rank, sizes[n.tier], blocksSince);
+  const sorted = [...nodes].sort((a, b) => placeOf(a) - placeOf(b));
+  const next = sorted[0] ?? null;
   const countries = new Set(nodes.map((n) => locations.data?.get(hostOf(n.ip))?.countryCode).filter(Boolean));
 
   return (
@@ -51,7 +58,7 @@ export function Fleet({
         />
         <Stat
           label="Next payment"
-          value={next ? `in ${formatDuration(payoutEtaSeconds(next.rank))}` : "…"}
+          value={next ? `in ${formatDuration(payoutEtaSeconds(placeOf(next) - 1))}` : "…"}
           hint={
             countries.size > 0
               ? `Nodes in ${countries.size} ${countries.size === 1 ? "country" : "countries"}`
@@ -67,9 +74,9 @@ export function Fleet({
               <Link
                 to="/node/$collateral"
                 params={{ collateral: n.collateral }}
-                title={`${TIER_INFO[n.tier].name} ${n.ip || shorten(n.collateral)}${place ? `, ${place}` : ""}: paid in about ${formatDuration(payoutEtaSeconds(n.rank))}`}
+                title={`${TIER_INFO[n.tier].name} ${n.ip || shorten(n.collateral)}${place ? `, ${place}` : ""}: paid in about ${formatDuration(payoutEtaSeconds(placeOf(n) - 1))}`}
                 aria-label={`${TIER_INFO[n.tier].name} node ${n.ip}`}
-                style={{ ["--shade" as string]: 0.35 + 0.65 * (1 - n.rank / Math.max(1, counts?.[n.tier] ?? 1)) }}
+                style={{ ["--shade" as string]: 0.35 + 0.65 * (1 - (placeOf(n) - 1) / Math.max(1, sizes[n.tier])) }}
               >
                 <HexMark color={tierColor(n.tier)} size={16} />
               </Link>

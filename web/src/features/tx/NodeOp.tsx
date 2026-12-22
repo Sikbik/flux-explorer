@@ -2,14 +2,16 @@
 import { Link } from "@tanstack/react-router";
 import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useRegistry } from "@/app/queries";
-import { CONFIRM_EXPIRY_BLOCKS, START_EXPIRY_BLOCKS, TIER_INFO } from "@/chain/protocol";
+import { CONFIRM_EXPIRY_BLOCKS, PON_HEIGHT, START_EXPIRY_BLOCKS, TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import type { FluxNodeOp } from "@/data/contract";
 import { formatDateTime } from "@/lib/time";
 import { Hash, HexMark, Panel, tierColor } from "@/ui/primitives";
 import s from "./tx.module.css";
 
-export function NodeOp({ op }: { op: FluxNodeOp }) {
+export function NodeOp({ op, height }: { op: FluxNodeOp; height?: number }) {
+  // The block limits below are today's; before proof of node, blocks came at another pace.
+  const older = height !== undefined && height < PON_HEIGHT;
   const registry = useRegistry();
   const locations = useLocations();
   const node = registry.data?.nodes.find((n) => n.collateral === op.collateral);
@@ -22,8 +24,12 @@ export function NodeOp({ op }: { op: FluxNodeOp }) {
       title={op.type === "start" ? "A node asks to join" : "A node proves it is alive"}
       subtitle={
         op.type === "start"
-          ? `It must be confirmed within ${formatCount(START_EXPIRY_BLOCKS)} blocks to enter the network.`
-          : `Confirmed nodes must send one of these at least every ${formatCount(CONFIRM_EXPIRY_BLOCKS)} blocks to stay.`
+          ? older
+            ? "It had to be confirmed soon after to enter the network."
+            : `It must be confirmed within ${formatCount(START_EXPIRY_BLOCKS)} blocks to enter the network.`
+          : older
+            ? "Confirmed nodes had to send these regularly to stay."
+            : `Confirmed nodes must send one of these at least every ${formatCount(CONFIRM_EXPIRY_BLOCKS)} blocks to stay.`
       }
       live
     >

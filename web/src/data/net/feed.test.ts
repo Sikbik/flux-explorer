@@ -152,6 +152,27 @@ describe("LiveFeed", () => {
     expect(seen().slice(3)).toEqual(["a101", "a102", "reorg 102>100", "b101", "b102", "b103"]);
   });
 
+  it("tells its driver that the chain moved before anyone else hears of it", async () => {
+    const server = new Server(100);
+    const order: string[] = [];
+    const driver: FeedDriver = {
+      connect: (sink) => server.connect(sink),
+      tip: () => server.tip(),
+      load: (id) => server.load(id),
+      moved: () => order.push("moved"),
+    };
+    new LiveFeed(driver).subscribe((event) => order.push(...words([event])));
+    await settle();
+    server.add();
+    await settle();
+    server.reorganise(1, "b");
+    await settle();
+    expect(order).toEqual([
+      ...["connecting", "live", "moved", "a100", "moved", "a101"],
+      ...["moved", "reorg 101>100", "moved", "b101", "moved", "b102"],
+    ]);
+  });
+
   it("takes the channel's word for a reorganisation", async () => {
     const server = new Server(100);
     server.knowsParents = false;

@@ -164,12 +164,12 @@ function Apps() {
           <dd>{formatPercent(hidden / Math.max(1, list.length), 0)}</dd>
         </div>
         <div>
-          <dt>Registered in the last week</dt>
+          <dt>Registered or updated this week</dt>
           <dd>{formatCount(list.filter((app) => app.height > newest[0]!.height - 20_160).length)}</dd>
         </div>
       </dl>
       <div className={block.grid2}>
-        <Panel title="Most deployed images" subtitle="By running instances. Private apps do not show theirs.">
+        <Panel title="Most deployed images" subtitle="By instances asked for. Private apps do not show theirs.">
           <RankedBars
             rows={topImages(list, 10).map((i) => ({
               key: i.image,

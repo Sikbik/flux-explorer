@@ -344,6 +344,15 @@
   text-overflow: ellipsis;
 }
 
+.fluid {
+  max-width: 100%;
+}
+
+.middle {
+  display: flex;
+  min-width: 0;
+}
+
 .copy {
   display: inline-grid;
   place-items: center;
@@ -377,6 +386,11 @@
 
 .fraction {
   opacity: 0.76;
+}
+
+.minor .fraction {
+  font-size: 0.45em;
+  letter-spacing: -0.01em;
 }
 
 .unit {
@@ -554,6 +568,15 @@
 
 .stateText {
   max-width: 46ch;
+}
+
+.progress {
+  display: grid;
+  gap: var(--sp-2);
+  width: min(420px, 100%);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Key caps */

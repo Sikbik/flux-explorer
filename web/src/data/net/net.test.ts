@@ -113,6 +113,24 @@ describe("Memo", () => {
     expect(await fourth).toBe("fresh");
   });
 
+  it("forgets on demand, also the answers still on their way", async () => {
+    const memo = new Memo();
+    const answers: ((value: string) => void)[] = [];
+    const load = () => new Promise<string>((resolve) => answers.push(resolve));
+    memo.put("kept", 1, 1_000);
+    const early = memo.get("k", 1_000, load);
+    expect(memo.isLoading("k")).toBe(true);
+    memo.clear();
+    expect([memo.peek("kept"), memo.isLoading("k")]).toEqual([undefined, false]);
+    const late = memo.get("k", 1_000, load);
+    answers[1]!("new");
+    expect(await late).toBe("new");
+    // Who asked before still gets the old answer, but it does not replace the new one.
+    answers[0]!("old");
+    expect(await early).toBe("old");
+    expect(memo.peek("k")).toBe("new");
+  });
+
   it("does not keep failures, and forgets what was not used for longest", async () => {
     const memo = new Memo(2);
     await expect(memo.get("k", 1_000, () => Promise.reject(new Error("down")))).rejects.toThrow("down");
@@ -235,6 +253,28 @@ describe("expectShape", () => {
   it("returns what fits", () => {
     expect(is.expectShape(shape, good, "thing")).toBe(good);
     expect(is.expectShape(shape, { ...good, sub: undefined, amount: null }, "thing")).toBeTruthy();
+  });
+
+  it("writes null for what a server leaves blank, wherever that is", () => {
+    const place = is.shape<{ ip: string | null; name: string }>({
+      ip: is.nullable(is.blankAsNull(is.text)),
+      name: is.text,
+    });
+    const answer = {
+      first: { ip: "", name: "" },
+      all: [
+        { ip: "192.0.2.1", name: "a" },
+        { ip: "", name: "b" },
+      ],
+    };
+    const check = is.shape<typeof answer>({ first: place, all: is.list(place) });
+    expect(is.expectShape(check, answer, "places")).toEqual({
+      first: { ip: null, name: "" },
+      all: [
+        { ip: "192.0.2.1", name: "a" },
+        { ip: null, name: "b" },
+      ],
+    });
   });
 
   it.each([

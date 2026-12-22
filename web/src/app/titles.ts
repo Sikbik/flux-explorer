@@ -16,8 +16,17 @@ const SECTIONS: Record<string, string> = {
 /** A long id, cut in the middle. */
 const short = (id: string) => (id.length > 18 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id);
 
+/** A link typed or cut badly can hold an incomplete escape, which must not stop the page. */
+const decode = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
 export function titleFor(pathname: string): string {
-  const [section = "", id] = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const [section = "", id] = pathname.split("/").filter(Boolean).map(decode);
   if (!section) return SITE;
   let title: string | undefined = SECTIONS[section];
   if (section === "block" && id) title = /^\d+$/.test(id) ? `Block ${formatCount(Number(id))}` : `Block ${short(id)}`;

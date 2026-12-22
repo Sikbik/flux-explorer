@@ -428,7 +428,7 @@ export class Chain {
       ...this.frame(names.coinbase(height), height, "coinbase", coinbaseBytes(outputs.length)),
       inputs: [{ coinbase: script, address: null, value: null }],
       outputs,
-      fee: null,
+      fee: "0",
     };
   }
 

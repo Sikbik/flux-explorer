@@ -42,6 +42,17 @@ export class Memo {
     this.entries.delete(key);
   }
 
+  /** Forgets everything. A request in flight still answers those who wait for it, but nobody who asks later. */
+  clear(): void {
+    this.entries.clear();
+    this.flights.clear();
+  }
+
+  /** Whether an answer is on its way. */
+  isLoading(key: string): boolean {
+    return this.flights.has(key);
+  }
+
   /** The cached value, or the result of `load`, kept for `ttl` milliseconds. Failures are not kept. */
   get<T>(key: string, ttl: number, load: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) return Promise.reject(signal.reason);
@@ -55,7 +66,7 @@ export class Memo {
     const flight: Flight = { waiters: 0, controller, promise: Promise.resolve() };
     flight.promise = load(controller.signal)
       .then((value) => {
-        this.put(key, value, ttl);
+        if (this.flights.get(key) === flight) this.put(key, value, ttl);
         return value;
       })
       .finally(() => {

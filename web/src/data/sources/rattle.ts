@@ -14,11 +14,15 @@ import {
   type BlockTx,
   type Capabilities,
   type ChainSource,
+  type Counterparties,
+  type Counterparty,
+  type CounterpartyQuery,
   type DayStats,
   type Distribution,
   type FluxNodeOp,
   type Hash,
   type Height,
+  type HistoryQuery,
   type LiveEvent,
   type NodeEntry,
   type NodeHistory,
@@ -46,6 +50,7 @@ import * as is from "../net/check";
 import { type BlockEvent, type FeedBlock, LiveFeed, type PushSink } from "../net/feed";
 import { HttpClient, parseJson } from "../net/http";
 import { Memo } from "../net/memo";
+import { pause } from "../net/time";
 import { capabilitiesOf, LABELS } from "./profiles";
 import { nodesIn, summaryOf } from "./summary";
 
@@ -56,12 +61,15 @@ export const RATTLE_BASE = "/api/v1";
 const tier = is.oneOf(...TIERS);
 const tierOrNull = is.nullable(tier);
 const textOrNull = is.nullable(is.text);
+const countOrNull = is.nullable(is.count);
+/** The daemon writes "" for a node that never said where it is. Only the list of nodes keeps it that way. */
+const ipOrNull = is.nullable(is.blankAsNull(is.text));
 const kind = is.oneOf(...TX_KINDS);
 
 const nodeRef = is.shape<NodeRef>({
   collateral: is.text,
   tier: tierOrNull,
-  ip: textOrNull,
+  ip: ipOrNull,
   address: textOrNull,
 });
 
@@ -148,13 +156,13 @@ const blockShape = is.shape<Block>({
   ),
 });
 
-const txShape = is.shape<Transaction>({
+const txFields = is.shape<Transaction>({
   txid: is.hash,
   version: is.number,
   kind,
   block: is.nullable(is.shape<NonNullable<Transaction["block"]>>({ height: is.count, hash: is.hash, time: is.count })),
   confirmations: is.number,
-  size: is.nullable(is.count),
+  size: countOrNull,
   inputs: is.list(
     is.shape<TxInput>({
       coinbase: is.optional(is.text),
@@ -190,17 +198,24 @@ const txShape = is.shape<Transaction>({
     is.shape<FluxNodeOp>({
       type: is.oneOf("start", "confirm"),
       collateral: is.text,
-      ip: textOrNull,
+      ip: ipOrNull,
       tier: tierOrNull,
       updateType: is.nullable(is.oneOf("initial", "update")),
-      signTime: is.nullable(is.count),
-      benchmarkTime: is.nullable(is.count),
+      signTime: countOrNull,
+      benchmarkTime: countOrNull,
     }),
   ),
   fee: is.nullable(is.amount),
 });
 
-const seenAt = is.nullable(is.shape<SeenAt>({ height: is.count, time: is.count }));
+/** The daemon names no fee where none can be paid. Here that is a fee of 0, and null means that nobody knows it. */
+const txShape: is.Check = (value, path) => {
+  const tx = txFields(value, path) as Transaction;
+  if (tx.fee === null && (tx.kind === "coinbase" || tx.fluxnode)) tx.fee = "0";
+  return tx;
+};
+
+const seenAt = is.shape<SeenAt>({ height: is.count, time: is.count });
 
 const addressShape = is.shape<AddressSummary>({
   address: is.text,
@@ -208,19 +223,35 @@ const addressShape = is.shape<AddressSummary>({
   received: is.amount,
   sent: is.amount,
   txCount: is.count,
-  utxoCount: is.nullable(is.count),
-  firstSeen: seenAt,
-  lastSeen: seenAt,
-  rank: is.nullable(is.count),
+  utxoCount: countOrNull,
+  firstSeen: is.nullable(seenAt),
+  lastSeen: is.nullable(seenAt),
+  rank: countOrNull,
 });
 
 const addressTxShape = is.shape<AddressTx>({
   txid: is.hash,
-  height: is.count,
+  height: countOrNull,
   time: is.count,
   kind,
   delta: is.amount,
   counterparties: is.list(is.text),
+});
+
+const counterpartiesShape = is.shape<Counterparties>({
+  txs: is.count,
+  complete: is.flag,
+  total: is.count,
+  items: is.list(
+    is.shape<Counterparty>({
+      address: is.text,
+      received: is.amount,
+      sent: is.amount,
+      txCount: is.count,
+      firstSeen: seenAt,
+      lastSeen: seenAt,
+    }),
+  ),
 });
 
 const utxoShape = is.shape<Utxo>({
@@ -251,6 +282,18 @@ const registryShape = is.shape<Registry>({
 });
 
 const historyShape = is.shape<NodeHistory>({
+  collateral: is.text,
+  tier: tierOrNull,
+  ip: ipOrNull,
+  address: textOrNull,
+  pubkey: textOrNull,
+  amount: is.nullable(is.amount),
+  added: countOrNull,
+  confirmed: countOrNull,
+  lastConfirmed: countOrNull,
+  lastPaid: countOrNull,
+  rank: countOrNull,
+  left: countOrNull,
   producedBlocks: is.list(is.count),
   payouts: is.list(is.shape<NodeHistory["payouts"][number]>({ height: is.count, time: is.count, value: is.amount })),
 });
@@ -259,7 +302,7 @@ const richShape = is.shape<RichEntry>({
   rank: is.count,
   address: is.text,
   balance: is.amount,
-  txCount: is.nullable(is.count),
+  txCount: countOrNull,
 });
 
 const distributionShape = is.shape<Distribution>({
@@ -278,7 +321,7 @@ const distributionShape = is.shape<Distribution>({
 const dayShape = is.shape<DayStats>({
   date: is.text,
   blocks: is.count,
-  missedSlots: is.nullable(is.count),
+  missedSlots: countOrNull,
   txs: is.shape<DayStats["txs"]>({
     total: is.count,
     coinbase: is.optional(is.count),
@@ -292,8 +335,8 @@ const dayShape = is.shape<DayStats>({
   fees: is.nullable(is.amount),
   minted: is.nullable(is.amount),
   supply: is.nullable(supply),
-  activeAddresses: is.nullable(is.count),
-  newAddresses: is.nullable(is.count),
+  activeAddresses: countOrNull,
+  newAddresses: countOrNull,
   nodes: is.nullable(tierCounts),
 });
 
@@ -301,7 +344,7 @@ const producerShape = is.shape<ProducerStat>({
   collateral: is.text,
   tier: tierOrNull,
   address: textOrNull,
-  ip: textOrNull,
+  ip: ipOrNull,
   blocks: is.count,
 });
 
@@ -332,6 +375,9 @@ export interface RattleOptions {
 const NAME = LABELS.rattle;
 /** Answers are kept as long as they are used, and only shown again after asking whether they still hold. */
 const KEEP = 24 * 60 * 60_000;
+/** How often to ask for a status that is not older than the newest block, and how much longer to wait each time. */
+const STATUS_TRIES = 5;
+const STATUS_PAUSE = 250;
 
 interface Version {
   etag: string;
@@ -339,6 +385,14 @@ interface Version {
 }
 
 export const hasIndex = (status: Pick<Status, "index">): boolean => status.index?.ready === true;
+
+/** A path with those parameters that are given. */
+function withQuery(path: string, query: Record<string, string | number | null | undefined>): string {
+  const given = Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== "");
+  return given.length > 0
+    ? `${path}?${new URLSearchParams(given.map(([name, value]) => [name, String(value)]))}`
+    : path;
+}
 
 /** What the daemon says went wrong, in the terms the interface knows. */
 export function errorOf(status: number, body: string): SourceError {
@@ -387,6 +441,8 @@ export class RattleSource implements ChainSource {
       // Never from the cache: after an interruption the question is what happened a moment ago.
       tip: async (signal) => this.heard(await this.request<Status>("/status", statusShape, "status", signal)),
       load: (id, signal) => this.liveBlock(id, signal),
+      // Whatever was read or asked for before this block may be out of date.
+      moved: () => this.memo.clear(),
     });
   }
 
@@ -410,15 +466,25 @@ export class RattleSource implements ChainSource {
     return this.memo.get(path, 1_000, (s) => this.request<T>(path, check, what, s), signal);
   }
 
-  private page<T>(path: string, query: PageQuery, item: is.Check, what: string, signal?: AbortSignal) {
-    const params = new URLSearchParams();
-    if (query.limit) params.set("limit", String(Math.min(100, query.limit)));
-    if (query.cursor) params.set("cursor", query.cursor);
-    return this.read<Page<T>>(`${path}?${params}`, pageShape(item), what, signal);
+  private page<T>(path: string, query: HistoryQuery, item: is.Check, what: string, signal?: AbortSignal) {
+    const { rewards, cursor } = query;
+    const limit = query.limit && Math.min(100, query.limit);
+    return this.read<Page<T>>(withQuery(path, { rewards, limit, cursor }), pageShape(item), what, signal);
   }
 
+  /**
+   * Not older than the newest block the feed delivered, since each block changes who is paid next. An answer
+   * can be older when it was under way as the block came, or when one of several daemons lags behind.
+   */
   async status(signal?: AbortSignal): Promise<Status> {
-    return this.heard(await this.read<Status>("/status", statusShape, "status", signal));
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 1) await pause(STATUS_PAUSE * (attempt - 1), signal);
+      const status = this.heard(await this.read<Status>("/status", statusShape, "status", signal));
+      const newest = this.feed.tip;
+      // A daemon that still says so after all this has gone back, and then that is how it stands.
+      if (!newest || status.height >= newest.height || attempt + 1 === STATUS_TRIES) return status;
+      this.memo.drop("/status");
+    }
   }
 
   private heard(status: Status): Status {
@@ -428,9 +494,8 @@ export class RattleSource implements ChainSource {
   }
 
   async blocks(query: { before?: Height; limit: number }, signal?: AbortSignal): Promise<Page<BlockSummary>> {
-    const params = new URLSearchParams({ limit: String(Math.min(100, query.limit)) });
-    if (query.before !== undefined) params.set("before", String(query.before));
-    return this.read(`/blocks?${params}`, pageShape(summaryShape), "block list", signal);
+    const path = withQuery("/blocks", { limit: Math.min(100, query.limit), before: query.before });
+    return this.read(path, pageShape(summaryShape), "block list", signal);
   }
 
   async block(id: Height | Hash, signal?: AbortSignal): Promise<Block> {
@@ -448,8 +513,15 @@ export class RattleSource implements ChainSource {
     return this.read(`/address/${encodeURIComponent(address)}`, addressShape, "address", signal);
   }
 
-  addressTxs(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
+  addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
     return this.page(`/address/${encodeURIComponent(address)}/txs`, query, addressTxShape, "history", signal);
+  }
+
+  addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties> {
+    const txs = query.txs && Math.min(1_000, query.txs);
+    const limit = query.limit && Math.min(100, query.limit);
+    const path = withQuery(`/address/${encodeURIComponent(address)}/counterparties`, { txs, limit });
+    return this.read(path, counterpartiesShape, "counterparties", signal);
   }
 
   addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>> {

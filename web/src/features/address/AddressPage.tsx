@@ -35,6 +35,8 @@ import { Fleet, useFleet } from "./Fleet";
 
 /** Balance after each loaded transaction, walking back from the current balance. */
 function history(summary: AddressSummary, txs: AddressTx[]) {
+  // The balance counts only what is in a block, so pending transactions stay out of the walk back.
+  txs = txs.filter((tx) => tx.height !== null);
   let balance = zat(summary.balance);
   const points: { t: number; v: number[] }[] = [];
   const after = new Map<string, bigint>();
@@ -84,7 +86,11 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
             <tr key={tx.txid}>
               <td>
                 <span title={formatDateTime(tx.time)}>
-                  <TimeAgo time={tx.time} className="muted" />
+                  {tx.height === null ? (
+                    <span className={s.pending}>Pending</span>
+                  ) : (
+                    <TimeAgo time={tx.time} className="muted" />
+                  )}
                 </span>
               </td>
               <td>
@@ -110,10 +116,10 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
                 )}
               </td>
               <td className={table.right}>
-                <Amount value={tx.delta} sign tone unit={false} />
+                <Amount exact value={tx.delta} sign tone unit={false} />
               </td>
               <td className={cx(table.right, table.hideSm)}>
-                <Amount value={after.get(tx.txid) ?? 0n} unit={false} />
+                {after.has(tx.txid) && <Amount exact value={after.get(tx.txid)!} unit={false} />}
               </td>
             </tr>
           ))}
@@ -169,7 +175,7 @@ function Utxos({ address }: { address: string }) {
                   <span className="muted">{u.coinbase ? "Block reward" : "Payment"}</span>
                 </td>
                 <td className={table.right}>
-                  <Amount value={u.value} unit={false} />
+                  <Amount exact value={u.value} unit={false} />
                 </td>
               </tr>
             ))}
@@ -243,7 +249,7 @@ export function AddressPage() {
               <span className={s.balanceLabel}>Balance</span>
               {data ? (
                 <span className={s.balance}>
-                  <Amount value={data.balance} />
+                  <Amount exact minor value={data.balance} />
                 </span>
               ) : (
                 <Skeleton width={220} height={48} />
@@ -281,9 +287,11 @@ export function AddressPage() {
           <Panel
             title="Balance over time"
             subtitle={
-              items.length < total
-                ? `From the latest ${formatCount(items.length)} of ${formatCount(total)} transactions`
-                : "Every transaction"
+              !data
+                ? "Reading the history"
+                : items.length < total
+                  ? `From the latest ${formatCount(items.length)} of ${formatCount(total)} transactions`
+                  : "Every transaction"
             }
             actions={
               txs.hasNextPage ? (
@@ -305,7 +313,7 @@ export function AddressPage() {
                 format={(v) => formatFlux(String(Math.round(v * 1e8)), { compact: true, decimals: 2 })}
                 formatX={(t) => formatDateTime(t)}
               />
-            ) : txs.isPending ? (
+            ) : !data || txs.isPending ? (
               <Skeleton height={190} />
             ) : (
               <EmptyState title="No history yet" />

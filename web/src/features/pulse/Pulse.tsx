@@ -5,7 +5,7 @@ import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useRegistry, useStatus } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
-import { devRewardAt, nextReduction, TIER_INFO, tierRewardAt } from "@/chain/protocol";
+import { devRewardAt, nextReduction, subsidyAt, TIER_INFO, tierRewardAt } from "@/chain/protocol";
 import { addZat, fluxNumber, formatCount, formatFlux, formatPercent } from "@/chain/units";
 import { TIERS } from "@/data/contract";
 import { formatDuration } from "@/lib/time";
@@ -37,6 +37,8 @@ function Hero() {
   const supplyTotal = supply?.transparent ? addZat(supply.transparent, supply.sprout, supply.sapling) : null;
   const shielded = supply ? addZat(supply.sprout, supply.sapling) : null;
   const cut = height ? nextReduction(height) : null;
+  // Null until proof of node, which a syncing node has not reached yet.
+  const reward = height ? subsidyAt(height) : null;
 
   return (
     <section className={s.hero} aria-label="The Flux network, live">
@@ -46,9 +48,11 @@ function Hero() {
           <span className={s.eyebrow}>
             {source.id === "demo" ? (
               <Badge tone="warn">Simulation</Badge>
+            ) : status.data && !status.data.synced ? (
+              <Badge tone="warn">Syncing</Badge>
             ) : (
               <Badge tone={connection === "offline" ? "crit" : connection === "live" ? "ok" : "warn"}>
-                {connection === "offline" ? "Offline" : connection === "live" ? "Live" : "Connecting"}
+                {connection === "offline" ? "Offline" : connection === "connecting" ? "Connecting" : "Live"}
               </Badge>
             )}
             {source.id === "demo" ? "A made-up network" : "Flux mainnet, proof of node"}
@@ -99,18 +103,7 @@ function Hero() {
             </div>
             <div>
               <dt>Block reward</dt>
-              <dd>
-                {height
-                  ? formatFlux(
-                      addZat(
-                        tierRewardAt(height, "cumulus")!,
-                        tierRewardAt(height, "nimbus")!,
-                        tierRewardAt(height, "stratus")!,
-                        devRewardAt(height)!,
-                      ),
-                    )
-                  : "…"}
-              </dd>
+              <dd>{reward !== null ? formatFlux(reward) : "…"}</dd>
               <dd className={s.factHint}>FLUX, split four ways</dd>
             </div>
             <div>
@@ -132,6 +125,8 @@ function Hero() {
 }
 
 function RewardPanel({ height }: { height: number }) {
+  // Before proof of node the reward was mined, with another split.
+  if (subsidyAt(height + 1) === null) return null;
   const parts = [
     { key: "dev", label: "Dev fund", value: devRewardAt(height + 1)!, color: "var(--viz-other)" },
     ...TIERS.map((t) => ({

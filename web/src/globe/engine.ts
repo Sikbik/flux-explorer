@@ -88,7 +88,8 @@ export class Engine implements GlobeHandle, InputTarget {
   private fps = 0;
   private cpu = 0;
   private gpu: number | null = null;
-  private recoveries = 0;
+  /** when the context was lost, lately */
+  private losses: number[] = [];
 
   /** resolves when the GPU resources are really gone */
   released: Promise<void> = Promise.resolve();
@@ -234,10 +235,14 @@ export class Engine implements GlobeHandle, InputTarget {
     // Asking again for the same node must not restart the flight.
     if (this.goal === id) return;
     this.goal = id;
-    const [x, y, z] = this.layout.sites[this.layout.site[n]!]!.position;
+    const site = this.layout.sites[this.layout.site[n]!]!;
+    const [x, y, z] = site.position;
     const p = this.layout.position;
     const height = Math.hypot(p[n * 3]!, p[n * 3 + 1]!, p[n * 3 + 2]!) - 1;
-    this.rig.flyTo(Math.asin(y) / RAD, Math.atan2(x, z) / RAD, this.rig.siteZoom, true, height * 0.8);
+    const zoom = this.rig.towerZoom(site.height);
+    // A tall tower is framed whole; otherwise the camera looks at the node itself.
+    const lift = zoom < this.rig.siteZoom ? site.height / 2 : height * 0.8;
+    this.rig.flyTo(Math.asin(y) / RAD, Math.atan2(x, z) / RAD, zoom, true, lift);
   }
 
   setHighlight(ids: string[] | null): void {
@@ -761,7 +766,14 @@ export class Engine implements GlobeHandle, InputTarget {
       .dispose(true)
       .then(() => restored)
       .then(async () => {
-        if (this.disposed || ++this.recoveries > 4) return;
+        if (this.disposed) return;
+        // A few losses over a long session are normal; many in a short time mean it will not hold.
+        const now = performance.now();
+        this.losses = [...this.losses.filter((at) => now - at < 10 * 60_000), now];
+        if (this.losses.length > 4) {
+          this.options.onFail?.();
+          return;
+        }
         const graphics = await Graphics.create({
           canvas: this.canvas,
           forceWebGL: backend === "webgl2",
@@ -783,7 +795,10 @@ export class Engine implements GlobeHandle, InputTarget {
         this.install();
         this.wake();
       })
-      .catch((error) => console.warn("globe: could not restore the graphics context", error));
+      .catch((error) => {
+        console.warn("globe: could not restore the graphics context", error);
+        this.options.onFail?.();
+      });
   }
 }
 

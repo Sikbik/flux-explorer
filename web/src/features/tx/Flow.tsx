@@ -1,6 +1,6 @@
 /** Where a transaction's value came from and where it went, as proportional streams. */
 import { Link } from "@tanstack/react-router";
-import { DEV_FUND_ADDRESS, isAppPaymentAddress } from "@/chain/protocol";
+import { DEV_FUND_ADDRESS, isAppPaymentAddress, PON_HEIGHT, subsidyAt } from "@/chain/protocol";
 import { fluxNumber, formatFlux, zat } from "@/chain/units";
 import type { Transaction } from "@/data/contract";
 import { Amount, shorten } from "@/ui/primitives";
@@ -41,16 +41,15 @@ export function legs(tx: Transaction): { from: Leg[]; to: Leg[] } {
 
   const outTotal = tx.outputs.reduce((a, o) => a + zat(o.value), 0n);
   if (tx.inputs.some((i) => i.coinbase !== undefined)) {
-    const minted = tx.fee ? outTotal - zat(tx.fee) : outTotal;
-    from.push({ key: "minted", label: "New coins", address: null, value: minted, color: "var(--hot)" });
-    if (tx.fee && zat(tx.fee) > 0n)
-      from.push({
-        key: "fees",
-        label: "Fees from this block",
-        address: null,
-        value: zat(tx.fee),
-        color: "var(--viz-4)",
-      });
+    // Under proof of node the new coins follow from the height; the rest of the coinbase is fees.
+    // Mined blocks do not say how the two split.
+    const subsidy = height ? subsidyAt(height) : null;
+    const fees = subsidy !== null && outTotal > subsidy ? outTotal - subsidy : 0n;
+    const label = subsidy === null ? "New coins and fees" : "New coins";
+    from.push({ key: "minted", label, address: null, value: outTotal - fees, color: "var(--hot)" });
+    if (fees > 0n) {
+      from.push({ key: "fees", label: "Fees from this block", address: null, value: fees, color: "var(--viz-4)" });
+    }
   }
 
   const sapling = shielded ? zat(shielded.saplingBalance) : 0n;
@@ -123,7 +122,7 @@ export function legs(tx: Transaction): { from: Leg[]; to: Leg[] } {
       address: null,
       value: fee,
       color: "var(--viz-4)",
-      note: "to the block's dev fund output",
+      note: tx.block && tx.block.height < PON_HEIGHT ? "to the miner" : "to the block's dev fund output",
     });
   }
   return { from, to };
@@ -161,7 +160,7 @@ function LegList({ items, align }: { items: Leg[]; align: "left" | "right" }) {
             {leg.note && <span className={s.legNote}>{leg.note}</span>}
           </span>
           <span className={s.legValue}>
-            <Amount value={leg.value} />
+            <Amount exact value={leg.value} />
           </span>
         </li>
       ))}

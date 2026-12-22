@@ -37,6 +37,8 @@ export interface FeedDriver {
   connect(sink: PushSink): () => void;
   tip(signal: AbortSignal): Promise<{ height: Height; hash: Hash }>;
   load(id: Hash | Height, signal: AbortSignal): Promise<FeedBlock>;
+  /** the chain moved: called before the listeners hear of it, since they may ask for what is new at once */
+  moved?(): void;
 }
 
 /** Missing blocks to fill in after an interruption. Beyond that only the newest are delivered. */
@@ -305,6 +307,7 @@ export class LiveFeed {
   }
 
   private emit(event: LiveEvent): void {
+    if (event.type !== "connection") this.driver.moved?.();
     for (const listener of [...this.listeners]) {
       try {
         listener(event);

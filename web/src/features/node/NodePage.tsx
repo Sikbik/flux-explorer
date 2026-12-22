@@ -2,7 +2,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { ServerOff } from "lucide-react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
-import { useNodeHistory, useRegistry, useStatus } from "@/app/queries";
+import { useNodeHistory, useRegistry, useStatus, useTipBlock } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
 import {
@@ -11,6 +11,7 @@ import {
   dailyEarnings,
   PON_HEIGHT,
   payoutEtaSeconds,
+  queuePlace,
   tierRewardAt,
 } from "@/chain/protocol";
 import { fluxNumber, formatCount, formatFlux } from "@/chain/units";
@@ -40,20 +41,32 @@ import s from "./node.module.css";
 /** Blocks left before expiry at which a node counts as running late. */
 const AT_RISK_LEFT = 80;
 
-function NextPayment({ node, size, tipTime }: { node: NodeEntry; size: number; tipTime: number | undefined }) {
+function NextPayment({
+  node,
+  size,
+  tipTime,
+  blocksSince,
+}: {
+  node: NodeEntry;
+  size: number;
+  tipTime: number | undefined;
+  /** blocks since the registry, and with it the node's rank, was read */
+  blocksSince: number;
+}) {
   const now = useNow();
-  const eta = tipTime ? tipTime + payoutEtaSeconds(node.rank) - now : payoutEtaSeconds(node.rank);
+  const place = queuePlace(node.rank, size, blocksSince);
+  const eta = tipTime ? tipTime + payoutEtaSeconds(place - 1) - now : payoutEtaSeconds(place - 1);
   return (
     <Panel title="Next payment" live className={s.hero} style={{ ["--tier" as string]: tierColor(node.tier) }}>
       <div className={s.stack}>
         <p className={s.big}>{eta > 0 ? formatDuration(eta) : "Any moment"}</p>
         <p className="muted">
-          {node.rank === 0
+          {place === 1
             ? "First in line: paid by the next block."
-            : `Number ${formatCount(node.rank + 1)} in a queue of ${formatCount(size)}.`}
+            : `Number ${formatCount(place)} in a queue of ${formatCount(size)}.`}
         </p>
         <Meter
-          fraction={size > 0 ? 1 - node.rank / size : 0}
+          fraction={size > 0 ? 1 - (place - 1) / size : 0}
           color={tierColor(node.tier)}
           label="Progress through the payment queue"
         />
@@ -141,7 +154,8 @@ export function NodePage() {
   const node = registry.data?.nodes.find((n) => n.collateral === collateral);
   const fleet = useFleet(node?.address ?? "");
   const [txid = "", vout = "0"] = collateral.split(":");
-  const tip = Math.max(status.data?.height ?? 0, registry.data?.height ?? 0);
+  const tipBlock = useTipBlock();
+  const tip = Math.max(tipBlock?.height ?? 0, registry.data?.height ?? 0);
   const location = node ? locations.data?.get(hostOf(node.ip)) : undefined;
   const size = node ? (registry.data?.nodes.filter((n) => n.tier === node.tier).length ?? 0) : 0;
   const counts = status.data?.nodes;
@@ -205,7 +219,12 @@ export function NodePage() {
       ) : (
         <>
           <div className={block.grid2}>
-            <NextPayment node={node} size={size} tipTime={status.data?.time} />
+            <NextPayment
+              node={node}
+              size={size}
+              tipTime={tipBlock?.time}
+              blocksSince={tip - (registry.data?.height ?? tip)}
+            />
             <Confirmation node={node} tip={tip} />
           </div>
 
@@ -222,7 +241,7 @@ export function NodePage() {
             </div>
             <div>
               <dt>About, per day</dt>
-              <dd>{daily !== null ? <Amount value={daily} unit={false} /> : "…"}</dd>
+              <dd>{daily !== null ? <Amount value={daily} decimals={2} unit={false} /> : "…"}</dd>
             </div>
             <div>
               <dt>About, per year</dt>

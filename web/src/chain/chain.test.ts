@@ -7,6 +7,7 @@ import {
   isAppPaymentAddress,
   mintedBetween,
   nextReduction,
+  queuePlace,
   subsidyAt,
   tierRewardAt,
 } from "./protocol";
@@ -54,15 +55,33 @@ describe("verification of a mainnet proof-of-node block", () => {
 
   it("does not fail a signature against a key that may have changed", () => {
     const otherKey = `02${"11".repeat(32)}`;
-    expect(verifyBlock({ ...block, producerPubKey: otherKey, keyIsCurrentOnly: true })[2]?.passed).toBeNull();
-    expect(verifyBlock({ ...block, keyIsCurrentOnly: true })[2]?.passed).toBe(true);
+    expect(verifyBlock({ ...block, producerPubKey: otherKey, keyMayHaveChanged: true })[2]?.passed).toBeNull();
+    expect(verifyBlock({ ...block, keyMayHaveChanged: true })[2]?.passed).toBe(true);
     const elsewhere = "ab".repeat(32);
-    expect(verifyBlock({ ...block, producerCollateral: elsewhere, keyIsCurrentOnly: true })[2]?.passed).toBe(false);
+    expect(verifyBlock({ ...block, producerCollateral: elsewhere, keyMayHaveChanged: true })[2]?.passed).toBe(false);
+  });
+
+  it("rejects a list padded with repeats that would hash to the same root", () => {
+    const odd = fixture.txids.length % 2 ? fixture.txids : fixture.txids.slice(0, -1);
+    expect(merkleRoot(odd)).not.toBeNull();
+    expect(merkleRoot([...odd, odd.at(-1)!])).toBeNull();
+    const padded = verifyBlock({ ...block, txids: [...odd, odd.at(-1)!] });
+    expect(padded[1]?.passed).toBe(false);
   });
 
   it("reports unknown rather than failed without a header", () => {
     const checks = verifyBlock({ ...block, header: null, producerPubKey: null });
     expect(checks.map((c) => c.passed)).toEqual([null, true, null]);
+  });
+});
+
+describe("payment queue", () => {
+  it("moves every node up one place a block, and sends the paid one to the back", () => {
+    expect(queuePlace(2, 100, 0)).toBe(3);
+    expect(queuePlace(2, 100, 2)).toBe(1);
+    expect(queuePlace(2, 100, 3)).toBe(100);
+    expect(queuePlace(2, 100, 203)).toBe(100);
+    expect(queuePlace(0, 0, 5)).toBe(1);
   });
 });
 

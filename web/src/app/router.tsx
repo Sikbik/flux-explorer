@@ -1,5 +1,6 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from "@tanstack/react-router";
 import { NotFound } from "@/features/NotFound";
+import { PageError } from "@/features/PageError";
 import { PageLoading } from "./PageLoading";
 import { Shell } from "./Shell";
 
@@ -78,6 +79,7 @@ export const router = createRouter({
   defaultPreload: "intent",
   defaultViewTransition: true,
   defaultPendingComponent: PageLoading,
+  defaultErrorComponent: PageError,
   defaultPendingMs: 250,
   scrollRestoration: true,
 });

@@ -64,6 +64,7 @@ export function GlobeStage() {
         createGlobe(canvas, {
           quality: initial.current.quality,
           reducedMotion: initial.current.reducedMotion,
+          onFail: () => !cancelled && setFailed(true),
           interactive: true,
           onHover: (id, x, y) => setHover(id ? { id, x, y } : null),
           onSelect: (id) => {

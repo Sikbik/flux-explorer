@@ -1,7 +1,7 @@
 /** Cached reads of the data source. Keys start with the source id, so switching sources never mixes data. */
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { Capabilities } from "@/data/contract";
-import { RECENT_BLOCKS } from "./live";
+import { RECENT_BLOCKS, useLive } from "./live";
 import { useSource } from "./source";
 
 export function useStatus() {
@@ -9,9 +9,22 @@ export function useStatus() {
   return useQuery({
     queryKey: [source.id, "status"],
     queryFn: ({ signal }) => source.status(signal),
-    refetchInterval: 30_000,
+    // Watched closely while the node builds its explorer index, so progress moves on screen.
+    refetchInterval: (query) => (query.state.data?.index?.ready === false ? 4_000 : 30_000),
     placeholderData: keepPreviousData,
   });
+}
+
+/** The newest block heard of, by the live feed or the status, whichever is ahead. */
+export function useTipBlock(): { height: number; time: number } | null {
+  const status = useStatus().data;
+  const live = useLive((state) => state.latest?.block);
+  if (live && (!status || live.height > status.height)) return { height: live.height, time: live.time };
+  return status ? { height: status.height, time: status.time } : null;
+}
+
+export function useTip(): number {
+  return useTipBlock()?.height ?? 0;
 }
 
 /** The newest blocks, kept current by the live feed. */
@@ -37,12 +50,25 @@ export function useOlderBlocks(before: number | null) {
   });
 }
 
+/** The blocks in a hole of the list, up to a page at a time. */
+export function useBlocksBetween(hole: { below: number; count: number } | null) {
+  const source = useSource();
+  return useQuery({
+    queryKey: [source.id, "blocks-between", hole?.below, hole?.count],
+    enabled: hole !== null,
+    queryFn: ({ signal }) => source.blocks({ before: hole?.below, limit: Math.min(hole?.count ?? 1, 40) }, signal),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
 export function useBlock(id: number | string) {
   const source = useSource();
   return useQuery({
     queryKey: [source.id, "block", id],
     queryFn: ({ signal }) => source.block(id, signal),
     staleTime: 60_000,
+    // The newest block gets its successor's hash once that is produced.
+    refetchInterval: (query) => (query.state.data?.nextHash === null ? 15_000 : false),
   });
 }
 
@@ -52,6 +78,8 @@ export function useTx(txid: string) {
     queryKey: [source.id, "tx", txid],
     queryFn: ({ signal }) => source.tx(txid, signal),
     staleTime: 60_000,
+    // Watch a pending transaction until a block takes it.
+    refetchInterval: (query) => (query.state.data && query.state.data.block === null ? 10_000 : false),
   });
 }
 

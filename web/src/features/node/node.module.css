@@ -80,9 +80,15 @@
   font-size: var(--fs-18);
 }
 
+.hardware dd > div {
+  margin-top: var(--sp-2);
+}
+
 .hardware span {
   display: block;
   margin-top: 4px;
+  font-family: var(--font-body);
+  font-weight: 400;
   font-size: var(--fs-12);
 }
 

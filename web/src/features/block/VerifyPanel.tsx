@@ -7,11 +7,28 @@ import type { Block } from "@/data/contract";
 import { Badge, Panel } from "@/ui/primitives";
 import s from "./block.module.css";
 
+/** What the results add up to, in words that claim no more than was checked. */
+function meaning(block: Block, checks: ReturnType<typeof verifyBlock>): string {
+  if (checks.some((c) => c.passed === false)) {
+    return "Something does not match, so do not rely on this block as shown: it may have been altered on the way, or the source is wrong.";
+  }
+  if (block.type === "pow") {
+    return "Mined blocks are not signed by a node. The proof of work, and whether every transaction is valid, is checked by the node serving the data.";
+  }
+  if (checks.every((c) => c.passed === true)) {
+    return "This proves the block is internally consistent and signed by the node it names. Whether that node was due to produce it, and whether every transaction is valid, is checked by the node serving the data.";
+  }
+  return "What passed is confirmed by your browser. The rest could not be checked here and rests on the node serving the data.";
+}
+
 export function VerifyPanel({ block, simulated }: { block: Block; simulated: boolean }) {
   const registry = useRegistry();
-  // Sources without an index do not give the producer's key; the registry has the key in use now.
-  const registered = registry.data?.nodes.find((n) => n.collateral === block.producer?.collateral)?.pubkey ?? null;
-  const checks = useMemo(
+  // Sources without an index do not give the producer's key, so it comes from the registry. The daemon
+  // refuses a new start while a node is registered: listed since before this block means the same key.
+  const entry = registry.data?.nodes.find((n) => n.collateral === block.producer?.collateral);
+  const registered = entry?.pubkey ?? null;
+  const unchanged = entry !== undefined && entry.added <= block.height;
+  const checked = useMemo(
     () =>
       verifyBlock({
         hash: block.hash,
@@ -20,10 +37,12 @@ export function VerifyPanel({ block, simulated }: { block: Block; simulated: boo
         txids: block.txs.map((t) => t.txid),
         producerCollateral: block.producer?.collateral ?? null,
         producerPubKey: block.producerPubKey ?? registered,
-        keyIsCurrentOnly: !block.producerPubKey,
+        keyMayHaveChanged: !block.producerPubKey && !unchanged,
       }),
-    [block, registered],
+    [block, registered, unchanged],
   );
+  // Mined blocks carry no signature to check.
+  const checks = block.type === "pow" ? checked.filter((c) => c.id !== "signature") : checked;
   const failed = checks.some((c) => c.passed === false);
   const passed = checks.filter((c) => c.passed === true).length;
 
@@ -74,10 +93,7 @@ export function VerifyPanel({ block, simulated }: { block: Block; simulated: boo
           </li>
         ))}
       </ol>
-      <p className={s.fineprint}>
-        This proves the block is internally consistent and signed by the node it names. Whether that node was due to
-        produce it, and whether every transaction is valid, is checked by the node serving the data.
-      </p>
+      <p className={s.fineprint}>{meaning(block, checks)}</p>
     </Panel>
   );
 }

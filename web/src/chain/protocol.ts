@@ -7,6 +7,8 @@ import type { Tier, TierCounts } from "@/data/contract";
 import { ZAT_PER_FLUX } from "./units";
 
 /** First proof-of-node block. There is no mining after it. */
+/** From this height the coinbase pays one FluxNode of each tier, next to the miner. */
+export const NODE_PAYMENTS_HEIGHT = 560_000;
 export const PON_HEIGHT = 2_020_000;
 /** Target spacing of proof-of-node slots, seconds. */
 export const BLOCK_SECONDS = 30;
@@ -131,9 +133,16 @@ export function mintedBetween(from: number, to: number): bigint {
 }
 
 /**
- * Seconds until a node is paid. One node per tier is paid in every block, so a node in position
- * `rank` of its tier's queue is paid in block tip + rank + 1, give or take nodes joining and leaving.
+ * Where a node stands now: 1 is paid by the next block. One node per tier is paid in every block and goes
+ * to the back, so a place read some blocks ago has moved up by that many, give or take nodes joining and
+ * leaving. `rank` counts from 0 at the block the queue was read.
  */
+export function queuePlace(rank: number, size: number, blocksSince: number): number {
+  if (size <= 0) return rank + 1;
+  return ((((rank - Math.max(0, blocksSince)) % size) + size) % size) + 1;
+}
+
+/** Seconds until a node is paid, for a queue read at the tip. */
 export function payoutEtaSeconds(rank: number): number {
   return (rank + 1) * BLOCK_SECONDS;
 }

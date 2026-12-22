@@ -1,6 +1,6 @@
 /**
  * Writes brotli and gzip copies beside every compressible file of the build. The explorer server
- * hands them to browsers that accept them; it compresses nothing itself.
+ * hands them to browsers that accept them; it compresses only the API's answers itself.
  */
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";

@@ -7,6 +7,10 @@ describe("titleFor", () => {
     expect(titleFor("/nowhere")).toBe("Flux Explorer");
   });
 
+  it("survives a badly escaped path", () => {
+    expect(titleFor("/block/%E0%A4%A")).toBe("Block %E0%A4%A · Flux Explorer");
+  });
+
   it("names sections", () => {
     expect(titleFor("/nodes")).toBe("FluxNodes · Flux Explorer");
     expect(titleFor("/rich-list")).toBe("Rich list · Flux Explorer");

@@ -3,7 +3,7 @@ import { DEV_FUND_ADDRESS, subsidyAt } from "@/chain/protocol";
 import { verifyBlock } from "@/chain/verify";
 import type { NodeEntry } from "@/data/contract";
 import { answers, blocks, nodes, transactions } from "../fixtures";
-import { blockFees, blockSubsidy, mapBlock, payoutsOf, txKind } from "./blocks";
+import { blockFees, blockSubsidy, looksLikeReward, mapBlock, payoutsOf, txKind } from "./blocks";
 import { mapNode } from "./fluxos";
 import { mapTx } from "./insight";
 import { decodeBlock } from "./rawblock";
@@ -162,6 +162,38 @@ describe("subsidies and payouts", () => {
     ]);
   });
 
+  it("recognises a node that a pool paid before itself", () => {
+    // Block 564,484
+    const outputs = [
+      { value: 562_500_000n, address: "t1QQ8mRgxUUoS8zonHEAHVYds7BpqQERVg8" },
+      { value: 937_500_000n, address: "t1eNWQJL6FCAGmRsXGfs1iwZdmqovAjqDxE" },
+      { value: 2_250_000_000n, address: "t1TRUNKQMx1DVzym4d2Ay5E1dudEcHiyk9C" },
+      { value: 11_250_012_375n, address: "t1cVYU7yj2doV33B1Acn586FXn2GFSuwi3f" },
+    ];
+    const roles = (list: typeof outputs) => payoutsOf(564_484, list).map((payout) => payout.role);
+    expect(roles(outputs)).toEqual(["cumulus", "nimbus", "stratus", "miner"]);
+    // If the first output is not the only one with that amount, it is a miner's.
+    const [cumulus, nimbus, stratus] = outputs;
+    expect(roles([cumulus!, nimbus!, cumulus!, stratus!])).toEqual(["miner", "nimbus", "cumulus", "stratus"]);
+  });
+
+  it("guesses by amount and place whether an output is a reward", () => {
+    expect(looksLikeReward(564_484, 0, 562_500_000n)).toBe(true);
+    expect(looksLikeReward(564_484, 2, 2_250_000_000n)).toBe(true);
+    expect(looksLikeReward(564_484, 1, 2_250_000_001n)).toBe(false);
+    // The miner's part, with some fees
+    expect(looksLikeReward(564_484, 0, 11_250_012_375n)).toBe(true);
+    expect(looksLikeReward(564_484, 0, 11_249_999_999n)).toBe(false);
+    expect(looksLikeReward(564_484, 0, 11_300_000_000n)).toBe(false);
+    expect(looksLikeReward(564_484, 1, 11_250_012_375n)).toBe(false);
+    // The first output of a node's block is the dev fund's.
+    expect(looksLikeReward(3_000_000, 3, 900_000_000n)).toBe(true);
+    expect(looksLikeReward(3_000_000, 0, 900_000_000n)).toBe(false);
+    expect(looksLikeReward(837_714, 4, 2_200_000_000_000_000n)).toBe(true);
+    expect(looksLikeReward(837_715, 4, 2_200_000_000_000_000n)).toBe(false);
+    expect(looksLikeReward(559_999, 1, 0n)).toBe(false);
+  });
+
   it("knows when nodes were paid, and how much", () => {
     const rolesAt = (height: number, ...values: bigint[]) =>
       payoutsOf(height, [{ value: 1n, address: "t1miner" }, ...values.map((value) => ({ value, address: "t1x" }))])
@@ -169,6 +201,7 @@ describe("subsidies and payouts", () => {
         .map((payout) => payout.role);
     const before = [562_500_000n, 937_500_000n, 2_250_000_000n];
     expect(rolesAt(559_999, ...before)).toEqual(["miner", "miner", "miner"]);
+    expect(rolesAt(559_999, 0n)).toEqual(["miner"]);
     expect(rolesAt(560_000, ...before)).toEqual(["cumulus", "nimbus", "stratus"]);
     // The subsidy halved, and later the shares doubled.
     expect(rolesAt(700_000, 281_250_000n, 562_500_000n)).toEqual(["cumulus", "miner"]);

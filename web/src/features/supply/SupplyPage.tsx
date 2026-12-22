@@ -42,7 +42,8 @@ export function SupplyPage() {
 
   const { height, time, supply, nodes } = data;
   const total = supply.transparent ? addZat(supply.transparent, supply.sprout, supply.sapling) : null;
-  const perBlock = subsidyAt(height + 1) ?? 0n;
+  // Null before proof of node, which a syncing node has not reached yet.
+  const perBlock = subsidyAt(height + 1);
   const cut = nextReduction(height);
   /** Expected time of a future block; missed slots would push it a little later. */
   const timeOf = (h: number) => time + (h - height) * BLOCK_SECONDS;
@@ -81,15 +82,11 @@ export function SupplyPage() {
         </div>
         <div>
           <dt>New per block</dt>
-          <dd>
-            <Amount value={perBlock} unit={false} />
-          </dd>
+          <dd>{perBlock !== null ? <Amount value={perBlock} unit={false} /> : "Not yet"}</dd>
         </div>
         <div>
           <dt>New per day</dt>
-          <dd>
-            <Amount value={perBlock * BLOCKS_PER_DAY} unit={false} />
-          </dd>
+          <dd>{perBlock !== null ? <Amount value={perBlock * BLOCKS_PER_DAY} unit={false} /> : "Not yet"}</dd>
         </div>
         <div>
           <dt>Next cut in</dt>
@@ -111,95 +108,100 @@ export function SupplyPage() {
             markers={[{ t: time, label: "Now" }]}
           />
         </Panel>
-        <Panel
-          title={total !== null ? "Supply ahead" : "FLUX made since proof of node"}
-          subtitle="Following the reward schedule; dates assume no missed slots"
-        >
-          <TimeSeriesChart
-            label="Projected supply, FLUX"
-            data={projected}
-            series={[{ name: "FLUX", color: "var(--viz-3)" }]}
-            fill
-            zero={false}
-            format={(v) => formatFlux(String(Math.round(v * 1e8)), { compact: true, decimals: 0 })}
-            formatX={formatDate}
-            markers={[{ t: time, label: "Now" }]}
-          />
-        </Panel>
+        {/* Before proof of node the schedule says nothing about what mining still made. */}
+        {height >= PON_HEIGHT && (
+          <Panel
+            title={total !== null ? "Supply ahead" : "FLUX made since proof of node"}
+            subtitle="Following the reward schedule; dates assume no missed slots"
+          >
+            <TimeSeriesChart
+              label="Projected supply, FLUX"
+              data={projected}
+              series={[{ name: "FLUX", color: "var(--viz-3)" }]}
+              fill
+              zero={false}
+              format={(v) => formatFlux(String(Math.round(v * 1e8)), { compact: true, decimals: 0 })}
+              formatX={formatDate}
+              markers={[{ t: time, label: "Now" }]}
+            />
+          </Panel>
+        )}
       </div>
 
-      <Panel flush title="What a node earns" subtitle="From today's queue lengths and reward, before hosting costs">
-        <div className={table.scroll}>
-          <table className={table.table}>
-            <thead>
-              <tr>
-                <th scope="col">Tier</th>
-                <th scope="col" className={table.right}>
-                  Nodes
-                </th>
-                <th scope="col" className={table.right}>
-                  Per payment
-                </th>
-                <th scope="col" className={cx(table.right, table.hideSm)}>
-                  Payments a month
-                </th>
-                <th scope="col" className={table.right}>
-                  Per year
-                </th>
-                <th scope="col" className={cx(table.right, table.hideSm)}>
-                  Of its collateral
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {TIERS.map((t) => {
-                const yearly = dailyEarnings(height, t, nodes) * 365n;
-                return (
-                  <tr key={t}>
-                    <th scope="row" className={s.tier}>
-                      <span className={s.tierName}>
-                        <HexMark color={tierColor(t)} />
-                        {TIER_INFO[t].name}
-                        <span className="muted">{formatFlux(TIER_INFO[t].collateral)} FLUX collateral</span>
-                      </span>
-                    </th>
-                    <td className={table.right}>{formatCount(nodes[t])}</td>
-                    <td className={table.right}>
-                      <Amount value={tierRewardAt(height + 1, t)!} unit={false} />
-                    </td>
-                    <td className={cx(table.right, table.hideSm)}>
-                      {(Number(BLOCKS_PER_DAY * 30n) / Math.max(1, nodes[t])).toFixed(1)}
-                    </td>
-                    <td className={table.right}>
-                      <Amount value={yearly} unit={false} />
-                    </td>
-                    <td className={cx(table.right, table.hideSm)}>
-                      {formatPercent(fluxNumber(yearly) / fluxNumber(TIER_INFO[t].collateral))}
-                    </td>
-                  </tr>
-                );
-              })}
-              <tr>
-                <th scope="row" className={s.tier}>
-                  <span className={s.tierName}>
-                    <HexMark color="var(--viz-other)" />
-                    Dev fund
-                  </span>
-                </th>
-                <td />
-                <td className={table.right}>
-                  <Amount value={devRewardAt(height + 1)!} unit={false} />
-                </td>
-                <td className={table.hideSm} />
-                <td className={table.right}>
-                  <Amount value={devRewardAt(height + 1)! * BLOCKS_PER_DAY * 365n} compact unit={false} />
-                </td>
-                <td className={table.hideSm} />
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+      {perBlock !== null && (
+        <Panel flush title="What a node earns" subtitle="From today's queue lengths and reward, before hosting costs">
+          <div className={table.scroll}>
+            <table className={table.table}>
+              <thead>
+                <tr>
+                  <th scope="col">Tier</th>
+                  <th scope="col" className={table.right}>
+                    Nodes
+                  </th>
+                  <th scope="col" className={table.right}>
+                    Per payment
+                  </th>
+                  <th scope="col" className={cx(table.right, table.hideSm)}>
+                    Payments a month
+                  </th>
+                  <th scope="col" className={table.right}>
+                    Per year
+                  </th>
+                  <th scope="col" className={cx(table.right, table.hideSm)}>
+                    Of its collateral
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {TIERS.map((t) => {
+                  const yearly = dailyEarnings(height, t, nodes) * 365n;
+                  return (
+                    <tr key={t}>
+                      <th scope="row" className={s.tier}>
+                        <span className={s.tierName}>
+                          <HexMark color={tierColor(t)} />
+                          {TIER_INFO[t].name}
+                          <span className="muted">{formatFlux(TIER_INFO[t].collateral)} FLUX collateral</span>
+                        </span>
+                      </th>
+                      <td className={table.right}>{formatCount(nodes[t])}</td>
+                      <td className={table.right}>
+                        <Amount value={tierRewardAt(height + 1, t)!} unit={false} />
+                      </td>
+                      <td className={cx(table.right, table.hideSm)}>
+                        {nodes[t] > 0 ? (Number(BLOCKS_PER_DAY * 30n) / nodes[t]).toFixed(1) : "None"}
+                      </td>
+                      <td className={table.right}>{nodes[t] > 0 ? <Amount value={yearly} unit={false} /> : "None"}</td>
+                      <td className={cx(table.right, table.hideSm)}>
+                        {nodes[t] > 0
+                          ? formatPercent(fluxNumber(yearly) / fluxNumber(TIER_INFO[t].collateral))
+                          : "None"}
+                      </td>
+                    </tr>
+                  );
+                })}
+                <tr>
+                  <th scope="row" className={s.tier}>
+                    <span className={s.tierName}>
+                      <HexMark color="var(--viz-other)" />
+                      Dev fund
+                    </span>
+                  </th>
+                  <td />
+                  <td className={table.right}>
+                    <Amount value={devRewardAt(height + 1)!} unit={false} />
+                  </td>
+                  <td className={table.hideSm} />
+                  <td className={table.right}>
+                    <Amount value={devRewardAt(height + 1)! * BLOCKS_PER_DAY * 365n} compact unit={false} />
+                  </td>
+                  <td className={table.hideSm} />
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
 
       <Panel flush title="The schedule" subtitle="Every cut to the block reward, past and to come">
         <div className={table.scroll}>

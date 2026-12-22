@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
-import { useOlderBlocks, useRecentBlocks } from "@/app/queries";
+import { useBlocksBetween, useOlderBlocks, useRecentBlocks } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { TIER_INFO } from "@/chain/protocol";
 import { formatBytes, formatCount } from "@/chain/units";
@@ -11,6 +11,7 @@ import { Amount, Button, cx, ErrorState, HexMark, Panel, Skeleton, TimeAgo, tier
 import table from "@/ui/table.module.css";
 import { KindBar } from "@/viz/bars";
 import s from "./blocks.module.css";
+import { keepBlocks, missingBlocks, NOTHING_KEPT } from "./kept";
 
 function Row({ block, fresh }: { block: BlockSummary; fresh: boolean }) {
   const locations = useLocations();
@@ -70,18 +71,25 @@ const PLACEHOLDERS = Array.from({ length: 12 }, (_, i) => `row-${i}`);
 
 export function Blocks() {
   const recent = useRecentBlocks();
-  const oldestRecent = recent.data?.items.at(-1)?.height ?? null;
-  const anchor = useRef<number | null>(null);
+  const [kept, setKept] = useState(NOTHING_KEPT);
+  const fresh = recent.data?.items;
+  useEffect(() => {
+    if (fresh) setKept((k) => keepBlocks(k, fresh));
+  }, [fresh]);
+  const bridge = useBlocksBetween(missingBlocks(kept));
+  useEffect(() => {
+    if (bridge.data) setKept((k) => keepBlocks(k, bridge.data.items));
+  }, [bridge.data]);
   // Older pages hang off the oldest block first shown, so new blocks do not shift them.
-  if (anchor.current === null && oldestRecent !== null) anchor.current = oldestRecent;
-  const older = useOlderBlocks(anchor.current);
+  const older = useOlderBlocks(kept.anchor);
   const firstSeen = useRef<number | null>(null);
-  if (firstSeen.current === null && recent.data?.items[0]) firstSeen.current = recent.data.items[0].height;
+  if (firstSeen.current === null && fresh?.[0]) firstSeen.current = fresh[0].height;
 
-  const recentItems = recent.data?.items ?? [];
-  const olderItems = older.data?.pages.flatMap((p) => p.items) ?? [];
-  const lowestRecent = recentItems.at(-1)?.height ?? Number.POSITIVE_INFINITY;
-  const rows = [...recentItems, ...olderItems.filter((b) => b.height < lowestRecent)];
+  const byHeight = new Map<number, BlockSummary>();
+  for (const b of older.data?.pages.flatMap((p) => p.items) ?? []) byHeight.set(b.height, b);
+  for (const b of kept.blocks.values()) byHeight.set(b.height, b);
+  for (const b of fresh ?? []) byHeight.set(b.height, b);
+  const rows = [...byHeight.values()].sort((a, b) => b.height - a.height);
 
   return (
     <div className={shell.page}>

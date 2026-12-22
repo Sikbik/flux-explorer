@@ -22,7 +22,7 @@ export function Hardware({ ip }: { ip: string }) {
                 label: "CPU cores",
                 value: String(node.cores),
                 used: node.reservedCores / node.cores,
-                reserved: `${node.reservedCores.toFixed(1)} reserved`,
+                reserved: `${Number(node.reservedCores.toFixed(1))} reserved`,
               },
               {
                 label: "Memory",
@@ -39,9 +39,11 @@ export function Hardware({ ip }: { ip: string }) {
             ].map((row) => (
               <div key={row.label}>
                 <dt>{row.label}</dt>
-                <dd>{row.value}</dd>
-                <Meter fraction={row.used} label={`${row.label} reserved by apps`} />
-                <span className="muted">{row.reserved}</span>
+                <dd>
+                  {row.value}
+                  <Meter fraction={row.used} label={`${row.label} reserved by apps`} />
+                  <span className="muted">{row.reserved}</span>
+                </dd>
               </div>
             ))}
           </dl>

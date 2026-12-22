@@ -240,6 +240,14 @@ export class CameraRig {
     return clamp((this.restAltitude * SITE_SCALE) / this.pixelsPerUnit, 4.6, 11.5);
   }
 
+  /** The site zoom, drawn back as far as it takes for a tower `tall` planet radii high to fit. */
+  towerZoom(tall: number): number {
+    const free = this.height - this.inset.top - this.inset.bottom;
+    // The camera looks down at an angle, so a tower spans less of the screen than its length.
+    const fits = (free * this.restAltitude) / (Math.max(1e-6, tall) * this.pixelsPerUnit);
+    return clamp(fits, Math.min(2.6, this.siteZoom), this.siteZoom);
+  }
+
   /** The altitude from which the whole planet fits the free part of the canvas. */
   private get restAltitude(): number {
     const { width, height, inset } = this;

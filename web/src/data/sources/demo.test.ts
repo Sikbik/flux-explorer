@@ -16,6 +16,7 @@ import {
   type Utxo,
 } from "@/data/contract";
 import { DemoSource, readDemoOptions } from "./demo";
+import { CONFIRM_EVERY } from "./demo/world";
 
 const START = Date.UTC(2026, 2, 1) / 1000;
 const DAY = 86_400;
@@ -67,7 +68,7 @@ async function audit({ address, balance, txCount, rank }: RichEntry, demo = sour
   expect(new Set(entries.map((entry) => entry.txid)).size).toBe(txCount);
   expect(entries[0]!.height).toBe(summary.lastSeen!.height);
   expect(entries.at(-1)!.height).toBe(summary.firstSeen!.height);
-  const heights = entries.map((entry) => entry.height);
+  const heights = entries.map((entry) => entry.height!);
   expect(heights).toEqual([...heights].sort((a, b) => b - a));
 }
 
@@ -87,6 +88,8 @@ async function followCoins(demo: DemoSource, blocks: number): Promise<Set<TxKind
       for (const { txid, kind, value, inputs, outputs } of (await demo.block(height)).txs) {
         const tx = await load(txid);
         expect([tx.kind, tx.inputs.length, tx.outputs.length]).toEqual([kind, inputs, outputs]);
+        // It pays no fee: it collects those of the others.
+        if (kind === "coinbase") expect(tx.fee).toBe("0");
         if (kind === "coinbase" || kind === "confirm" || kind === "start") continue;
         kinds.add(kind);
         for (const input of tx.inputs) {
@@ -246,6 +249,149 @@ describe("the simulated network", () => {
     expect([payout.node!.collateral, payout.value]).toEqual([collateral, value]);
     await expect(source.nodeHistory(`${"ab".repeat(32)}:0`)).rejects.toEqual(missing);
   });
+
+  it("describes a node as it is, or as it was when it left", async () => {
+    const { nodes } = await source.nodes();
+    for (const node of [nodes[0]!, nodes.at(-1)!]) {
+      expect(await source.nodeHistory(node.collateral)).toMatchObject({ ...node, left: null });
+    }
+
+    const present = new Set(nodes.map((node) => node.collateral));
+    const gone = new Set<string>();
+    for (let height = tip - 25_000; gone.size < 3; height++) {
+      for (const { kind, node } of (await source.block(height)).txs) {
+        if (kind === "confirm" && !present.has(node!.collateral)) gone.add(node!.collateral);
+      }
+    }
+    for (const collateral of gone) {
+      const node = await source.nodeHistory(collateral);
+      const confirms = async (height: number) =>
+        (await source.block(height)).txs.some((tx) => tx.kind === "confirm" && tx.node!.collateral === collateral);
+      expect(node).toMatchObject({ collateral, rank: null });
+      const { confirmed, lastConfirmed, left } = node;
+      expect(await confirms(lastConfirmed!)).toBe(true);
+      expect(lastConfirmed! + CONFIRM_EVERY).toBeGreaterThanOrEqual(left!);
+      expect((lastConfirmed! - confirmed!) % CONFIRM_EVERY === 0 || confirmed! < tip - 34_000).toBe(true);
+      expect(left).toBeLessThanOrEqual(tip);
+      expect(node.lastPaid).toBe(node.payouts.at(-1)?.height ?? 0);
+      expect(node.lastPaid).toBeLessThanOrEqual(left!);
+      const heights = [node.producedBlocks, node.payouts.map((payout) => payout.height)];
+      for (const list of heights) expect(list).toEqual([...list].sort((a, b) => a - b));
+      // The collateral was spent in the block in which it left.
+      const [txid = "", vout] = collateral.split(":");
+      expect((await source.tx(txid)).outputs[Number(vout)]!.spentBy).toMatchObject({ height: left });
+    }
+  });
+});
+
+describe("a node that joins", () => {
+  it("is known from its start on, and listed from its first confirmation", async () => {
+    let start: { height: number; collateral: string } | undefined;
+    for (let before = tip - 1_000; !start; before -= 100) {
+      const block = (await source.blocks({ before, limit: 100 })).items.find((item) => item.kinds.start > 0);
+      const tx = block && (await source.block(block.height)).txs.find(({ kind }) => kind === "start");
+      if (tx) start = { height: block.height, collateral: tx.node!.collateral };
+    }
+    const { height, collateral } = start;
+    const { confirmed } = await source.nodeHistory(collateral);
+    expect(confirmed).toBeGreaterThan(height);
+    /** The same network as it was when a block was the newest */
+    const at = async (tipThen: number) => {
+      const { time } = await source.block(tipThen);
+      const then = new DemoSource({ ...SMALL, now: () => time * 1000 });
+      expect((await then.status()).height).toBe(tipThen);
+      return then;
+    };
+    await expect((await at(height - 1)).nodeHistory(collateral)).rejects.toMatchObject({ kind: "notFound" });
+    const never = { confirmed: 0, lastConfirmed: 0, lastPaid: 0, rank: null, left: null };
+    expect(await (await at(height)).nodeHistory(collateral)).toMatchObject({ added: height, ...never });
+    const listed = await at(confirmed!);
+    const { nodes } = await listed.nodes();
+    const entry = nodes.find((node) => node.collateral === collateral)!;
+    expect(await listed.nodeHistory(collateral)).toMatchObject({ ...entry, confirmed, lastConfirmed: confirmed });
+  });
+});
+
+describe("what an address did", () => {
+  const every = (address: string, rewards?: "only" | "none", demo = source) =>
+    everything<AddressTx>((cursor) => demo.addressTxs(address, { cursor, limit: 40, rewards }));
+
+  it("can be seen without rewards, or only those", async () => {
+    const operators = (await source.nodes()).nodes.slice(0, 60).map((node) => node.address!);
+    const [holder] = (await richList()).slice(-1);
+    for (const address of [...new Set(operators)].slice(0, 6).concat(holder!.address)) {
+      const [all, rewards, others] = [await every(address), await every(address, "only"), await every(address, "none")];
+      expect(rewards).toEqual(all.filter((line) => line.kind === "coinbase"));
+      expect(others).toEqual(all.filter((line) => line.kind !== "coinbase"));
+    }
+    const unused = "t1aqAUkQPxUmT6Hwjw49tUdgou3F5cUdh4H";
+    expect(await source.addressTxs(unused, { rewards: "none" })).toEqual({ items: [], next: null });
+  });
+
+  it("can take an empty page that is not the last", async () => {
+    // Long enough for the dev fund to get a hundred thousand rewards in a row
+    const start = START - 60 * DAY;
+    const long = new DemoSource({ ...SMALL, start, nodes: { cumulus: 6, nimbus: 4, stratus: 4 }, holders: 50 });
+    const pages: Page<AddressTx>[] = [];
+    do pages.push(await long.addressTxs(DEV_FUND_ADDRESS, { rewards: "none", cursor: pages.at(-1)?.next }));
+    while (pages.at(-1)!.next !== null);
+    expect(pages).toHaveLength(3);
+    expect(pages.flatMap((page) => page.items)).toEqual([]);
+    expect(await long.addressCounterparties(DEV_FUND_ADDRESS, {})).toEqual({
+      txs: 0,
+      complete: true,
+      total: 0,
+      items: [],
+    });
+  });
+
+  it("adds up to what went back and forth with each other address", async () => {
+    const operator = (await source.nodes()).nodes[0]!.address!;
+    // An operator sends most of its income to an exchange, and that has many customers.
+    const { items: dealt } = await source.addressCounterparties(operator, {});
+    const exchange = dealt.find(({ sent }) => sent !== "0")!.address;
+    const holder = (await richList()).at(-20)!.address;
+    for (const [address, txs] of [
+      [operator, 1_000],
+      [exchange, 500],
+      [holder, 7],
+    ] as const) {
+      const lines = await every(address, "none");
+      const looked = lines.slice(0, txs);
+      // The same from the transactions themselves
+      const sums = new Map<string, { received: bigint; sent: bigint; heights: number[] }>();
+      for (const { txid, height } of looked) {
+        const { inputs, outputs } = await source.tx(txid);
+        const pays = inputs.some((input) => input.address === address);
+        const given = outputs.filter((output) => (output.address === address) !== pays && output.address);
+        const parties = pays ? given.map((output) => output.address!) : [inputs[0]?.address];
+        for (const other of new Set(parties)) {
+          if (!other) continue;
+          const part = sum(given.filter((o) => !pays || o.address === other).map((o) => o.value));
+          const known = sums.get(other) ?? { received: 0n, sent: 0n, heights: [] };
+          known[pays ? "sent" : "received"] += part;
+          known.heights.push(height!);
+          sums.set(other, known);
+        }
+      }
+      const answer = await source.addressCounterparties(address, { txs, limit: 100 });
+      expect(answer).toMatchObject({ txs: looked.length, complete: lines.length <= txs, total: sums.size });
+      expect(answer.items).toHaveLength(Math.min(100, sums.size));
+      for (const { address: other, received, sent, txCount, firstSeen, lastSeen } of answer.items) {
+        const known = sums.get(other)!;
+        expect([received, sent, txCount]).toEqual([String(known.received), String(known.sent), known.heights.length]);
+        expect([lastSeen.height, firstSeen.height]).toEqual([known.heights[0], known.heights.at(-1)]);
+        expect(firstSeen.time).toBe((await source.block(firstSeen.height)).time);
+      }
+      const volumes = answer.items.map(({ received, sent }) => BigInt(received) + BigInt(sent));
+      expect(volumes).toEqual([...volumes].sort((a, b) => Number(b - a)));
+      const few = await source.addressCounterparties(address, { txs, limit: 2 });
+      expect(few).toEqual({ ...answer, items: answer.items.slice(0, 2) });
+    }
+    const usual = await source.addressCounterparties(exchange, {});
+    expect(usual).toMatchObject({ txs: 200, complete: false, items: { length: 25 } });
+    expect(usual.total).toBeGreaterThan(25);
+  });
 });
 
 describe("the simulated ledger", () => {
@@ -300,7 +446,7 @@ describe("the simulated ledger", () => {
 
   it("begins with one block that hands out the opening balances", async () => {
     const entries = await history((await richList())[0]!.address);
-    const first = await source.block(entries.at(-1)!.height);
+    const first = await source.block(entries.at(-1)!.height!);
     expect(first.previousHash).toBeNull();
     expect((await source.blocks({ before: first.height, limit: 10 })).items).toEqual([]);
     expect(first.payouts).toHaveLength(1);
@@ -309,8 +455,11 @@ describe("the simulated ledger", () => {
 
     // The account that did it is left with nothing.
     const address = first.payouts[0]!.address!;
-    const deltas = (await history(address)).map((entry) => entry.delta);
+    const lines = await history(address);
+    const deltas = lines.map((entry) => entry.delta);
     expect(await source.address(address)).toMatchObject({ balance: "0", utxoCount: 0, txCount: deltas.length });
+    // It paid dozens at once, and a line names four of them.
+    expect(Math.max(...lines.map((entry) => entry.counterparties.length))).toBe(4);
     expect(sum(deltas)).toBe(0n);
     for (const { txid } of first.txs.slice(1)) {
       const tx = await source.tx(txid);

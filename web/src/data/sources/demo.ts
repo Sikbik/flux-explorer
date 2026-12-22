@@ -16,10 +16,13 @@ import {
   type AddressTx,
   type Block,
   type BlockSummary,
+  type Counterparties,
+  type CounterpartyQuery,
   type DayStats,
   type Distribution,
   type Hash,
   type Height,
+  type HistoryQuery,
   type LiveEvent,
   type NodeHistory,
   type Page,
@@ -165,14 +168,15 @@ export class DemoSource implements LocatedSource {
     };
   }
 
-  async addressTxs(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
+  async addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
     const simulation = await this.present(signal);
     const { world, ledger, chain, names } = simulation;
     const account = this.accountOf(simulation, address);
-    if (account === null) return { items: [], next: null, total: 0 };
+    const { rewards } = query;
+    if (account === null) return { items: [], next: null, ...(!rewards && { total: 0 }) };
     const [height = world.tip, skip = 0] = readCursor(query.cursor);
     const limit = pageSize(query.limit, 25, 100);
-    const { entries, next } = ledger.history(account, { height, skip }, limit);
+    const { entries, next } = ledger.history(account, { height, skip }, limit, rewards);
     return {
       items: entries.map((entry) => ({
         txid: entry.txid,
@@ -180,10 +184,35 @@ export class DemoSource implements LocatedSource {
         time: chain.timeOf(entry.height),
         kind: entry.move === null ? "coinbase" : kindOf(entry.move),
         delta: entry.delta.toString(),
-        counterparties: entry.other === null ? [] : [names.address(entry.other)],
+        counterparties: entry.others.slice(0, 4).map((other) => names.address(other.account)),
       })),
       next: next && `${next.height}.${next.skip}`,
-      total: world.txsOf.at[account]!,
+      ...(!rewards && { total: world.txsOf.at[account]! }),
+    };
+  }
+
+  async addressCounterparties(
+    address: string,
+    query: CounterpartyQuery,
+    signal?: AbortSignal,
+  ): Promise<Counterparties> {
+    const simulation = await this.present(signal);
+    const { ledger, chain, names } = simulation;
+    const account = this.accountOf(simulation, address);
+    if (account === null) return { txs: 0, complete: true, total: 0, items: [] };
+    const { partners, txs, complete } = ledger.partners(account, pageSize(query.txs, 200, 1_000));
+    return {
+      txs,
+      complete,
+      total: partners.length,
+      items: partners.slice(0, pageSize(query.limit, 25, 100)).map((partner) => ({
+        address: names.address(partner.account),
+        received: partner.received.toString(),
+        sent: partner.sent.toString(),
+        txCount: partner.txs,
+        firstSeen: { height: partner.first, time: chain.timeOf(partner.first) },
+        lastSeen: { height: partner.last, time: chain.timeOf(partner.last) },
+      })),
     };
   }
 
@@ -229,20 +258,12 @@ export class DemoSource implements LocatedSource {
   }
 
   async nodeHistory(collateral: string, signal?: AbortSignal): Promise<NodeHistory> {
-    const { world, names, ledger, chain } = await this.present(signal);
-    const node = names.parseCollateral(collateral);
-    if (node === null) throw new SourceError("notFound", "The simulation has no such node.");
-    const tier = world.nodeTier.at[node]!;
-    const history: NodeHistory = { producedBlocks: [], payouts: [] };
-    const paid = world.payees[tier]!.at;
-    for (let height = world.tip; height > world.first; height--) {
-      const i = height - world.first;
-      if (world.producers.at[i] === node) history.producedBlocks.push(height);
-      if (paid[i] === node) {
-        history.payouts.push({ height, time: chain.timeOf(height), value: String(ledger.tierReward(height, tier)) });
-      }
+    const simulation = await this.present(signal);
+    const node = simulation.names.parseCollateral(collateral);
+    if (node === null || simulation.world.nodeStarted.at[node] === 0) {
+      throw new SourceError("notFound", "The simulation has no such node.");
     }
-    return history;
+    return simulation.history(node);
   }
 
   async producerStats(blocks: number, signal?: AbortSignal): Promise<ProducerStat[]> {

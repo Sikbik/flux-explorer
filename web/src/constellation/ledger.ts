@@ -59,7 +59,8 @@ export interface Coverage {
 /** One address's own record of one transaction. */
 interface View {
   address: string;
-  tx: AddressTx;
+  /** in a block: pending ones can still vanish, so they are not drawn */
+  tx: AddressTx & { height: number };
   /** positive when the address received, negative when it spent */
   delta: bigint;
   parties: string[];
@@ -99,10 +100,16 @@ export function resolveTransfers(histories: Iterable<readonly [string, Iterable<
   const byTx = new Map<string, Map<string, View>>();
   for (const [address, txs] of histories) {
     for (const tx of txs) {
+      const { height } = tx;
       const delta = zat(tx.delta);
       const parties = partiesOf(address, tx);
-      if (delta === 0n || parties.length === 0) continue;
-      entry(byTx, tx.txid, () => new Map<string, View>()).set(address, { address, tx, delta, parties });
+      if (height === null || delta === 0n || parties.length === 0) continue;
+      entry(byTx, tx.txid, () => new Map<string, View>()).set(address, {
+        address,
+        tx: { ...tx, height },
+        delta,
+        parties,
+      });
     }
   }
 

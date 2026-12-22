@@ -35,6 +35,7 @@ export function NodeGlobe({ id }: { id: string }) {
         createGlobe(canvas, {
           quality: initial.current.quality,
           reducedMotion: initial.current.reducedMotion,
+          onFail: () => !cancelled && setFailed(true),
           interactive: false,
         }),
       )

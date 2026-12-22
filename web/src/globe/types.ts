@@ -55,6 +55,8 @@ export interface GlobeOptions {
   feather?: number;
   /** runs after each drawn frame; read `project` here to move labels in step with the globe */
   onFrame?: () => void;
+  /** the graphics context is gone for good: nothing more will be drawn */
+  onFail?: () => void;
   /** `webgl2` skips WebGPU, for tests and as a way out for a broken driver */
   backend?: "auto" | "webgl2";
   /** measures GPU time for `stats`, for development */

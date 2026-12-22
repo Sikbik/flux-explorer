@@ -11,7 +11,7 @@ import {
   mapDistribution,
   mapRichList,
   mapTx,
-  mapUtxo,
+  mapUtxos,
   UNCLAIMED,
 } from "./insight";
 
@@ -30,7 +30,8 @@ describe("amounts", () => {
 describe("mapTx", () => {
   it("maps a coinbase", () => {
     const tx = mapTx(transactions.coinbase);
-    expect(tx).toMatchObject({ kind: "coinbase", version: 4, fee: null, shielded: null, fluxnode: null, size: 207 });
+    // It pays no fee: it collects those of the others.
+    expect(tx).toMatchObject({ kind: "coinbase", version: 4, fee: "0", shielded: null, fluxnode: null, size: 207 });
     expect(tx.block).toEqual({ height: 3_234_003, hash: transactions.coinbase.blockhash, time: 1_797_918_844 });
     expect(tx.inputs).toEqual([{ coinbase: "03d3583100", address: null, value: null }]);
     expect(tx.outputs[0]).toEqual({
@@ -87,31 +88,47 @@ describe("mapTx", () => {
   });
 
   it("knows a transaction that is not in a block yet", () => {
-    const { blockhash: _, blocktime: __, ...rest } = transactions.app;
-    const tx = mapTx({ ...rest, blockheight: -1, confirmations: 0 });
-    expect(tx).toMatchObject({ block: null, confirmations: 0, kind: "app" });
+    const tx = mapTx(answers.waiting.history.items[0]!);
+    expect(tx).toMatchObject({ block: null, confirmations: 0, kind: "app", fee: "0" });
   });
 });
 
 describe("mapAddressTx", () => {
+  const row = transactions.app;
+  const tx = mapTx(row);
+  const payer = tx.inputs[0]!.address!;
+  const app = tx.outputs[0]!.address!;
+
   it("nets inputs and outputs of the address", () => {
-    const tx = mapTx(transactions.app);
-    const payer = tx.inputs[0]!.address!;
-    const app = tx.outputs[0]!.address!;
-    expect(mapAddressTx(tx, payer)).toMatchObject({ kind: "app", counterparties: [app] });
-    expect(BigInt(mapAddressTx(tx, payer).delta)).toBe(-(2_000_000n + BigInt(tx.fee!)));
-    expect(mapAddressTx(tx, app)).toMatchObject({ delta: "2000000", counterparties: [payer], height: 3_234_010 });
+    expect(mapAddressTx(row, payer)).toMatchObject({ kind: "app", counterparties: [app] });
+    expect(BigInt(mapAddressTx(row, payer).delta)).toBe(-(2_000_000n + BigInt(tx.fee!)));
+    expect(mapAddressTx(row, app)).toMatchObject({
+      delta: "2000000",
+      counterparties: [payer],
+      height: 3_234_010,
+      time: row.blocktime,
+    });
+  });
+
+  it("gives a transaction that waits for a block no height, and the time it was seen", () => {
+    const { address, history } = answers.waiting;
+    const [waiting, last] = history.items.map((item) => mapAddressTx(item, address.addrStr));
+    expect(waiting).toMatchObject({ height: null, time: 1_797_928_643, kind: "app", delta: "-55326000000" });
+    expect(last).toMatchObject({ height: 3_234_272, time: 1_797_926_914 });
   });
 });
 
 describe("lists", () => {
-  it("maps unspent outputs", () => {
-    expect(mapUtxo(answers.utxos[0]!)).toEqual({
-      txid: "745af2130a395604f28a5ea5e3017181c248752f2067f15168d8f106ee67c84d",
-      vout: 3,
-      value: "810000000",
-      height: 3_234_006,
-      coinbase: true,
+  it("maps unspent outputs, newest first and only those in a block", () => {
+    const { height: _, ...waiting } = answers.utxos[0]!;
+    const outputs = mapUtxos([waiting, ...answers.utxos.toReversed()]);
+    expect(outputs.map((output) => output.height)).toEqual([3_234_145, 3_234_118, 3_234_065]);
+    expect(outputs[0]).toEqual({
+      txid: "fab9d8e257f87e062d12de800f9bc9a7b0f7334d8cad0b41a5672454d4a720d9",
+      vout: 2,
+      value: "315000000",
+      height: 3_234_145,
+      coinbase: answers.utxos[0]!.coinbase === true,
     });
   });
 
@@ -136,13 +153,13 @@ describe("lists", () => {
         pools: () => ({ sprout: 100n, sapling: 200n }),
       },
       { from: "2026-12-19", to: "2026-12-22" },
-      "2026-12-22",
     );
     expect(days.map((day) => day.date)).toEqual(["2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22"]);
     expect(days[2]).toEqual({
       date: "2026-12-21",
       blocks: 2_878,
-      missedSlots: 2,
+      // Blocks can share a slot, so the count of blocks does not tell.
+      missedSlots: null,
       txs: { total: 42_766, coinbase: 2_878 },
       transferred: "236768464448457",
       fees: null,
@@ -154,8 +171,6 @@ describe("lists", () => {
     });
     // 2,878 blocks at 12.6 FLUX
     expect(BigInt(days[2]!.minted!)).toBe(2_878n * 1_260_000_000n);
-    // Today is not over.
-    expect(days[3]!.missedSlots).toBeNull();
   });
 
   it("reads the version of the daemon", () => {

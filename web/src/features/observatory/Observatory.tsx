@@ -66,6 +66,8 @@ function Trend({
   zero?: boolean;
 }) {
   if (data.length === 0) return null;
+  // Nothing at all: the source does not report it, which the note below the page says.
+  if (data.length === 0) return null;
   return (
     <Panel title={title} subtitle={subtitle}>
       {data.length > 1 ? (
@@ -106,6 +108,7 @@ function Daily({ range }: { range: number }) {
     ...(byKind ? [] : ["transaction kinds"]),
     ...(active.length ? [] : ["address activity"]),
     ...(days.some((d) => d.fees !== null) ? [] : ["fees"]),
+    ...(slotted.length ? [] : ["missed slots"]),
   ];
 
   return (
@@ -125,10 +128,12 @@ function Daily({ range }: { range: number }) {
             <dd>{formatCount(Math.round(active.reduce((a, d) => a + d.activeAddresses!, 0) / active.length))}</dd>
           </div>
         )}
-        <div>
-          <dt>Slots missed</dt>
-          <dd>{produced ? formatPercent(missed / (produced + missed), 2) : "…"}</dd>
-        </div>
+        {produced > 0 && (
+          <div>
+            <dt>Slots missed</dt>
+            <dd>{formatPercent(missed / (produced + missed), 2)}</dd>
+          </div>
+        )}
         <div>
           <dt>Days shown</dt>
           <dd>{formatCount(days.length)}</dd>
@@ -269,8 +274,9 @@ function Lottery() {
         <div>
           <h2>Who produces the blocks</h2>
           <p>
-            Each slot every node draws a number from its collateral, the last block and the time. The lowest one wins,
-            so tier does not matter and every node has the same chance.
+            Each slot every node draws a number from its collateral, the last block and the time. Those whose number is
+            under the target may produce, and the lowest usually does, so tier does not matter and every node has the
+            same chance.
           </p>
         </div>
         <Segmented<number> label="Window" value={window} onChange={setWindow} options={WINDOWS} />

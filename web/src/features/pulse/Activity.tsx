@@ -23,7 +23,9 @@ export function Activity() {
     values: COMPOSITION_KINDS.map((k) => b.kinds[k]),
   }));
 
-  const gaps: ColumnDatum[] = items.slice(1).map((b, i) => {
+  // Only between neighbouring blocks: across a hole the time would look like a very late block.
+  const gaps: ColumnDatum[] = items.slice(1).flatMap((b, i) => {
+    if (b.height !== items[i]!.height + 1) return [];
     const gap = Math.max(0, b.time - items[i]!.time);
     return {
       key: String(b.height),

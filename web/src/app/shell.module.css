@@ -91,6 +91,31 @@
   box-shadow: 0 0 10px var(--accent-glow);
 }
 
+.syncing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 8px var(--gutter);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--status-warn);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.syncMark {
+  flex: none;
+  width: 9px;
+  height: 10px;
+  background: currentColor;
+  clip-path: var(--hex);
+  animation: ping 1.6s var(--ease-out) infinite;
+}
+
 .tools {
   display: flex;
   align-items: center;

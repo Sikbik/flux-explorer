@@ -1,6 +1,6 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { CircleDashed, Lock } from "lucide-react";
-import { useTx } from "@/app/queries";
+import { useTip, useTx } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { formatBytes, formatCount, zat } from "@/chain/units";
 import { SourceError, type Transaction } from "@/data/contract";
@@ -75,7 +75,7 @@ function Outputs({ tx }: { tx: Transaction }) {
                   </td>
                 )}
                 <td className={table.right}>
-                  <Amount value={output.value} unit={false} />
+                  <Amount exact value={output.value} unit={false} />
                 </td>
               </tr>
             ))}
@@ -96,6 +96,7 @@ function appHashOf(tx: Transaction): string | null {
 export function TxPage() {
   const { txid } = useParams({ from: "/tx/$txid" });
   const query = useTx(txid);
+  const tip = useTip();
 
   if (query.isPending) {
     return (
@@ -111,11 +112,11 @@ export function TxPage() {
     return (
       <div className={shell.page}>
         <PageHeader title="Transaction">
-          <Hash value={txid} lead={32} tail={12} />
+          <Hash value={txid} keep={12} />
         </PageHeader>
         {query.error instanceof SourceError && query.error.kind === "notFound" ? (
           <EmptyState title="No such transaction" icon={<CircleDashed size={44} strokeWidth={1.25} />}>
-            The chain holds no transaction with this ID. Pending transactions are not shown.
+            No block holds a transaction with this ID, and none is waiting that this source knows of.
           </EmptyState>
         ) : (
           <ErrorState error={query.error} retry={() => query.refetch()} />
@@ -125,6 +126,8 @@ export function TxPage() {
   }
 
   const tx = query.data;
+  // Counted up to the newest block heard of, so the page does not go stale while open.
+  const confirmations = tx.block ? Math.max(tx.confirmations, tip - tx.block.height + 1) : 0;
   const nodeOp = tx.fluxnode;
   const appHash = appHashOf(tx);
   const valueOut = tx.outputs.reduce((a, o) => a + zat(o.value), 0n);
@@ -137,7 +140,7 @@ export function TxPage() {
             <KindChip kind={tx.kind} />
             {tx.block ? (
               <span>
-                {formatCount(tx.confirmations)} {tx.confirmations === 1 ? "confirmation" : "confirmations"}
+                {formatCount(confirmations)} {confirmations === 1 ? "confirmation" : "confirmations"}
               </span>
             ) : (
               <Badge tone="warn">Not yet in a block</Badge>
@@ -151,7 +154,7 @@ export function TxPage() {
         }
         title="Transaction"
       >
-        <Hash value={tx.txid} lead={32} tail={32} />
+        <Hash value={tx.txid} keep={12} />
       </PageHeader>
 
       <dl className={block.summary}>
@@ -175,11 +178,19 @@ export function TxPage() {
         </div>
         <div>
           <dt>{nodeOp ? "FLUX moved" : "Output total"}</dt>
-          <dd>{nodeOp ? "None" : <Amount value={valueOut} unit={false} />}</dd>
+          <dd>{nodeOp ? "None" : <Amount exact value={valueOut} unit={false} />}</dd>
         </div>
         <div>
           <dt>Fee</dt>
-          <dd>{tx.fee === null ? "Unknown" : <Amount value={tx.fee} unit={false} />}</dd>
+          <dd>
+            {tx.kind === "coinbase" ? (
+              "None"
+            ) : tx.fee === null ? (
+              "Unknown"
+            ) : (
+              <Amount exact value={tx.fee} unit={false} />
+            )}
+          </dd>
         </div>
         <div>
           <dt>Size</dt>
@@ -188,7 +199,7 @@ export function TxPage() {
       </dl>
 
       {nodeOp ? (
-        <NodeOp op={nodeOp} />
+        <NodeOp op={nodeOp} height={tx.block?.height} />
       ) : (
         <Panel title="Value flow" subtitle={`Version ${tx.version}`}>
           <Flow tx={tx} />
@@ -211,7 +222,7 @@ export function TxPage() {
             <dd>{formatCount(tx.shielded.joinSplits)}</dd>
             <dt>Sapling value balance</dt>
             <dd>
-              <Amount value={tx.shielded.saplingBalance} sign />
+              <Amount exact value={tx.shielded.saplingBalance} sign />
             </dd>
           </dl>
         </Panel>

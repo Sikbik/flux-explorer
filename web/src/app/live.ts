@@ -71,7 +71,9 @@ export function LiveBridge() {
         receivedAt: Date.now(),
       };
       useLive.setState((state) => ({ latest: entry, recent: [entry, ...state.recent].slice(0, 20) }));
-      queryClient.setQueryData<Page<BlockSummary>>([source.id, "recent-blocks"], (page) =>
+      const key = [source.id, "recent-blocks"];
+      const top = queryClient.getQueryData<Page<BlockSummary>>(key)?.items[0]?.height;
+      queryClient.setQueryData<Page<BlockSummary>>(key, (page) =>
         page
           ? {
               ...page,
@@ -79,6 +81,8 @@ export function LiveBridge() {
             }
           : page,
       );
+      // A jump means blocks went by unheard (a sleeping tab, a slow first load): read the list again.
+      if (top !== undefined && event.block.height > top + 1) void queryClient.invalidateQueries({ queryKey: key });
       queryClient.invalidateQueries({ queryKey: [source.id, "status"] });
       for (const listener of listeners) listener(entry);
     });

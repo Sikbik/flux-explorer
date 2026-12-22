@@ -380,6 +380,15 @@ export class World {
     );
   }
 
+  /** The block in which a node confirmed last, 0 if it never did. */
+  lastConfirmation(node: number): Height {
+    const confirmed = this.nodeConfirmed.at[node]!;
+    if (confirmed === 0) return 0;
+    const left = this.nodeLeft.at[node]!;
+    const end = left === 0 ? this.tip : left - 1;
+    return Math.max(confirmed, end - ((end - this.nodePhase.at[node]!) % CONFIRM_EVERY));
+  }
+
   /** The unspent outputs of an exchange or a large holder, as `coinOf` and `openingCoin` number them. */
   walletOf(account: number): { ref: number; value: number }[] {
     return this.wallets.get(account)?.list() ?? [];

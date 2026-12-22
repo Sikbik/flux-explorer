@@ -32,7 +32,7 @@ export function PayoutFlow({ payouts }: { payouts: Payout[] }) {
       <div className={s.flowSource}>
         <span className="muted">Coinbase</span>
         <span className={s.flowTotal}>
-          <Amount value={total} />
+          <Amount exact value={total} />
         </span>
       </div>
       <svg
@@ -70,7 +70,7 @@ export function PayoutFlow({ payouts }: { payouts: Payout[] }) {
                 )}
               </span>
               <span className={s.flowAmount}>
-                <Amount value={p.value} sign />
+                <Amount exact value={p.value} sign />
               </span>
               {p.address ? (
                 <Link

@@ -3,7 +3,7 @@
  * rest from the rules it follows (see World.spend).
  */
 import { devRewardAt, reductionsAt, tierRewardAt } from "@/chain/protocol";
-import { type Height, TIERS } from "@/data/contract";
+import { type Height, type HistoryQuery, TIERS } from "@/data/contract";
 import type { Names } from "./names";
 import {
   Account,
@@ -32,9 +32,29 @@ export interface HistoryEntry {
   /** what the transaction did, null for a coinbase */
   move: number | null;
   delta: bigint;
-  /** the other party */
-  other: number | null;
+  /** the other side with what it gave or got, without the fee; nobody for rewards and what is shielded */
+  others: { account: number; value: bigint }[];
 }
+
+/** Somebody who shares transactions with an account. */
+export interface Partner {
+  account: number;
+  /** what the account got from this one, and what it paid to it */
+  received: bigint;
+  sent: bigint;
+  txs: number;
+  first: Height;
+  last: Height;
+}
+
+/** Where a page of a history begins: `skip` entries into a block. */
+interface Place {
+  height: Height;
+  skip: number;
+}
+
+/** Blocks without a wanted entry that one page of a filtered history passes over; then it ends, even if empty. */
+const MOST_PASSED = 100_000;
 
 /** Where the outputs of a coinbase are: the dev fund, then one per tier. */
 export const DEV_OUTPUT = 0;
@@ -269,14 +289,16 @@ export class Ledger {
   }
 
   /** Whether an account appears in a block, decided without building anything. */
-  private takesPart(account: number, height: Height): boolean {
+  private takesPart(account: number, height: Height, rewards?: HistoryQuery["rewards"]): boolean {
     const { world } = this;
     const i = height - world.first;
-    if (i === 0 || account === Account.devFund) return true;
+    if (i === 0) return true;
     const to = height < world.tip ? world.firstTx.at[i + 1]! : world.txCount;
-    for (let tx = world.firstTx.at[i]!; tx < to; tx++) {
+    for (let tx = rewards === "only" ? to : world.firstTx.at[i]!; tx < to; tx++) {
       if (world.txFrom.at[tx] === account || world.txTo.at[tx] === account) return true;
     }
+    if (rewards === "none") return false;
+    if (account === Account.devFund) return true;
     if (!this.isOperator(account)) return false;
     const owner = world.nodeOperator.at;
     const [a, b, c] = world.payees;
@@ -300,7 +322,7 @@ export class Ledger {
         height,
         move: world.txMove.at[tx]!,
         delta: BigInt(sent ? -(amount + world.txFee.at[tx]!) : amount),
-        other: other === NOBODY ? null : other,
+        others: other === NOBODY ? [] : [{ account: other, value: BigInt(amount) }],
       });
     }
     let reward = account === Account.devFund ? this.devFundReward(height) : 0;
@@ -310,7 +332,7 @@ export class Ledger {
       }
     }
     if (reward > 0) {
-      entries.push({ txid: names.coinbase(height), height, move: null, delta: BigInt(reward), other: null });
+      entries.push({ txid: names.coinbase(height), height, move: null, delta: BigInt(reward), others: [] });
     }
     return entries;
   }
@@ -325,17 +347,24 @@ export class Ledger {
       const outputs = this.openingOutputs(opening).filter((output) => giver || output.account === account);
       if (outputs.length === 0) continue;
       const value = outputs.reduce((sum, output) => sum + BigInt(output.value), 0n);
-      const other = giver ? (outputs[0]?.account ?? null) : Account.genesis;
+      // One operator can get the collaterals of several nodes at once.
+      const shares = new Map<number, bigint>();
+      for (const output of outputs) {
+        if (output.account === NOBODY) continue;
+        shares.set(output.account, (shares.get(output.account) ?? 0n) + BigInt(output.value));
+      }
       entries.push({
         txid: names.opening(opening),
         height,
         move: Move.transfer,
         delta: giver ? -value : value,
-        other: other === NOBODY ? null : other,
+        others: giver
+          ? Array.from(shares, ([other, part]) => ({ account: other, value: part }))
+          : [{ account: Account.genesis, value }],
       });
     }
     if (giver) {
-      entries.push({ txid: names.coinbase(height), height, move: null, delta: world.openingSupply, other: null });
+      entries.push({ txid: names.coinbase(height), height, move: null, delta: world.openingSupply, others: [] });
     }
     return entries;
   }
@@ -366,23 +395,27 @@ export class Ledger {
     });
   });
 
-  /**
-   * History, newest first, from `skip` entries into block `height` downwards. Returns where to go on, or null
-   * at the end.
-   */
+  /** History, newest first, from a place downwards. Returns where to go on, or null at the end. */
   history(
     account: number,
-    at: { height: Height; skip: number },
+    at: Place,
     limit: number,
-  ): { entries: HistoryEntry[]; next: { height: Height; skip: number } | null } {
+    rewards?: HistoryQuery["rewards"],
+  ): { entries: HistoryEntry[]; next: Place | null } {
     const { world } = this;
+    const isWanted = (entry: HistoryEntry) => !rewards || (entry.move === null) === (rewards === "only");
     const entries: HistoryEntry[] = [];
     const oldest = Math.max(world.first, world.firstSeen.at[account]!);
     const newest = Math.min(at.height, world.lastSeen.at[account]!);
     let skip = at.height === newest ? at.skip : 0;
+    let passed = 0;
     for (let height = newest; height >= oldest; height--) {
-      if (!this.takesPart(account, height)) continue;
-      const found = height === world.first ? this.openingEntries(account) : this.entriesIn(account, height);
+      if (!this.takesPart(account, height, rewards)) {
+        if (!rewards || !this.takesPart(account, height) || ++passed < MOST_PASSED) continue;
+        return { entries, next: height > oldest ? { height: height - 1, skip: 0 } : null };
+      }
+      const all = height === world.first ? this.openingEntries(account) : this.entriesIn(account, height);
+      const found = all.filter(isWanted);
       for (let i = skip; i < found.length; i++) {
         if (entries.length === limit) return { entries, next: { height, skip: i } };
         entries.push(found[i]!);
@@ -390,6 +423,36 @@ export class Ledger {
       skip = 0;
     }
     return { entries, next: null };
+  }
+
+  /** With whom an account dealt in its newest transactions, those with the largest sums first. */
+  partners(account: number, txs: number): { partners: Partner[]; txs: number; complete: boolean } {
+    const partners = new Map<number, Partner>();
+    let looked = 0;
+    let at: Place | null = { height: this.world.tip, skip: 0 };
+    while (at && looked < txs) {
+      const page = this.history(account, at, txs - looked, "none");
+      for (const { height, delta, others } of page.entries) {
+        for (const { account: other, value } of others) {
+          const fresh = { account: other, received: 0n, sent: 0n, txs: 0, first: height, last: height };
+          const partner: Partner = partners.get(other) ?? fresh;
+          if (delta < 0n) partner.sent += value;
+          else partner.received += value;
+          partner.txs++;
+          partner.first = height;
+          partners.set(other, partner);
+        }
+      }
+      looked += page.entries.length;
+      at = page.next;
+    }
+    const volume = ({ received, sent }: Partner) => received + sent;
+    const byVolume = (a: Partner, b: Partner) => Number(volume(b) > volume(a)) - Number(volume(b) < volume(a));
+    return {
+      partners: [...partners.values()].sort((a, b) => byVolume(a, b) || b.txs - a.txs),
+      txs: looked,
+      complete: at === null,
+    };
   }
 }
 

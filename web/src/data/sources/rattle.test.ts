@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Block, ChainSource, LiveEvent, SourceError } from "@/data/contract";
 import { DemoSource } from "./demo";
+import { rattle as recorded } from "./fixtures";
 import { errorOf, RattleSource } from "./rattle";
 import { nodesIn, summaryOf } from "./summary";
 
@@ -60,6 +61,16 @@ describe("requests", () => {
       (s) => s.addressTxs(address, { cursor: `${tip - 100}.0`, limit: 5 }),
       `/address/${address}/txs?limit=5&cursor=${tip - 100}.0`,
     ],
+    [
+      "a history without rewards",
+      (s) => s.addressTxs(address, { rewards: "none", limit: 5 }),
+      `/address/${address}/txs?rewards=none&limit=5`,
+    ],
+    [
+      "counterparties",
+      (s) => s.addressCounterparties(address, { txs: 500, limit: 50 }),
+      `/address/${address}/counterparties?txs=500&limit=50`,
+    ],
     ["unspent outputs", (s) => s.addressUtxos(address, { limit: 50 }), `/address/${address}/utxos?limit=50`],
     ["nodes", (s) => s.nodes(), "/nodes"],
     ["a node", (s) => s.nodeHistory(collateral), `/nodes/${encodeURIComponent(collateral)}`],
@@ -94,6 +105,42 @@ describe("requests", () => {
     expect((await serve(() => old).source.block(1)).payouts).toEqual([mint]);
     const registry = { height: tip, nodes: [{ ...nodes[0]!, address: null }] };
     expect(await serve(() => registry).source.nodes()).toEqual(registry);
+  });
+
+  it("reads a blank IP as none", async () => {
+    const blank = { collateral: nodes[0]!.collateral, tier: "cumulus", ip: "", address } as const;
+    const none = { ...blank, ip: null };
+    const [coinbase, ...others] = block.txs;
+    const [dev, ...payouts] = block.payouts;
+    const of = (node: typeof blank | typeof none) => ({
+      ...block,
+      producer: node,
+      payouts: [dev!, ...payouts.map((payout) => ({ ...payout, node }))],
+      txs: [coinbase!, ...others.map((tx) => ({ ...tx, node }))],
+    });
+    expect(await serve(() => of(blank)).source.block(1)).toEqual(of(none));
+
+    const status = await demo.status();
+    const next = (node: typeof blank | typeof none) => ({ ...status, nextPayees: { cumulus: node } });
+    expect(await serve(() => next(blank)).source.status()).toEqual(next(none));
+    const stat = { ...blank, blocks: 3 };
+    expect(await serve(() => [stat]).source.producerStats(9)).toEqual([{ ...stat, ip: null }]);
+
+    const start = await demo.tx(block.txs.at(-1)!.txid);
+    const op = (ip: string | null) => ({
+      ...start,
+      fluxnode: { type: "start", collateral, ip, tier: null, updateType: null, signTime: 1, benchmarkTime: null },
+    });
+    expect(await serve(() => op("")).source.tx(start.txid)).toEqual(op(null));
+    // The list of nodes has it as text, blank or not.
+    const registry = { height: tip, nodes: [{ ...nodes[0]!, ip: "" }] };
+    expect(await serve(() => registry).source.nodes()).toEqual(registry);
+  });
+
+  it("accepts a transaction that waits for a block", async () => {
+    const waiting = { txid, height: null, time: START, kind: "transfer", delta: "-5", counterparties: [] };
+    const page = { items: [waiting], next: null };
+    expect(await serve(() => page).source.addressTxs(address, {})).toEqual(page);
   });
 
   it("asks for an answer again only when there is a new one", async () => {
@@ -165,6 +212,77 @@ describe("requests", () => {
     const request = source.status(controller.signal);
     controller.abort();
     await expect(request).rejects.toBe(controller.signal.reason);
+  });
+});
+
+describe("recorded answers", () => {
+  /** A daemon that knows nothing else. */
+  const { source, requests } = serve(
+    (path) => Object.values(recorded).find((record) => record.path === path)?.answer ?? problem(404, "not_found"),
+  );
+  const FUND = "t3hPu1YDeGUCp8m7BQCnnNUmRMJBa5RadyA";
+  const named = ({ path }: { path: string }) => decodeURIComponent(path.split("/")[2]!);
+
+  it("have no fee where none can be paid, which is a fee of 0", async () => {
+    for (const { path, answer } of [recorded.coinbase, recorded.confirm]) {
+      expect(answer).toHaveProperty("fee", null);
+      expect(await source.tx(path.split("/")[2]!)).toEqual({ ...answer, fee: "0" });
+    }
+    // Of any other transaction it is not known.
+    const payment = { ...recorded.coinbase.answer, kind: "transfer" };
+    expect((await serve(() => payment).source.tx("ab")).fee).toBeNull();
+  });
+
+  it("describe nodes that are gone as they were in the end", async () => {
+    const left = await source.nodeHistory(named(recorded.left));
+    expect(left).toEqual(recorded.left.answer);
+    // It was paid nine times, but not in its last stay in the list.
+    expect(left).toMatchObject({ tier: "cumulus", rank: null, left: 2_040_551, lastPaid: 0 });
+    expect(left.payouts).toHaveLength(9);
+    const never = await source.nodeHistory(named(recorded.neverConfirmed));
+    expect(never).toMatchObject({ ip: null, confirmed: 0, lastConfirmed: 0, left: 2_726_576, payouts: [] });
+    // One in the list that never said where it is
+    expect(recorded.withoutIp.answer).toMatchObject({ ip: "", left: null });
+    expect(await source.nodeHistory(named(recorded.withoutIp))).toEqual({ ...recorded.withoutIp.answer, ip: null });
+    // Of one that started and was not heard of again, only the collateral is known.
+    const { collateral, payouts, producedBlocks, ...rest } = never;
+    const nothing = Object.fromEntries(Object.keys(rest).map((key) => [key, null]));
+    const unknown = { ...nothing, collateral, payouts, producedBlocks };
+    expect(await serve(() => unknown).source.nodeHistory(collateral)).toEqual(unknown);
+  });
+
+  it("split a history into rewards and the rest", async () => {
+    const operator = named(recorded.rewards);
+    const rewards = await source.addressTxs(operator, { rewards: "only", limit: 3 });
+    const others = await source.addressTxs(operator, { rewards: "none", limit: 3 });
+    expect([rewards, others]).toEqual([recorded.rewards.answer, recorded.others.answer]);
+    expect(rewards.items.map((line) => line.kind)).toEqual(["coinbase", "coinbase", "coinbase"]);
+    expect(others.items.map((line) => line.kind)).toEqual(["transfer", "transfer", "transfer"]);
+  });
+
+  it("can be a short page with more to come", async () => {
+    // The daemon gives up in a long row of rewards, and the next page goes on from there.
+    const cursor = new URLSearchParams(recorded.short.path.split("?")[1]).get("cursor");
+    const short = await source.addressTxs(FUND, { rewards: "none", limit: 25, cursor });
+    expect(short.items).toHaveLength(2);
+    expect(short.next).not.toBeNull();
+    const last = await source.addressTxs(FUND, { rewards: "none", limit: 25, cursor: short.next });
+    expect(last).toEqual(recorded.last.answer);
+    expect(last.items).toHaveLength(9);
+    expect(last.items[0]!.height).toBeLessThan(short.items[1]!.height! - 900_000);
+    expect(last.next).toBeNull();
+  });
+
+  it("say with whom an address dealt", async () => {
+    const some = await source.addressCounterparties(named(recorded.counterparties), { txs: 500, limit: 3 });
+    expect(some).toEqual(recorded.counterparties.answer);
+    expect(some).toMatchObject({ txs: 500, complete: false, total: 44, items: { length: 3 } });
+    const all = await source.addressCounterparties(named(recorded.allCounterparties), {});
+    expect(all).toEqual(recorded.allCounterparties.answer);
+    expect(all).toMatchObject({ txs: 70, complete: true, total: 1 });
+    // No more than the daemon accepts
+    await source.addressCounterparties(FUND, { txs: 5_000, limit: 500 }).catch(() => {});
+    expect(requests.at(-1)).toBe(`/api/v1/address/${FUND}/counterparties?txs=1000&limit=100`);
   });
 });
 
@@ -252,15 +370,18 @@ describe("live events", () => {
     return { block: summaryOf(full), confirms: nodesIn(full, "confirm"), starts: nodesIn(full, "start") };
   }
 
-  function follow() {
+  /** What the daemon says about block `height`; the rest is as it is at the end. */
+  async function statusAt(height: number) {
+    const { hash } = await demo.block(height);
+    return { ...(await demo.status()), height, hash };
+  }
+
+  /** `answer` replaces the status that the daemon would give. */
+  function follow(answer = async () => Response.json(await statusAt(top))) {
     const fetchFn = (async (url: string) => {
       paths.push(url);
       const id = url.split("/").at(-1)!;
-      if (id === "status") {
-        const { height, hash } = await demo.block(top);
-        return Response.json({ ...(await demo.status()), height, hash });
-      }
-      return Response.json(await demo.block(id));
+      return id === "status" ? answer() : Response.json(await demo.block(id));
     }) as typeof fetch;
     const source = new RattleSource({
       base: "https://node.example/api/v1",
@@ -272,7 +393,7 @@ describe("live events", () => {
       },
     });
     const events: LiveEvent[] = [];
-    return { events, stop: source.subscribe((event) => events.push(event)) };
+    return { source, events, stop: source.subscribe((event) => events.push(event)) };
   }
   const heights = (events: LiveEvent[]) => events.flatMap((e) => (e.type === "block" ? [e.block.height] : []));
 
@@ -319,6 +440,89 @@ describe("live events", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(streams[1]!.closed).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("and the status after them", () => {
+    /** Lets a block arrive the way the daemon sends it. */
+    async function arrive(height: number) {
+      top = height;
+      streams[0]!.send("block", await eventOf(height));
+      await vi.advanceTimersByTimeAsync(1);
+    }
+
+    it("is of the new block, however short ago it was asked for", async () => {
+      const { source, events, stop } = follow();
+      streams[0]!.onopen?.();
+      await vi.advanceTimersByTimeAsync(50);
+      // The page refreshes the status every 30 seconds, so often just before a block.
+      expect((await source.status()).height).toBe(top);
+      await vi.advanceTimersByTimeAsync(400);
+      await arrive(top + 1);
+      expect(heights(events).at(-1)).toBe(top);
+      expect((await source.status()).height).toBe(top);
+      // Everything else is asked for again too.
+      const asked = () => paths.filter((path) => path.endsWith(`/blocks/${top - 5}`)).length;
+      await source.block(top - 5);
+      await source.block(top - 5);
+      expect(asked()).toBe(1);
+      const same = top - 5;
+      await arrive(top + 1);
+      await source.block(same);
+      expect(paths.filter((path) => path.endsWith(`/blocks/${same}`))).toHaveLength(2);
+      stop();
+    });
+
+    it("is asked for again when the block came while it was under way", async () => {
+      let hold = false;
+      let release = () => {};
+      const { source, stop } = follow(async () => {
+        const status = await statusAt(top);
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return Response.json(status);
+      });
+      streams[0]!.onopen?.();
+      await vi.advanceTimersByTimeAsync(50);
+      hold = true;
+      const asked = source.status();
+      await vi.advanceTimersByTimeAsync(1);
+      hold = false;
+      await arrive(top + 1);
+      release();
+      expect((await asked).height).toBe(top);
+      stop();
+    });
+
+    it("waits for a daemon that lags behind, but not forever", async () => {
+      let behind = 0;
+      const { source, stop } = follow(async () => {
+        const lags = behind > 0;
+        if (lags) behind--;
+        return Response.json(await statusAt(lags ? top - 1 : top));
+      });
+      streams[0]!.onopen?.();
+      await vi.advanceTimersByTimeAsync(50);
+      await arrive(top + 1);
+      behind = 3;
+      paths.length = 0;
+      const patient = source.status();
+      // Once more at once, and then with pauses
+      await vi.advanceTimersByTimeAsync(100);
+      expect(paths).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(900);
+      expect((await patient).height).toBe(top);
+      expect(paths).toHaveLength(4);
+
+      behind = 100;
+      await vi.advanceTimersByTimeAsync(1_000);
+      const given = source.status();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect((await given).height).toBe(top - 1);
+      stop();
+    });
   });
 
   it("say so loudly when their format is wrong", async () => {

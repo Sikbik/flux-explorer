@@ -10,6 +10,7 @@
  * blocks by node, so production and payout history per node are not available from this source.
  */
 import { DEV_FUND_ADDRESS, mintedBetween, tierFromCollateral } from "@/chain/protocol";
+import { ZAT_PER_FLUX } from "@/chain/units";
 import { parsePonHeader, verifySignature } from "@/chain/verify";
 import {
   type AddressSummary,
@@ -17,10 +18,12 @@ import {
   type Block,
   type BlockSummary,
   type ChainSource,
+  type Counterparties,
   type DayStats,
   type Distribution,
   type Hash,
   type Height,
+  type HistoryQuery,
   type LiveEvent,
   type NodeEntry,
   type NodeHistory,
@@ -31,6 +34,7 @@ import {
   type Registry,
   type RichEntry,
   type SearchHit,
+  type SeenAt,
   SourceError,
   type Status,
   type Supply,
@@ -47,18 +51,21 @@ import { pause } from "../net/time";
 import { findNodes, pageSize, readQuery, requireAddress } from "./input";
 import { capabilitiesOf, LABELS } from "./profiles";
 import { toZat } from "./public/amounts";
-import { mapBlock } from "./public/blocks";
+import { looksLikeReward, mapBlock } from "./public/blocks";
+import { DevFund, type Sums } from "./public/devfund";
 import {
+  type AddressChange,
   type ChainInfo,
+  changesIn,
   mapNode,
   type NodeCount,
   type NodeRow,
-  parseOutpoint,
   unwrap,
-  type WinnerRow,
 } from "./public/fluxos";
 import {
+  countedIn,
   daemonVersion,
+  flowsOf,
   type InsightAddress,
   type InsightBlockRow,
   type InsightDays,
@@ -71,9 +78,9 @@ import {
   mapDistribution,
   mapRichList,
   mapTx,
-  mapUtxo,
-  tierFromName,
+  mapUtxos,
 } from "./public/insight";
+import { paymentsBelow } from "./public/payments";
 import { type DecodedBlock, decodeBlock } from "./public/rawblock";
 import { NodeRegistry } from "./public/registry";
 import { connectBlocks } from "./public/socket";
@@ -110,10 +117,19 @@ const SUPPLY_COUNT = {
 const SPROUT_BEFORE = { date: "2026-07-28", value: 1_929_118_089_041n };
 
 /** The rich list has a thousand entries; it ended at 26,745 FLUX in December 2026. */
-const RANKED_FROM = 20_000;
+const RANKED_FROM = 20_000n * ZAT_PER_FLUX;
 /** About 40,000 unspent outputs. */
 const MAX_UTXO_ANSWER = 12_000_000;
-/** Lengths of the daily series the explorer offers; "all" also stops after two years. */
+/** About 15,000 changes of a balance. */
+const MAX_CHANGES_ANSWER = 3_000_000;
+/** The history that a page about an address shows first. The summary is made to fit it. */
+const HISTORY_PAGE = 25;
+/** The most lines of a history to ask the explorer for at once, and how often to do so for one page. */
+const MOST_LINES = 50;
+const MOST_LOOKS = 4;
+/** Block hashes to remember; a forgotten one is asked for again. */
+const HASHES_KEPT = 5_000;
+/** Lengths of the daily series the explorer offers; it never sends more than two years, also when asked for all. */
 const STATS_RANGES = [30, 60, 180, 365, 730];
 /** The stats service keeps node counts this long. */
 const NODE_HISTORY_DAYS = 31;
@@ -129,9 +145,14 @@ export interface PublicOptions {
 }
 
 const NOT_INDEXED = "The public APIs do not index blocks by node.";
+const FUND_WITHOUT_REWARDS = "The dev fund gets a reward in every block, and the public APIs cannot leave them out.";
 
+const isReward = (line: AddressTx) => line.kind === "coinbase";
 const dayOf = (seconds: number) => new Date(seconds * SECOND).toISOString().slice(0, 10);
 const isMissing = (error: unknown) => error instanceof SourceError && error.kind === "notFound";
+
+const seenIn = (tx: Transaction | undefined): SeenAt | null =>
+  tx?.block ? { height: tx.block.height, time: tx.block.time } : null;
 
 /** Offsets shift when new transactions arrive, so a cursor carries the total it was made for. */
 const readCursor = (cursor: string | null | undefined): number[] =>
@@ -164,8 +185,11 @@ export class PublicSource implements ChainSource {
   private readonly stats: HttpClient;
   private readonly memo = new Memo(300);
   private readonly blockCache = new Memo(400);
-  /** hashes of blocks known to be on the main chain */
-  private readonly hashes = new Map<Height, Hash>();
+  /** lines of histories that were looked up one by one */
+  private readonly lineCache = new Memo(500);
+  /** hashes of blocks known to be on the main chain, by height */
+  private readonly hashes = new Memo(HASHES_KEPT);
+  private readonly fund: DevFund;
   private readonly feed: LiveFeed;
   /** the newest block seen, whichever way */
   private head: { row: InsightBlockRow; seen: number } | null = null;
@@ -178,6 +202,13 @@ export class PublicSource implements ChainSource {
     this.explorer = new HttpClient({ bases: EXPLORERS.map((host) => `https://${host}/api`), fetch: fetchFn });
     this.gateway = new HttpClient({ bases: [GATEWAY], fetch: fetchFn });
     this.stats = new HttpClient({ bases: [STATS], fetch: fetchFn, timeout: 20 * SECOND });
+    this.fund = new DevFund({
+      explorer: (path, request) => this.insight(path, request),
+      gateway: (path, request) => this.daemon(path, request),
+      tip: (signal) => this.tip(signal),
+      newest: (signal) => this.newestRow(signal),
+      block: (height, signal) => this.loadAt(height, signal),
+    });
 
     let connections = 0;
     this.feed = new LiveFeed({
@@ -220,9 +251,17 @@ export class PublicSource implements ChainSource {
   }
 
   private sawHead({ height, hash, time }: InsightBlockRow): void {
-    if (this.head && height < this.head.row.height && this.hashes.get(height) === hash) return;
+    if (this.head && height < this.head.row.height && this.hashOf(height) === hash) return;
     this.head = { row: { height, hash, time }, seen: Date.now() };
-    this.hashes.set(height, hash);
+    this.onChain(height, hash);
+  }
+
+  private hashOf(height: Height): Hash | undefined {
+    return this.hashes.peek(String(height));
+  }
+
+  private onChain(height: Height, hash: Hash): void {
+    this.hashes.put(String(height), hash, FOREVER);
   }
 
   /** The newest block: from the live feed while it runs, otherwise asked for every few seconds at most. */
@@ -271,11 +310,11 @@ export class PublicSource implements ChainSource {
   }
 
   private async hashAt(height: Height, signal?: AbortSignal): Promise<Hash> {
-    const known = this.hashes.get(height);
+    const known = this.hashOf(height);
     if (known) return known;
+    const ask = (s: AbortSignal) => this.insight<{ blockHash: Hash }>(`/block-index/${height}`, { signal: s });
     try {
-      const { blockHash } = await this.insight<{ blockHash: Hash }>(`/block-index/${height}`, { signal });
-      return blockHash;
+      return (await this.memo.get(`hash:${height}`, SECOND, ask, signal)).blockHash;
     } catch (error) {
       // "Block height out of range" is a plain HTTP 400.
       if (error instanceof SourceError && error.kind === "invalid") {
@@ -286,7 +325,7 @@ export class PublicSource implements ChainSource {
   }
 
   private async loadAt(height: Height, signal?: AbortSignal): Promise<Loaded> {
-    const known = this.hashes.get(height);
+    const known = this.hashOf(height);
     if (known) return this.load(known, signal);
     // The gateway caches by height for an hour. That is fine once a block is buried, not near the tip.
     const buried = this.head !== null && height < this.head.row.height - 100;
@@ -297,14 +336,14 @@ export class PublicSource implements ChainSource {
         async (s) => {
           const loaded = this.decode(await this.daemon<string>(`/getblock/${height}/0`, { signal: s }));
           this.blockCache.put(loaded.block.hash, loaded, FOREVER);
-          this.hashes.set(height, loaded.block.hash);
+          this.onChain(height, loaded.block.hash);
           return loaded;
         },
         signal,
       );
     }
     const loaded = await this.load(await this.hashAt(height, signal), signal);
-    this.hashes.set(height, loaded.block.hash);
+    this.onChain(height, loaded.block.hash);
     return loaded;
   }
 
@@ -326,8 +365,8 @@ export class PublicSource implements ChainSource {
       top = newest.height;
     } else {
       top = before - 1;
-      const next = this.blockCache.peek<Loaded>(this.hashes.get(before) ?? "");
-      const missing = Array.from({ length: limit }, (_, i) => top - i).some((h) => h > 0 && !this.hashes.has(h));
+      const next = this.blockCache.peek<Loaded>(this.hashOf(before) ?? "");
+      const missing = Array.from({ length: limit }, (_, i) => top - i).some((h) => h > 0 && !this.hashOf(h));
       if (next && missing) {
         const { time } = next.block;
         const query = `/blocks?limit=${limit}&blockDate=${dayOf(time - 1)}&startTimestamp=${time}`;
@@ -364,7 +403,7 @@ export class PublicSource implements ChainSource {
     const failed = results.find((r) => r.status === "rejected");
     if (chain.length === 0) throw failed?.reason;
 
-    for (const { block } of chain) this.hashes.set(block.height, block.hash);
+    for (const { block } of chain) this.onChain(block.height, block.hash);
     const known = await registry;
     const lowest = chain.at(-1)!.block.height;
     return {
@@ -401,7 +440,8 @@ export class PublicSource implements ChainSource {
     const id = txid.toLowerCase();
     const raw = await this.memo.get(
       `tx:${id}`,
-      20 * SECOND,
+      // Not longer than a page waits before it asks again about a transaction without a block.
+      8 * SECOND,
       (s) => this.insight<InsightTx>(`/tx/${id}`, { signal: s }),
       signal,
     );
@@ -427,122 +467,192 @@ export class PublicSource implements ChainSource {
 
   async address(address: string, signal?: AbortSignal): Promise<AddressSummary> {
     requireAddress(address);
-    // The dev fund receives a payment in every block; summing over a million of them takes the explorer a while.
-    const heavy = address === DEV_FUND_ADDRESS;
-    const info = await this.memo.get(
-      `address:${address}`,
-      heavy ? 10 * MINUTE : 20 * SECOND,
-      (s) =>
-        this.insight<InsightAddress>(`/addr/${address}?noTxList=1`, { signal: s, timeout: 40 * SECOND, attempts: 2 }),
-      signal,
-    );
-    const total = info.txApperances;
-    const [newest, oldest, rank] = await Promise.all([
-      total > 0 ? this.addressTxs(address, { limit: 1 }, signal).then((page) => page.items[0]) : undefined,
-      total > 0 && !heavy ? this.addressRange(address, total - 1, total, signal).then((r) => r.items[0]) : undefined,
-      this.rankOf(address, info.balance, signal),
-    ]).catch((error): [undefined, undefined, null] => {
-      if (signal?.aborted) throw error;
-      return [undefined, undefined, null];
-    });
-    const seen = (tx: AddressTx | undefined) => (tx?.height ? { height: tx.height, time: tx.time } : null);
-    const balance = toZat(info.balance);
-    const received = toZat(info.totalReceived);
+    const isFund = address === DEV_FUND_ADDRESS;
+    const { balance, received, txCount, lastSeen } = isFund
+      ? await this.fund.summary(HISTORY_PAGE, signal)
+      : await this.sumsOf(address, signal);
+    const [firstSeen, rank] = await Promise.all([
+      isFund || !lastSeen ? null : this.firstSeen(address, signal).catch(() => null),
+      this.rankOf(address, balance, signal),
+    ]);
+    signal?.throwIfAborted();
     return {
       address,
       balance: balance.toString(),
       received: received.toString(),
       sent: (received - balance).toString(),
-      txCount: total,
+      txCount,
       utxoCount: this.memo.peek<Utxo[]>(`utxos:${address}`)?.length ?? null,
-      firstSeen: seen(oldest),
-      lastSeen: seen(newest),
+      firstSeen,
+      lastSeen,
       rank,
     };
   }
 
-  private async rankOf(address: string, balance: number, signal?: AbortSignal): Promise<number | null> {
+  /**
+   * An address as of the newest line of its history, because the page counts its balances back from there.
+   * The explorer gives sums and history in two answers, and a block can come in between. Both name their
+   * transactions, which tells how far one is ahead of the other.
+   */
+  private async sumsOf(address: string, signal?: AbortSignal): Promise<Sums & { lastSeen: SeenAt | null }> {
+    const path = `/addr/${address}?from=0&to=${HISTORY_PAGE}`;
+    const load = (s: AbortSignal) => this.insight<InsightAddress>(path, { signal: s, timeout: 30 * SECOND });
+    const [info, history] = await Promise.all([
+      this.memo.get(`address:${address}`, 20 * SECOND, load, signal),
+      this.addressRange(address, 0, HISTORY_PAGE, signal).then(
+        ({ items }) => items.map(mapTx).filter((tx) => tx.block !== null),
+        () => [],
+      ),
+    ]);
+    signal?.throwIfAborted();
+    const sums = { balance: toZat(info.balance), received: toZat(info.totalReceived), txCount: info.txApperances };
+    const add = (txs: readonly Transaction[], sign: 1 | -1) => {
+      for (const tx of txs) {
+        const { received, spent } = flowsOf(tx, address);
+        sums.balance += BigInt(sign) * (received - spent);
+        sums.received += BigInt(sign) * received;
+        sums.txCount += sign;
+      }
+    };
+    const newest = history[0];
+    const counted = countedIn(info);
+    const ahead = newest ? counted.indexOf(newest.txid) : 0;
+    if (ahead > 0) {
+      add(await Promise.all(counted.slice(0, ahead).map((txid) => this.tx(txid, signal))), -1);
+    } else if (ahead < 0) {
+      const behind = info.txApperances === 0 ? history.length : history.findIndex((tx) => tx.txid === counted[0]);
+      add(history.slice(0, Math.max(0, behind)), 1);
+    }
+    return { ...sums, lastSeen: seenIn(newest) };
+  }
+
+  private async firstSeen(address: string, signal?: AbortSignal): Promise<SeenAt | null> {
+    const newest = await this.addressRange(address, 0, HISTORY_PAGE, signal);
+    const { total } = newest;
+    const { items } = total > HISTORY_PAGE ? await this.addressRange(address, total - 1, total, signal) : newest;
+    const oldest = items.at(-1);
+    return oldest ? seenIn(mapTx(oldest)) : null;
+  }
+
+  private async rankOf(address: string, balance: bigint, signal?: AbortSignal): Promise<number | null> {
     if (balance < RANKED_FROM && !this.memo.peek("rich")) return null;
     const list = await this.richEntries(signal).catch(() => []);
     return list.find((entry) => entry.address === address)?.rank ?? null;
   }
 
   /** History entries `from` to `to` (exclusive), newest first. */
-  private async addressRange(address: string, from: number, to: number, signal?: AbortSignal) {
-    const page = await this.memo.get(
+  private addressRange(address: string, from: number, to: number, signal?: AbortSignal) {
+    return this.memo.get(
       `range:${address}:${from}:${to}`,
       20 * SECOND,
-      (s) =>
-        this.insight<{ totalItems: number; items: InsightTx[] }>(`/addrs/${address}/txs?from=${from}&to=${to}`, {
-          signal: s,
-          timeout: 30 * SECOND,
-        }),
+      async (s) => {
+        const path = `/addrs/${address}/txs?from=${from}&to=${to}`;
+        const request = { signal: s, timeout: 30 * SECOND };
+        const { totalItems, items } = await this.insight<{ totalItems: number; items: InsightTx[] }>(path, request);
+        return { total: totalItems, items };
+      },
       signal,
     );
-    return { total: page.totalItems, items: page.items.map((tx) => mapAddressTx(mapTx(tx), address)) };
   }
 
-  async addressTxs(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
-    requireAddress(address);
-    const limit = pageSize(query.limit, 25, 50);
-    if (address === DEV_FUND_ADDRESS) return this.devFundTxs(readCursor(query.cursor), limit, signal);
-    const [offset = 0, seenTotal] = readCursor(query.cursor);
-    const { total, items } = await this.addressRange(address, offset, offset + limit, signal);
-    // Transactions that arrived since the last page pushed the ones already shown down by as many places.
-    const shifted = seenTotal === undefined ? 0 : Math.max(0, total - seenTotal);
-    const end = offset + items.length;
-    return {
-      items: items.slice(shifted),
-      next: end < total && items.length > 0 ? `${end}.${total}` : null,
-      total,
+  /** The next lines of a history. A cursor is a place, and how many lines there were when it was made. */
+  private async lines(address: string, [offset = 0, known]: readonly number[], count: number, signal?: AbortSignal) {
+    const { total, items } = await this.addressRange(address, offset, offset + count, signal);
+    // Transactions that arrived since then pushed the ones already shown down by as many places.
+    const shifted = known === undefined ? 0 : Math.max(0, total - known);
+    const rows = items.slice(shifted).map((tx) => mapAddressTx(tx, address));
+    /** The cursor for what follows the first `n` of the rows, or null at the end. */
+    const after = (n: number) => {
+      const end = offset + Math.min(items.length, shifted + n);
+      return end < total && items.length > 0 ? `${end}.${total - Math.max(0, shifted - items.length)}` : null;
     };
+    return { total, rows, after };
+  }
+
+  async addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>> {
+    requireAddress(address);
+    const cursor = readCursor(query.cursor);
+    const limit = pageSize(query.limit, HISTORY_PAGE, MOST_LINES);
+    if (query.rewards === "only") return this.rewardsOf(address, cursor, limit, signal);
+    if (query.rewards === "none") return this.paymentsOf(address, cursor, limit, signal);
+    if (address === DEV_FUND_ADDRESS) return this.fund.history(cursor, limit, signal);
+    const { total, rows, after } = await this.lines(address, cursor, limit, signal);
+    return { items: await this.withArrival(rows, signal), next: after(rows.length), total };
+  }
+
+  /** What new blocks paid. After a few looks a page is given out even if it is short. */
+  private async rewardsOf(address: string, cursor: readonly number[], limit: number, signal?: AbortSignal) {
+    if (address === DEV_FUND_ADDRESS) {
+      const page = await this.fund.history(cursor, limit, signal);
+      return { ...page, items: page.items.filter(isReward) };
+    }
+    const items: AddressTx[] = [];
+    let next: string | null = cursor.join(".");
+    for (let look = 0; next !== null && look < MOST_LOOKS && items.length < limit; look++) {
+      const count = look === 0 ? limit : MOST_LINES;
+      const { rows, after } = await this.lines(address, readCursor(next), count, signal);
+      const wanted = [...rows.keys()].filter((i) => isReward(rows[i]!)).slice(0, limit - items.length);
+      items.push(...wanted.map((i) => rows[i]!));
+      next = after(items.length === limit ? wanted.at(-1)! + 1 : rows.length);
+    }
+    return { items, next };
   }
 
   /**
-   * The dev fund's history. Paging through it by offset takes the explorer about ten seconds each time,
-   * while the gateway answers for a range of heights at once. Block times come from the block list.
+   * Everything but rewards. Whoever gets none has them all in the explorer's list, and for the others the gateway
+   * tells where they are. It goes on from a height, so a cursor with one number is meant for it.
    */
-  private async devFundTxs(
-    [before, beforeTime]: number[],
-    limit: number,
-    signal?: AbortSignal,
-  ): Promise<Page<AddressTx>> {
-    const tip = await this.tip(signal);
-    const top = before ? before - 1 : tip.height;
-    const bottom = Math.max(1, top - limit + 1);
-    const start = beforeTime ?? tip.time + 1;
-    const list = `/blocks?limit=${limit}&blockDate=${dayOf(start - 1)}&startTimestamp=${start}`;
-    const [deltas, { blocks }] = await Promise.all([
-      this.daemon<{ txid: Hash; height: Height; satoshis: number; blockindex: number }[]>(
-        `/getaddressdeltas/${DEV_FUND_ADDRESS}/${bottom}/${top}`,
-        { signal },
-      ),
-      this.insight<{ blocks: InsightBlockRow[] }>(list, { signal }),
-    ]);
-    const times = new Map(blocks.map((row) => [row.height, row.time]));
-    // The block list stops at midnight UTC. The next page continues there.
-    const covered = blocks.filter((row) => row.height <= top && row.height >= bottom);
-    const lowest = covered.at(-1);
-    if (!lowest) return { items: [], next: null };
-    const items = new Map<Hash, AddressTx>();
-    for (const row of deltas) {
-      const time = times.get(row.height);
-      if (time === undefined || row.height < lowest.height) continue;
-      const known = items.get(row.txid);
-      const delta = BigInt(known?.delta ?? 0) + BigInt(row.satoshis);
-      items.set(row.txid, {
-        txid: row.txid,
-        height: row.height,
-        time,
-        kind: row.blockindex === 0 ? "coinbase" : "transfer",
-        delta: delta.toString(),
-        counterparties: [],
-      });
-    }
-    return {
-      items: [...items.values()].sort((a, b) => b.height - a.height),
-      next: lowest.height > 1 ? `${lowest.height}.${lowest.time}` : null,
+  private async paymentsOf(address: string, cursor: readonly number[], limit: number, signal?: AbortSignal) {
+    if (address === DEV_FUND_ADDRESS) throw new SourceError("unsupported", FUND_WITHOUT_REWARDS);
+    const below = async (height: Height, most: number, known?: ReadonlySet<Hash>): Promise<Page<AddressTx>> => {
+      const request = { signal, maxSize: MAX_CHANGES_ANSWER };
+      const apis = {
+        changes: (from: Height, to: Height) =>
+          changesIn((...args) => this.daemon(...args), address, [from, to], request),
+        line: (txid: Hash) => this.lineOf(txid, address, signal),
+      };
+      const { items, next } = await paymentsBelow(apis, height, most, known);
+      return { items, next: next === null ? null : String(next) };
     };
+    if (cursor.length === 1) return below(cursor[0]!, limit);
+
+    const { rows, after } = await this.lines(address, cursor, limit, signal);
+    const payments = rows.filter((row) => !isReward(row));
+    const page = { items: await this.withArrival(payments, signal), next: after(rows.length) };
+    const oldest = rows.at(-1)?.height;
+    if (page.next === null || !oldest || payments.length === rows.length) return page;
+    try {
+      const more = await below(oldest + 1, limit - payments.length, new Set(rows.map((row) => row.txid)));
+      return { ...more, items: [...page.items, ...more.items] };
+    } catch {
+      signal?.throwIfAborted();
+      // Without the gateway the page is short, and the explorer's list goes on.
+      return page;
+    }
+  }
+
+  /** The line of an address's history for one transaction. */
+  private lineOf(txid: Hash, address: string, signal?: AbortSignal): Promise<AddressTx> {
+    const load = async (s: AbortSignal) =>
+      mapAddressTx(await this.insight<InsightTx>(`/tx/${txid}`, { signal: s }), address);
+    return this.lineCache.get(`${address}:${txid}`, 60 * MINUTE, load, signal);
+  }
+
+  async addressCounterparties(): Promise<Counterparties> {
+    throw new SourceError("unsupported", "The public APIs do not add up with whom an address dealt.");
+  }
+
+  /**
+   * Sets the time of transactions that wait for a block to when they were first seen. The explorer has only
+   * the current time for them, but the gateway's node knows since when they wait.
+   */
+  private async withArrival(rows: AddressTx[], signal?: AbortSignal): Promise<AddressTx[]> {
+    if (rows.every((row) => row.height !== null)) return rows;
+    type Pool = Record<Hash, { time: number }>;
+    const load = (s: AbortSignal) => this.daemon<Pool>("/getrawmempool/true", { signal: s });
+    const pool = await this.memo.get("mempool", 10 * SECOND, load, signal).catch((): Pool => ({}));
+    signal?.throwIfAborted();
+    return rows.map((row) => (row.height === null ? { ...row, time: pool[row.txid]?.time ?? row.time } : row));
   }
 
   async addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>> {
@@ -563,11 +673,30 @@ export class PublicSource implements ChainSource {
           timeout: 30 * SECOND,
           maxSize: MAX_UTXO_ANSWER,
         });
-        return rows.map(mapUtxo).sort((a, b) => b.height - a.height || a.vout - b.vout);
+        return mapUtxos(rows);
       },
       signal,
     );
-    return pageOf(all, query, 50);
+    const page = pageOf(all, query, 50);
+    return { ...page, items: await this.markRewards(address, page.items, signal) };
+  }
+
+  /**
+   * Says which outputs are block rewards. The explorer does that only while they are too young to be spent, but
+   * the gateway knows the place of each transaction in its block. Without its answer the amount has to do.
+   */
+  private async markRewards(address: string, utxos: Utxo[], signal?: AbortSignal): Promise<Utxo[]> {
+    const [newest, oldest] = [utxos[0], utxos.at(-1)];
+    if (!newest || !oldest) return utxos;
+    const path = `/getaddressdeltas/${address}/${oldest.height}/${newest.height}`;
+    const request = { signal, maxSize: MAX_CHANGES_ANSWER, attempts: 1 };
+    const changes = await this.daemon<AddressChange[]>(path, request).catch(() => null);
+    signal?.throwIfAborted();
+    const rewards = changes && new Set(changes.filter((change) => change.blockindex === 0).map(({ txid }) => txid));
+    return utxos.map((utxo) => {
+      const guess = utxo.coinbase || looksLikeReward(utxo.height, utxo.vout, BigInt(utxo.value));
+      return { ...utxo, coinbase: rewards?.has(utxo.txid) ?? guess };
+    });
   }
 
   // FluxNodes
@@ -638,15 +767,18 @@ export class PublicSource implements ChainSource {
     return this.following;
   }
 
-  async nodes(signal?: AbortSignal): Promise<Registry> {
-    const registry = await this.currentRegistry(signal);
+  /** A list can be some blocks old when it arrives. This brings it up to the newest block known. */
+  private async caughtUp(registry: NodeRegistry, signal?: AbortSignal): Promise<NodeRegistry> {
     const head = this.head?.row;
-    if (head && head.height > registry.height && head.height - registry.height <= REGISTRY_CATCH_UP) {
-      const newest = await this.load(head.hash, signal).catch(() => null);
-      signal?.throwIfAborted();
-      if (newest) await this.follow(newest, new AbortController().signal);
-    }
-    return registry.list();
+    if (!head || head.height <= registry.height || head.height - registry.height > REGISTRY_CATCH_UP) return registry;
+    const newest = await this.load(head.hash, signal).catch(() => null);
+    signal?.throwIfAborted();
+    if (newest) await this.follow(newest, new AbortController().signal);
+    return this.registry ?? registry;
+  }
+
+  async nodes(signal?: AbortSignal): Promise<Registry> {
+    return (await this.caughtUp(await this.currentRegistry(signal), signal)).list();
   }
 
   async nodeHistory(): Promise<NodeHistory> {
@@ -710,32 +842,32 @@ export class PublicSource implements ChainSource {
     };
   }
 
-  /** Tier sizes and the next nodes to be paid: from the registry once it is there, else two small requests. */
+  /**
+   * Tier sizes and the next nodes to be paid. Every block changes who is next, and the gateway keeps its answer
+   * to that question for half a minute, so only the node list that follows the chain can tell. A page that shows
+   * nodes has asked for it by now. For the others the sizes are enough, and that part stays empty.
+   */
   private async nodeOverview(signal?: AbortSignal): Promise<Pick<Status, "nodes" | "nextPayees">> {
-    if (this.registry) return { nodes: this.registry.counts, nextPayees: this.registry.nextPayees };
-    const [count, winners] = await Promise.all([
-      this.memo.get("count", 30 * SECOND, (s) => this.daemon<NodeCount>("/getfluxnodecount", { signal: s }), signal),
-      this.memo.get(
-        "winners",
-        20 * SECOND,
-        (s) => this.daemon<Record<string, WinnerRow>>("/fluxnodecurrentwinner", { signal: s }),
-        signal,
-      ),
-    ]);
-    const nextPayees: Status["nextPayees"] = {};
-    for (const row of Object.values(winners)) {
-      const tier = tierFromName(row.tier);
-      const collateral = parseOutpoint(row.collateral);
-      if (tier && collateral) nextPayees[tier] = { collateral, tier, ip: row.ip || null, address: row.payment_address };
+    await this.tip(signal);
+    if (this.registry || this.memo.isLoading("registry")) {
+      const registry = await this.registrySoon(signal);
+      if (registry) {
+        const { counts, nextPayees } = await this.caughtUp(registry, signal);
+        return { nodes: counts, nextPayees };
+      }
     }
-    return {
-      nodes: {
-        cumulus: count["cumulus-enabled"],
-        nimbus: count["nimbus-enabled"],
-        stratus: count["stratus-enabled"],
-      },
-      nextPayees,
+    const count = await this.memo.get(
+      "count",
+      30 * SECOND,
+      (s) => this.daemon<NodeCount>("/getfluxnodecount", { signal: s }),
+      signal,
+    );
+    const nodes = {
+      cumulus: count["cumulus-enabled"],
+      nimbus: count["nimbus-enabled"],
+      stratus: count["stratus-enabled"],
     };
+    return { nodes, nextPayees: {} };
   }
 
   // Statistics
@@ -770,7 +902,6 @@ export class PublicSource implements ChainSource {
   }
 
   async dailyStats(range: { from: string; to: string }, signal?: AbortSignal): Promise<DayStats[]> {
-    const today = dayOf(Date.now() / SECOND);
     const age = Math.ceil((Date.now() - Date.parse(`${range.from}T00:00:00Z`)) / (24 * 60 * MINUTE));
     // One day more than asked: what was minted on the first day is the difference to the day before.
     const days = STATS_RANGES.find((n) => n > age + 1) ?? STATS_RANGES.at(-1)!;
@@ -794,7 +925,7 @@ export class PublicSource implements ChainSource {
       sapling: chain.sapling,
       sprout: date < SPROUT_BEFORE.date ? SPROUT_BEFORE.value : chain.sprout,
     });
-    return mapDays({ transactions, supply, outputs, nodes, pools }, range, today);
+    return mapDays({ transactions, supply, outputs, nodes, pools }, range);
   }
 
   /** Nodes per tier on each of the last thirty days. The service samples every quarter of an hour. */

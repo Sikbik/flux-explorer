@@ -2,10 +2,10 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, CircleDashed } from "lucide-react";
 import { useState } from "react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
-import { useBlock, useStatus } from "@/app/queries";
+import { useBlock, useStatus, useTip } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
-import { TIER_INFO } from "@/chain/protocol";
+import { NODE_PAYMENTS_HEIGHT, PON_HEIGHT, TIER_INFO } from "@/chain/protocol";
 import { formatBytes, formatCount, formatFlux } from "@/chain/units";
 import { type Block, type BlockTx, SourceError, TX_KINDS, type TxKind } from "@/data/contract";
 import { formatDateTime } from "@/lib/time";
@@ -56,7 +56,7 @@ function Producer({ block }: { block: Block }) {
   }
 
   return (
-    <Panel title="Produced by" subtitle="One node has the turn in each 30 second slot">
+    <Panel title="Produced by" subtitle="Chosen by lot for its 30 second slot">
       <Link to="/node/$collateral" params={{ collateral: producer.collateral }} className={s.producer}>
         <span className={s.producerHex} style={{ ["--tier" as string]: tierColor(producer.tier) }}>
           <HexMark color={tierColor(producer.tier)} size={30} />
@@ -197,7 +197,7 @@ function Transactions({ block }: { block: Block }) {
                     {tx.kind === "confirm" || tx.kind === "start" ? (
                       <span className="muted">none</span>
                     ) : (
-                      <Amount value={tx.value} unit={false} />
+                      <Amount exact value={tx.value} unit={false} />
                     )}
                   </td>
                 </tr>
@@ -245,11 +245,18 @@ function HeaderFields({ block }: { block: Block }) {
   );
 }
 
+function paidWhom(height: number): string {
+  if (height >= PON_HEIGHT) return "Every block pays one node of each tier and the dev fund";
+  if (height >= NODE_PAYMENTS_HEIGHT) return "Mined blocks pay their miner and one FluxNode of each tier";
+  return "Mined blocks of this time paid their miner";
+}
+
 export function BlockPage() {
   const { id } = useParams({ from: "/block/$id" });
   const key = /^\d+$/.test(id) ? Number(id) : id;
   const block = useBlock(key);
   const status = useStatus();
+  const tip = useTip();
   const source = useSource();
 
   if (block.isPending) {
@@ -288,6 +295,8 @@ export function BlockPage() {
   }
 
   const b = block.data;
+  // Counted up to the newest block heard of, so the page does not go stale while open.
+  const confirmations = b.confirmations > 0 ? Math.max(b.confirmations, tip - b.height + 1) : b.confirmations;
   return (
     <div className={shell.page}>
       <PageHeader
@@ -295,7 +304,7 @@ export function BlockPage() {
           <>
             <Badge tone="info">{b.type === "pon" ? "Proof of node" : "Proof of work"}</Badge>
             <span>
-              {formatCount(b.confirmations)} {b.confirmations === 1 ? "confirmation" : "confirmations"}
+              {formatCount(confirmations)} {confirmations === 1 ? "confirmation" : "confirmations"}
             </span>
             <span title={formatDateTime(b.time)}>
               <TimeAgo time={b.time} /> · {formatDateTime(b.time)}
@@ -318,9 +327,9 @@ export function BlockPage() {
             <Link
               to="/block/$id"
               params={{ id: String(b.height + 1) }}
-              disabled={!b.nextHash}
+              disabled={!b.nextHash && b.height >= tip}
               className={buttonClass(true)}
-              aria-disabled={!b.nextHash}
+              aria-disabled={!b.nextHash && b.height >= tip}
             >
               Next
               <ChevronRight size={15} />
@@ -328,7 +337,7 @@ export function BlockPage() {
           </>
         }
       >
-        <Hash value={b.hash} lead={24} tail={24} />
+        <Hash value={b.hash} keep={12} />
       </PageHeader>
 
       <dl className={s.summary}>
@@ -342,11 +351,11 @@ export function BlockPage() {
         </div>
         <div>
           <dt>Block reward</dt>
-          <dd>{formatFlux(b.reward)}</dd>
+          <dd>{formatFlux(b.reward, { decimals: 8 })}</dd>
         </div>
         <div>
           <dt>Fees</dt>
-          <dd>{b.fees === null ? "Unknown" : formatFlux(b.fees)}</dd>
+          <dd>{b.fees === null ? "Unknown" : formatFlux(b.fees, { decimals: 8 })}</dd>
         </div>
         <div>
           <dt>Size</dt>
@@ -356,7 +365,7 @@ export function BlockPage() {
 
       <div className={s.grid2}>
         <Producer block={b} />
-        <Panel title="Who it paid" subtitle="Every block pays one node of each tier and the dev fund" live>
+        <Panel title="Who it paid" subtitle={paidWhom(b.height)} live>
           {b.payouts.length > 0 ? <PayoutFlow payouts={b.payouts} /> : <p className="muted">Unknown.</p>}
         </Panel>
       </div>

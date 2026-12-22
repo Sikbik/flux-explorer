@@ -181,7 +181,9 @@ export interface AddressSummary {
 
 export interface AddressTx {
   txid: Hash;
-  height: Height;
+  /** null while the transaction waits for a block */
+  height: Height | null;
+  /** block time, or while pending when it was first seen */
   time: number;
   kind: TxKind;
   /** signed: negative when the address spent */
@@ -210,6 +212,47 @@ export interface PageQuery {
   limit?: number;
 }
 
+/** A page of the history of an address. */
+export interface HistoryQuery extends PageQuery {
+  /**
+   * "only" keeps what new blocks paid to the address, "none" everything else. Such a page can be short or even
+   * empty though there is more, so follow `next` and do not count rows. A cursor belongs to its filter.
+   */
+  rewards?: "only" | "none";
+}
+
+export interface CounterpartyQuery {
+  /** how many of the newest transactions to look at, 1 to 1,000 (default 200); rewards do not count */
+  txs?: number;
+  /** how many counterparties to name, 1 to 100 (default 25) */
+  limit?: number;
+}
+
+/** Somebody who shares transactions with an address. */
+export interface Counterparty {
+  address: string;
+  /** what the address got from this one; an estimate where several paid together */
+  received: Zat;
+  /** what the address paid to this one, without fees */
+  sent: Zat;
+  /** transactions that have both */
+  txCount: number;
+  firstSeen: SeenAt;
+  lastSeen: SeenAt;
+}
+
+/** With whom an address dealt in its newest transactions. Rewards come from nobody and are left out. */
+export interface Counterparties {
+  /** how many transactions were looked at */
+  txs: number;
+  /** whether the address has no others */
+  complete: boolean;
+  /** how many counterparties they have; `items` can name fewer */
+  total: number;
+  /** those with the largest sums first */
+  items: Counterparty[];
+}
+
 export interface NodeEntry {
   collateral: string;
   tier: Tier;
@@ -231,7 +274,27 @@ export interface Registry {
   nodes: NodeEntry[];
 }
 
+/**
+ * One node, also long after it left. A node in the list is as it is now, any other as it was in the end, and
+ * its heights are those of its last stay in the list: `lastPaid` can be 0 (never) though there are payouts from
+ * before. Of a node that started and was not heard of again, only the collateral is known.
+ */
 export interface NodeHistory {
+  collateral: string;
+  tier: Tier | null;
+  ip: string | null;
+  address: string | null;
+  pubkey: string | null;
+  amount: Zat | null;
+  added: Height | null;
+  confirmed: Height | null;
+  lastConfirmed: Height | null;
+  lastPaid: Height | null;
+  /** null when the node is not in the list */
+  rank: number | null;
+  /** when it left the list, null while it is there */
+  left: Height | null;
+  /** oldest first, like the payouts */
   producedBlocks: Height[];
   payouts: { height: Height; time: number; value: Zat }[];
 }
@@ -292,6 +355,8 @@ export interface Capabilities {
   /** blocks produced and payouts per node */
   nodeHistory: boolean;
   producerStats: boolean;
+  /** with whom an address dealt, and how much */
+  counterparties: boolean;
   /** outputs know whether they are spent */
   spentInfo: boolean;
   /** raw headers for in-browser verification */
@@ -312,7 +377,8 @@ export interface ChainSource {
   block(id: Height | Hash, signal?: AbortSignal): Promise<Block>;
   tx(txid: Hash, signal?: AbortSignal): Promise<Transaction>;
   address(address: string, signal?: AbortSignal): Promise<AddressSummary>;
-  addressTxs(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
+  addressTxs(address: string, query: HistoryQuery, signal?: AbortSignal): Promise<Page<AddressTx>>;
+  addressCounterparties(address: string, query: CounterpartyQuery, signal?: AbortSignal): Promise<Counterparties>;
   addressUtxos(address: string, query: PageQuery, signal?: AbortSignal): Promise<Page<Utxo>>;
   nodes(signal?: AbortSignal): Promise<Registry>;
   nodeHistory(collateral: string, signal?: AbortSignal): Promise<NodeHistory>;

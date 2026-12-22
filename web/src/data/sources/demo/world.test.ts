@@ -5,7 +5,7 @@ import { Chain } from "./chain";
 import { Ledger } from "./ledger";
 import { Names } from "./names";
 import { decodeId, encodeId, hash, odds, Random, scramble, unscramble } from "./random";
-import { Account, DAY_SECONDS, Move, World } from "./world";
+import { Account, CONFIRM_EVERY, DAY_SECONDS, Move, World } from "./world";
 
 const START = Date.UTC(2026, 2, 1) / 1000;
 
@@ -46,6 +46,31 @@ describe("the simulation", () => {
     }
   });
 
+  it("knows the last confirmation of a node", () => {
+    // One that joined on the way, as the first ones did not confirm in the first block
+    const node = world.nodeConfirmed.at.findIndex((height) => height > world.first);
+    const [first, left] = [world.nodeConfirmed.at[node]!, world.nodeLeft.at[node]!];
+    for (const [end, last] of [
+      [first + 1, first],
+      [first + CONFIRM_EVERY - 1, first],
+      // A node that leaves does not confirm in the same block.
+      [first + CONFIRM_EVERY, first],
+      [first + CONFIRM_EVERY + 1, first + CONFIRM_EVERY],
+    ] as const) {
+      world.nodeLeft.at[node] = end;
+      expect(world.lastConfirmation(node)).toBe(last);
+      expect([last, end].map((height) => world.confirmsAt(node, height))).toEqual([true, false]);
+    }
+    world.nodeLeft.at[node] = left;
+
+    // Nodes that were there from the start count as confirmed in the first block.
+    const early = world.nodeConfirmed.at.findIndex((height, i) => world.nodePhase.at[i] !== height % CONFIRM_EVERY);
+    const before = world.nodeLeft.at[early]!;
+    world.nodeLeft.at[early] = world.first + 1;
+    expect(world.lastConfirmation(early)).toBe(world.first);
+    world.nodeLeft.at[early] = before;
+  });
+
   it("follows a node from its funding to its end", () => {
     const gone = Array.from({ length: world.nodeCount }, (_, node) => node).filter(
       (node) => world.nodeFunding.at[node]! >= 0 && world.nodeRelease.at[node]! >= 0,
@@ -73,6 +98,9 @@ describe("the simulation", () => {
       expect(confirms).toEqual([true, confirmed + 510 < left, false]);
       const starts = chain.block(started).txs.filter((tx) => tx.kind === "start");
       expect(starts.map((tx) => tx.node!.collateral)).toContain(collateral);
+      const last = world.lastConfirmation(node);
+      expect(chain.confirming(last)).toContain(node);
+      expect(last + CONFIRM_EVERY).toBeGreaterThanOrEqual(left);
     }
   });
 

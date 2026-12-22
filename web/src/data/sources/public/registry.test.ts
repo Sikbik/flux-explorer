@@ -3,7 +3,7 @@ import { DEV_FUND_ADDRESS } from "@/chain/protocol";
 import { type NodeEntry, type Payout, SourceError, TIERS, type Tier } from "@/data/contract";
 import { answers, nodes } from "../fixtures";
 import { mapBlock } from "./blocks";
-import { mapNode, parseOutpoint, unwrap } from "./fluxos";
+import { mapNode, unwrap } from "./fluxos";
 import { type DecodedBlock, type DecodedNodeOp, type DecodedTx, decodeBlock } from "./rawblock";
 import { comparePayment, NodeRegistry } from "./registry";
 
@@ -42,9 +42,6 @@ describe("the gateway's answers", () => {
       rank: row.rank,
     });
     expect(mapNode({ ...row, tier: "" })).toBeNull();
-    const { collateral } = answers.winners.data["CUMULUS Winner"]!;
-    expect(parseOutpoint(collateral)).toBe("3363eb77ddaceff7fc201af6124e7da4bbbb308eb3e2bbb22332b143bc048ede:0");
-    expect(parseOutpoint("nothing")).toBeNull();
   });
 });
 
@@ -155,6 +152,11 @@ describe("following the chain", () => {
       lastPaid: 0,
     });
     expect(names(registry, "cumulus")).toEqual(["t1aa", "t1cc"]);
+
+    // A new list from before that block: the start is still known when the block is applied again.
+    const reloaded = new NodeRegistry([node("aa", "cumulus", 1_001)], registry);
+    reloaded.apply(block(1_002, [confirm]), []);
+    expect(names(reloaded, "cumulus")).toEqual(["t1aa", "t1cc"]);
   });
 
   it("removes a node whose collateral is spent or that stopped confirming", () => {
@@ -181,6 +183,26 @@ describe("following the chain", () => {
     expect(names(registry, "stratus")).toEqual(["t1aa", "t1bb"]);
     expect(registry.height).toBe(1_001);
   });
+
+  it("does not grow while a page stays open for days", () => {
+    const queue = ["aa", "bb", "cc"].map((name, i) => node(name, "stratus", 1_000 - i, { lastConfirmed: 1_000 }));
+    const registry = new NodeRegistry(queue);
+    const confirms = queue.map(({ collateral }) => tx({}, { collateral, updateType: "update" }));
+    for (let height = 1_001; height <= 13_000; height++) {
+      const start = tx({}, { type: "start", collateral: `start${height}:0`, address: "t1dd", pubkey: "03" });
+      const txs = height % 100 === 0 ? [start, ...confirms] : [start];
+      registry.apply(block(height, txs), [reward("stratus", registry.nextPayees.stratus!.address!)]);
+    }
+    const reloaded = new NodeRegistry(registry.list().nodes, registry);
+    for (const { paid, started, followed } of [registry, reloaded].map((of) => Object(of))) {
+      expect(paid.stratus.size).toBeLessThanOrEqual(10_000);
+      expect(started.size).toBeLessThanOrEqual(241);
+      expect(followed.size).toBeLessThanOrEqual(100);
+    }
+    // Three days back is still known, though the node was paid thousands of times since.
+    const payee = (height: number) => ["t1aa", "t1bb", "t1cc"].filter((a) => reloaded.payee(height, "stratus", a));
+    expect(payee(4_360)).toHaveLength(1);
+  });
 });
 
 describe("who was paid", () => {
@@ -193,6 +215,23 @@ describe("who was paid", () => {
     expect(second.payee(999, "cumulus", "t1bb")?.address).toBe("t1bb");
     // Someone else's address at that height: the list and the block disagree, so say nothing.
     expect(second.payee(1_001, "cumulus", "t1aa")).toBeUndefined();
+  });
+
+  it("is settled again for the blocks that a new list does not have yet", () => {
+    const listed = (paid: Record<string, number>) =>
+      Object.entries(paid).map(([name, height]) => node(name, "cumulus", height));
+    const first = new NodeRegistry(listed({ aa: 1_001, bb: 1_002, cc: 1_003, dd: 1_004, ee: 1_005 }));
+    first.apply(block(1_006), [reward("cumulus", "t1aa")]);
+    first.apply(block(1_007), [reward("cumulus", "t1bb")]);
+    // The list that replaces it ends one block earlier, so block 1,007 is applied once more. One node has left.
+    const second = new NodeRegistry(listed({ aa: 1_006, bb: 1_002, cc: 1_003, ee: 1_005 }), first);
+    expect(second.height).toBe(1_006);
+    expect(second.nextPayees.cumulus?.address).toBe("t1bb");
+    second.apply(block(1_007), [reward("cumulus", "t1bb")]);
+    expect(second.nextPayees.cumulus?.address).toBe("t1cc");
+    expect(second.payee(1_007, "cumulus", "t1bb")?.address).toBe("t1bb");
+    // Only the first one knew the node that left.
+    expect(second.payee(1_004, "cumulus", "t1dd")?.address).toBe("t1dd");
   });
 
   it("is worked out for older blocks only when there is one candidate and the passes fit", () => {

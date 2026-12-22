@@ -14,7 +14,8 @@
 .balance {
   font-family: var(--font-display);
   font-weight: 200;
-  font-size: clamp(2.6rem, 4.6vw, 4rem);
+  /* Sized to its column, so a balance of hundreds of millions fits beside the chart. */
+  font-size: clamp(2rem, 10cqi, 4rem);
   letter-spacing: -0.055em;
   line-height: 1.05;
   overflow-wrap: anywhere;
@@ -107,4 +108,8 @@
   font-size: var(--fs-11);
   letter-spacing: 0.16em;
   text-transform: uppercase;
+}
+
+.pending {
+  color: var(--status-warn);
 }

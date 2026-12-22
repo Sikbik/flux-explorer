@@ -29,6 +29,7 @@ const PON_UNSIGNED_BYTES = 144;
 
 const reversedHex = (bytes: Uint8Array) => bytesToHex(Uint8Array.from(bytes).reverse());
 const doubleSha256 = (bytes: Uint8Array) => sha256(sha256(bytes));
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 export function parsePonHeader(hex: string): PonHeader | null {
   let bytes: Uint8Array;
@@ -61,14 +62,20 @@ export function blockHash(header: PonHeader): string {
   return reversedHex(doubleSha256(header.unsigned));
 }
 
-/** Bitcoin-style Merkle root over display-order transaction IDs. */
+/**
+ * Bitcoin-style Merkle root over display-order transaction IDs. Null for an empty list, and for one
+ * where two entries paired at some level are equal: a list padded with repeats can otherwise hash to the
+ * same root as the real one (CVE-2012-2459).
+ */
 export function merkleRoot(txids: readonly string[]): string | null {
   if (txids.length === 0) return null;
   let layer: Uint8Array[] = txids.map((id) => hexToBytes(id).reverse());
   while (layer.length > 1) {
     const next: Uint8Array[] = [];
     for (let i = 0; i < layer.length; i += 2) {
-      next.push(doubleSha256(concatBytes(layer[i]!, layer[i + 1] ?? layer[i]!)));
+      const right = layer[i + 1];
+      if (right && sameBytes(layer[i]!, right)) return null;
+      next.push(doubleSha256(concatBytes(layer[i]!, right ?? layer[i]!)));
     }
     layer = next;
   }
@@ -105,10 +112,10 @@ export interface VerifyInput {
   producerCollateral: string | null;
   producerPubKey: string | null;
   /**
-   * The key is the one the registry holds now, not necessarily the one at this block: a restarted
-   * node may sign with a new key, so a mismatch proves nothing.
+   * The key may not be the one in use at this block: the node left the registry and started again since,
+   * or nothing shows that it did not. A mismatch then proves nothing.
    */
-  keyIsCurrentOnly?: boolean;
+  keyMayHaveChanged?: boolean;
 }
 
 export function verifyBlock(input: VerifyInput): Check[] {
@@ -131,11 +138,15 @@ export function verifyBlock(input: VerifyInput): Check[] {
           : "This data source does not provide the raw header.",
       };
 
+  const count = input.txids.length;
   const merkleCheck: Check = {
     id: "merkle",
     label: "Transactions match the Merkle root",
-    passed: root === null ? null : root === input.merkleRoot && (!header || header.merkleRoot === root),
-    detail: `Merkle root recomputed from ${input.txids.length} transaction ${input.txids.length === 1 ? "ID" : "IDs"}.`,
+    passed: count === 0 ? null : root === input.merkleRoot && (!header || header.merkleRoot === root),
+    detail:
+      count > 0 && root === null
+        ? "The list repeats a transaction, so it is not the block's."
+        : `Merkle root recomputed from ${count} transaction ${count === 1 ? "ID" : "IDs"}.`,
   };
 
   let signed: boolean | null = null;
@@ -146,9 +157,9 @@ export function verifyBlock(input: VerifyInput): Check[] {
       !txid || (header.collateralTxid.startsWith(txid) && (!vout || Number(vout) === header.collateralIndex));
     signed = matches && verifySignature(header, input.producerPubKey);
     why = "secp256k1 signature of the block ID by the producer's registered key.";
-    if (matches && signed === false && input.keyIsCurrentOnly) {
+    if (matches && signed === false && input.keyMayHaveChanged) {
       signed = null;
-      why = "The producer's key has changed since this block, so it cannot be checked here.";
+      why = "The node has registered again since this block, so the key it signed with is no longer listed.";
     }
   }
 
