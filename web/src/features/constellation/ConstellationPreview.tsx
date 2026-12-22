@@ -103,9 +103,10 @@ function leadOf(snapshot: Snapshot): string {
   if (centre?.state !== "ready") return "Reading who it deals with";
   const { totals } = weights;
   if (totals.transfers === 0) {
-    return centre.coverage?.rewards.count
-      ? "Lately it only received block rewards."
-      : "No payments with other addresses yet.";
+    const coverage = centre.coverage;
+    if (!coverage || coverage.rewards.count === 0 || coverage.others > 0)
+      return "No payments with other addresses yet.";
+    return coverage.complete ? "It only ever received block rewards." : "Lately it only received block rewards.";
   }
   const strongest = structure.stars.find((star) => star.kind === "address" && star.id !== focus);
   // The map then shows where the rewards come from, which is not an address it deals with.

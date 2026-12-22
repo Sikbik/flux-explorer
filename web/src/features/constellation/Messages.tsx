@@ -58,23 +58,23 @@ export function Notice({ session, snapshot }: { session: Session; snapshot: Snap
   }
   const coverage = centre?.coverage;
   if (!coverage || expansions.size > 1) return null;
-  const { read, complete, rewards } = coverage;
-  const onlyRewards = read > 0 && rewards.count === read;
+  const { read, others, complete, rewards } = coverage;
+  const onlyRewards = rewards.count > 0 && others === 0;
   const filtered = filter.window !== null || filter.min > 0n;
   if (!onlyRewards && (filtered || weights.totals.transfers > 0 || centre.state === "loading")) return null;
-  const [title, text] =
-    read === 0
+  const nothing = !onlyRewards && read === 0 && complete;
+  const [title, text] = onlyRewards
+    ? complete
+      ? ["This address only has block rewards", "The protocol pays them, so nobody else is on this map."]
+      : ["Only block rewards so far", "The protocol pays them. Payments to other addresses lie further back."]
+    : nothing
       ? ["Nothing has reached this address yet", "It has no transactions, so there is no one to map."]
-      : !onlyRewards
-        ? [`No payments in the latest ${plural(read, "transaction")}`, "Nobody else can be seen in them."]
-        : complete
-          ? ["This address only has block rewards", "The protocol pays them, so nobody else is on this map."]
-          : [
-              `Only block rewards in the latest ${plural(read, "transaction")}`,
-              "The protocol pays them. Payments to other addresses lie further back.",
-            ];
+      : [
+          complete ? "No payments with other addresses" : "No payments found yet",
+          "Nobody else can be seen in what was read.",
+        ];
   return (
-    <div className={cx(s.message, read > 0 && s.messageBrief)}>
+    <div className={cx(s.message, !nothing && s.messageBrief)}>
       <p className={s.messageTitle}>{title}</p>
       <p className={s.messageText}>{text}</p>
       {!complete && (

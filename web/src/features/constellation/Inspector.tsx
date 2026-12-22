@@ -262,9 +262,9 @@ function StarDetails({ session, snapshot, star, onCentre, onGoTo }: InspectorPro
           <p className={s.note}>
             {coverage.complete
               ? `All ${plural(coverage.read, "transaction")} read.`
-              : `Read the latest ${formatCount(coverage.read)}${coverage.total ? ` of ${formatCount(coverage.total)}` : ""} transactions, back to ${coverage.oldest ? formatDate(coverage.oldest) : "the start"}.`}{" "}
+              : `Read the latest ${formatCount(coverage.read)}${coverage.total && !coverage.apart ? ` of ${formatCount(coverage.total)}` : ""} transactions, back to ${coverage.oldest ? formatDate(coverage.oldest) : "the start"}.`}{" "}
             {coverage.rewards.count > 0 &&
-              `${plural(coverage.rewards.count, "block reward")} (${formatFlux(coverage.rewards.value)} FLUX). `}
+              `${coverage.apart && !coverage.allRewards ? "Latest " : ""}${plural(coverage.rewards.count, "block reward")} (${formatFlux(coverage.rewards.value)} FLUX). `}
             {coverage.unattributed.count > 0 &&
               `${plural(coverage.unattributed.count, "transaction")} show no other side, such as payments to itself. `}
             {!coverage.complete && (

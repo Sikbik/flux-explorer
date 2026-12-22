@@ -48,12 +48,14 @@ export function coverageLine(snapshot: Snapshot): string {
   const opened = [...snapshot.expansions].filter(([, e]) => e.coverage);
   if (opened.length === 0) return "Reading transactions";
   if (opened.length === 1) {
-    const { read, total, complete } = opened[0]![1].coverage!;
-    if (read === 0) return "This address has no transactions";
-    if (complete) return `Built from all ${plural(read, "transaction")} of this address`;
-    return total
+    const { read, total, complete, apart, rewards } = opened[0]![1].coverage!;
+    const aside = apart && rewards.count > 0 ? ", block rewards aside" : "";
+    if (read === 0)
+      return rewards.count > 0 ? "This address has only block rewards" : "This address has no transactions";
+    if (complete) return `Built from all ${plural(read, "transaction")} of this address${aside}`;
+    return total && !apart
       ? `Built from the latest ${formatCount(read)} of ${plural(total, "transaction")}`
-      : `Built from the latest ${plural(read, "transaction")} of this address`;
+      : `Built from the latest ${plural(read, "transaction")} of this address${aside}`;
   }
   const read = opened.reduce((sum, [, e]) => sum + e.coverage!.read, 0);
   return `Built from the latest ${plural(read, "transaction")} of ${opened.length} addresses`;

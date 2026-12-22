@@ -234,6 +234,7 @@ export class Session {
         cursor,
         signal: abort.signal,
         ...this.options.depth,
+        onRewards: (items, all) => this.ledger.addRewards(address, items, all),
         onPage: (page) => {
           this.ledger.add(address, page);
           read = this.ledger.coverage(address)!.read;

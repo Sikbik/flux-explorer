@@ -6,6 +6,9 @@
  * Two rules keep the amounts honest. When a transaction names several parties, the amount is split
  * evenly between them and marked as an estimate. And when both sides of a transfer have been read, the
  * side that names a single party wins, so estimates turn into exact amounts as the map grows.
+ *
+ * Block rewards come from nobody and can outnumber everything else by thousands, so they are usually read
+ * apart from the history: the latest of them, beside the pages of everything else.
  */
 import { fluxNumber, zat } from "@/chain/units";
 import type { AddressTx, Page, TxKind } from "@/data/contract";
@@ -40,8 +43,14 @@ export interface Tally {
 
 /** How much of an address's history the map is built from. */
 export interface Coverage {
-  /** transactions read so far */
+  /** transactions of the history read so far */
   read: number;
+  /** those among them that are not block rewards */
+  others: number;
+  /** the history is read without block rewards, which were read apart */
+  apart: boolean;
+  /** every block reward the address ever had has been read */
+  allRewards: boolean;
   /** how many there are, when the source says */
   total: number | null;
   /** the whole history has been read */
@@ -173,23 +182,48 @@ export function resolveTransfers(histories: Iterable<readonly [string, Iterable<
 
 interface History {
   txs: Map<string, AddressTx>;
+  /** block rewards read apart from the pages */
+  rewards: Map<string, AddressTx> | null;
+  /** whether those are all there are */
+  allRewards: boolean;
   cursor: string | null;
   complete: boolean;
   total: number | null;
+}
+
+/** The history's transactions and the rewards read beside them, each once. */
+function* everything(history: History): Generator<AddressTx> {
+  yield* history.txs.values();
+  for (const tx of history.rewards?.values() ?? []) if (!history.txs.has(tx.txid)) yield tx;
 }
 
 export class Ledger {
   private readonly histories = new Map<string, History>();
   private cache: Transfer[] | null = null;
 
-  /** Adds a page of an address's history. Pages may overlap: a transaction is kept once. */
-  add(address: string, page: Page<AddressTx>): void {
-    const history = entry(this.histories, address, () => ({
+  private history(address: string): History {
+    return entry(this.histories, address, () => ({
       txs: new Map(),
+      rewards: null,
+      allRewards: false,
       cursor: null,
       complete: false,
       total: null,
     }));
+  }
+
+  /** Adds the latest block rewards, read apart from the history's pages. */
+  addRewards(address: string, items: readonly AddressTx[], all: boolean): void {
+    const history = this.history(address);
+    history.rewards ??= new Map();
+    for (const tx of items) history.rewards.set(tx.txid, tx);
+    history.allRewards = all;
+    this.cache = null;
+  }
+
+  /** Adds a page of an address's history. Pages may overlap: a transaction is kept once. */
+  add(address: string, page: Page<AddressTx>): void {
+    const history = this.history(address);
     for (const tx of page.items) history.txs.set(tx.txid, tx);
     history.cursor = page.next;
     history.complete = page.next === null;
@@ -207,7 +241,7 @@ export class Ledger {
   }
 
   transfers(): Transfer[] {
-    this.cache ??= resolveTransfers([...this.histories].map(([address, h]) => [address, h.txs.values()] as const));
+    this.cache ??= resolveTransfers([...this.histories].map(([address, h]) => [address, everything(h)] as const));
     return this.cache;
   }
 
@@ -218,7 +252,9 @@ export class Ledger {
     const unattributed: Tally = { count: 0, value: 0n };
     let oldest: number | null = null;
     let newest: number | null = null;
-    for (const tx of history.txs.values()) {
+    let others = 0;
+    for (const tx of history.txs.values()) if (tx.kind !== "coinbase") others++;
+    for (const tx of everything(history)) {
       if (oldest === null || tx.time < oldest) oldest = tx.time;
       if (newest === null || tx.time > newest) newest = tx.time;
       const delta = zat(tx.delta);
@@ -231,6 +267,9 @@ export class Ledger {
     const read = history.txs.size;
     return {
       read,
+      others,
+      apart: history.rewards !== null,
+      allRewards: history.rewards ? history.allRewards : history.complete,
       total: history.complete ? read : history.total,
       complete: history.complete,
       cursor: history.cursor,

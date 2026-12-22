@@ -142,4 +142,23 @@ describe("Ledger", () => {
     });
     expect(ledger.coverage("B")).toBeNull();
   });
+
+  it("counts rewards read apart without adding them to the history", () => {
+    const ledger = new Ledger();
+    ledger.add("A", { items: [tx("t1", -5, ["B"], 1000)], next: null });
+    ledger.addRewards("A", [tx("r1", 900, [], 2000, "coinbase"), tx("r2", 900, [], 3000, "coinbase")], false);
+    expect(ledger.coverage("A")).toMatchObject({
+      read: 1,
+      others: 1,
+      apart: true,
+      allRewards: false,
+      complete: true,
+      newest: 3000,
+      rewards: { count: 2, value: 1800n },
+    });
+    expect(brief(ledger.transfers())).toEqual(["A>B 5", `${PROTOCOL}>A 900`, `${PROTOCOL}>A 900`]);
+    // Read again with the pages, a reward is still one.
+    ledger.add("A", { items: [tx("r1", 900, [], 2000, "coinbase")], next: null });
+    expect(ledger.coverage("A")).toMatchObject({ read: 2, others: 1, rewards: { count: 2, value: 1800n } });
+  });
 });
