@@ -1,7 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { CircleDashed } from "lucide-react";
-import { useState } from "react";
-import { useAddress, useAddressTxs, useUtxos } from "@/app/queries";
+import { useEffect, useState } from "react";
+import { type HistoryView, useAddress, useAddressTxs, useCapabilities, useUtxos } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { transparentKind } from "@/chain/address";
 import { fluxNumber, formatCount, formatFlux, zat } from "@/chain/units";
@@ -31,12 +31,15 @@ import { TimeSeriesChart } from "@/viz/TimeSeriesChart";
 import block from "../block/block.module.css";
 import { ConstellationPreview } from "../constellation/ConstellationPreview";
 import s from "./address.module.css";
+import { Counterparties } from "./Counterparties";
 import { Fleet, useFleet } from "./Fleet";
 
 /** Balance after each loaded transaction, walking back from the current balance. */
 function history(summary: AddressSummary, txs: AddressTx[]) {
-  // The balance counts only what is in a block, so pending transactions stay out of the walk back.
-  txs = txs.filter((tx) => tx.height !== null);
+  // The balance counts what is in a block, up to the newest the summary knows of. Pending transactions,
+  // and blocks that arrived after the summary was read, stay out of the walk back.
+  const newest = summary.lastSeen?.height ?? Number.POSITIVE_INFINITY;
+  txs = txs.filter((tx) => tx.height !== null && tx.height <= newest);
   let balance = zat(summary.balance);
   const points: { t: number; v: number[] }[] = [];
   const after = new Map<string, bigint>();
@@ -59,7 +62,8 @@ function history(summary: AddressSummary, txs: AddressTx[]) {
   return { points: merged, after };
 }
 
-function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string, bigint> }) {
+/** `after` is the balance after each transaction; a filtered history has none. */
+function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string, bigint> | null }) {
   return (
     <div className={table.scroll}>
       <table className={table.table}>
@@ -76,9 +80,11 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
             <th scope="col" className={table.right}>
               Change
             </th>
-            <th scope="col" className={cx(table.right, table.hideSm)}>
-              Balance
-            </th>
+            {after && (
+              <th scope="col" className={cx(table.right, table.hideSm)}>
+                Balance
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -118,9 +124,11 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
               <td className={table.right}>
                 <Amount exact value={tx.delta} sign tone unit={false} />
               </td>
-              <td className={cx(table.right, table.hideSm)}>
-                {after.has(tx.txid) && <Amount exact value={after.get(tx.txid)!} unit={false} />}
-              </td>
+              {after && (
+                <td className={cx(table.right, table.hideSm)}>
+                  {after.has(tx.txid) && <Amount exact value={after.get(tx.txid)!} unit={false} />}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -193,12 +201,85 @@ function Utxos({ address }: { address: string }) {
   );
 }
 
+/** How far a filtered history is read on its own while it has little to show. */
+const FOLLOW = { rows: 10, pages: 8 };
+
+/** The history, whole or with block rewards left out or alone. */
+function History({
+  address,
+  after,
+  paysRewards,
+}: {
+  address: string;
+  after: Map<string, bigint>;
+  paysRewards: boolean;
+}) {
+  const [view, setView] = useState<HistoryView>("all");
+  const txs = useAddressTxs(address, view);
+  const items = txs.data?.pages.flatMap((p) => p.items) ?? [];
+  const pages = txs.data?.pages.length ?? 0;
+  const { hasNextPage, isFetching, fetchNextPage } = txs;
+
+  // A filtered page can be nearly empty though there is more, so a few further ones are fetched at once.
+  useEffect(() => {
+    if (view !== "all" && hasNextPage && !isFetching && items.length < FOLLOW.rows && pages < FOLLOW.pages) {
+      void fetchNextPage();
+    }
+  }, [view, hasNextPage, isFetching, items.length, pages, fetchNextPage]);
+
+  return (
+    <>
+      {(paysRewards || view !== "all") && (
+        <div className={s.filter}>
+          <Segmented<HistoryView>
+            label="Show"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "all", label: "Everything" },
+              { value: "none", label: "Without rewards" },
+              { value: "only", label: "Block rewards" },
+            ]}
+          />
+        </div>
+      )}
+      {txs.isPending && <Skeleton height={220} />}
+      {txs.isError && <ErrorState error={txs.error} retry={() => txs.refetch()} />}
+      {items.length > 0 && <TransactionsTable txs={items} after={view === "all" ? after : null} />}
+      {!txs.isPending && !txs.isError && items.length === 0 && (
+        <EmptyState
+          title={
+            hasNextPage ? "Nothing in the newest blocks" : view === "all" ? "No transactions yet" : "Nothing to show"
+          }
+        />
+      )}
+      {hasNextPage && (
+        <div className={table.more}>
+          <Button onClick={() => fetchNextPage()} disabled={txs.isFetchingNextPage}>
+            {txs.isFetchingNextPage ? "Loading…" : "Load older"}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+type Tab = "txs" | "peers" | "utxos";
+
+const TITLES: Record<Tab, string> = { txs: "Transactions", peers: "Counterparties", utxos: "Unspent outputs" };
+
 export function AddressPage() {
   const { address } = useParams({ from: "/address/$address" });
+  // A new address starts from the top, not with the choices made for the last one.
+  return <Address key={address} address={address} />;
+}
+
+function Address({ address }: { address: string }) {
   const summary = useAddress(address);
   const txs = useAddressTxs(address);
   const fleet = useFleet(address);
-  const [tab, setTab] = useState<"txs" | "utxos">("txs");
+  const capabilities = useCapabilities();
+  const [tab, setTab] = useState<Tab>("txs");
   const kind = transparentKind(address);
   const label = addressLabel(address);
   const items = txs.data?.pages.flatMap((p) => p.items) ?? [];
@@ -329,39 +410,32 @@ export function AddressPage() {
       {!failed && (
         <Panel
           flush
-          title={tab === "txs" ? "Transactions" : "Unspent outputs"}
+          title={TITLES[tab]}
           actions={
-            <Segmented<"txs" | "utxos">
+            <Segmented<Tab>
               label="View"
               value={tab}
               onChange={setTab}
               options={[
-                { value: "txs", label: "Transactions" },
+                { value: "txs" as const, label: "Transactions" },
+                ...(capabilities.counterparties ? [{ value: "peers" as const, label: "Counterparties" }] : []),
                 {
-                  value: "utxos",
+                  value: "utxos" as const,
                   label: data?.utxoCount != null ? `Unspent (${formatCount(data.utxoCount)})` : "Unspent",
                 },
               ]}
             />
           }
         >
-          {tab === "txs" ? (
-            <>
-              {txs.isPending && <Skeleton height={220} />}
-              {txs.isError && <ErrorState error={txs.error} retry={() => txs.refetch()} />}
-              {items.length > 0 && computed && <TransactionsTable txs={items} after={computed.after} />}
-              {!txs.isPending && items.length === 0 && !txs.isError && <EmptyState title="No transactions yet" />}
-              {txs.hasNextPage && (
-                <div className={table.more}>
-                  <Button onClick={() => txs.fetchNextPage()} disabled={txs.isFetchingNextPage}>
-                    {txs.isFetchingNextPage ? "Loading…" : "Load older"}
-                  </Button>
-                </div>
-              )}
-            </>
-          ) : (
-            <Utxos address={address} />
+          {tab === "txs" && (
+            <History
+              address={address}
+              after={computed?.after ?? new Map()}
+              paysRewards={fleet.length > 0 || items.some((tx) => tx.kind === "coinbase")}
+            />
           )}
+          {tab === "peers" && <Counterparties address={address} />}
+          {tab === "utxos" && <Utxos address={address} />}
         </Panel>
       )}
       <p className={block.fineprint}>

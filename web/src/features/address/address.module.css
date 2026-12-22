@@ -113,3 +113,37 @@
 .pending {
   color: var(--status-warn);
 }
+
+/* A counterparty's sum, with a rule beneath it as long as its share of the largest. */
+.side {
+  position: relative;
+  display: inline-block;
+  min-width: min(90px, 18cqi);
+  padding-bottom: 6px;
+  text-align: right;
+}
+
+.side::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: max(2px, calc(var(--share) * 100%));
+  height: 2px;
+  background: var(--side);
+}
+
+.knownAs {
+  margin-left: var(--sp-3);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.filter {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: var(--sp-3);
+}

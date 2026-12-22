@@ -108,14 +108,28 @@ export function useAddress(address: string) {
   });
 }
 
-export function useAddressTxs(address: string) {
+/** Which part of an address history to show. */
+export type HistoryView = "all" | "none" | "only";
+
+export function useAddressTxs(address: string, rewards: HistoryView = "all") {
   const source = useSource();
+  const filter = rewards === "all" ? {} : { rewards };
   return useInfiniteQuery({
-    queryKey: [source.id, "address-txs", address],
+    queryKey: [source.id, "address-txs", address, rewards],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => source.addressTxs(address, { cursor: pageParam, limit: 25 }, signal),
+    queryFn: ({ pageParam, signal }) => source.addressTxs(address, { cursor: pageParam, limit: 25, ...filter }, signal),
     getNextPageParam: (page) => page.next ?? undefined,
     staleTime: 30_000,
+  });
+}
+
+/** With whom an address dealt in its newest thousand transactions, the largest sums first. */
+export function useCounterparties(address: string) {
+  const source = useSource();
+  return useQuery({
+    queryKey: [source.id, "counterparties", address],
+    queryFn: ({ signal }) => source.addressCounterparties(address, { txs: 1000, limit: 50 }, signal),
+    staleTime: 60_000,
   });
 }
 
