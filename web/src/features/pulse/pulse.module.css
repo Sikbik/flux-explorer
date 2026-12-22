@@ -201,6 +201,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.slotAside {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .slotLabel {
   color: var(--text-2);
   font-size: var(--fs-13);
@@ -208,8 +215,9 @@
 
 .producer {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
   font-size: var(--fs-13);
 }
 
@@ -219,6 +227,55 @@
   gap: 7px;
   color: var(--text-1);
   font-weight: 600;
+}
+
+/* The price on one line: what it is now, how the week went, and the shape of the month. */
+.price {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  grid-template-areas:
+    "label label shape"
+    "now change shape";
+  justify-content: start;
+  align-items: baseline;
+  column-gap: var(--sp-3);
+  color: var(--text-2);
+}
+
+.price:hover {
+  text-decoration: none;
+  color: var(--text-1);
+}
+
+.priceLabel {
+  grid-area: label;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.priceNow {
+  grid-area: now;
+  color: var(--text-1);
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--fs-28);
+  letter-spacing: -0.04em;
+}
+
+.priceChange {
+  grid-area: change;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.priceShape {
+  grid-area: shape;
+  align-self: center;
+  margin-left: var(--sp-3);
+  line-height: 0;
 }
 
 .facts {

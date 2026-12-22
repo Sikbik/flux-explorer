@@ -1,10 +1,12 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { CircleDashed, Lock } from "lucide-react";
+import { usePriceAt, usePriceNow } from "@/app/prices";
 import { useTip, useTx } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { formatBytes, formatCount, zat } from "@/chain/units";
 import { SourceError, type Transaction, type TxOutput } from "@/data/contract";
 import { formatDateTime } from "@/lib/time";
+import { worth } from "@/prices/daily";
 import { PageHeader } from "@/ui/PageHeader";
 import { Amount, Badge, cx, EmptyState, ErrorState, Hash, KindChip, Panel, Skeleton, TimeAgo } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
@@ -111,6 +113,9 @@ export function TxPage() {
   const { txid } = useParams({ from: "/tx/$txid" });
   const query = useTx(txid);
   const tip = useTip();
+  // What it moved is priced as it was then; a transaction still waiting, as it is now.
+  const priceThen = usePriceAt(query.data?.block?.time);
+  const priceNow = usePriceNow();
 
   if (query.isPending) {
     return (
@@ -145,6 +150,7 @@ export function TxPage() {
   const nodeOp = tx.fluxnode;
   const appHash = appHashOf(tx);
   const valueOut = tx.outputs.reduce((a, o) => a + zat(o.value), 0n);
+  const price = tx.block ? priceThen : priceNow;
 
   return (
     <div className={shell.page}>
@@ -193,6 +199,12 @@ export function TxPage() {
         <div>
           <dt>{nodeOp ? "FLUX moved" : "Output total"}</dt>
           <dd>{nodeOp ? "None" : <Amount exact minor value={valueOut} unit={false} />}</dd>
+          {!nodeOp && valueOut > 0n && price !== null && (
+            <dd className={block.note}>
+              {worth(valueOut, price)}
+              {tx.block ? " at the time" : ""}
+            </dd>
+          )}
         </div>
         <div>
           <dt>Fee</dt>

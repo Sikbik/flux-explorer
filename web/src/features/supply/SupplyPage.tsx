@@ -1,4 +1,5 @@
 /** Where FLUX is, how fast new FLUX is made, and what running a node earns. */
+import { usePriceNow } from "@/app/prices";
 import { useStatus } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import {
@@ -18,11 +19,13 @@ import {
 import { addZat, fluxNumber, formatCount, formatFlux, formatPercent } from "@/chain/units";
 import { TIERS } from "@/data/contract";
 import { formatDate, formatDuration } from "@/lib/time";
+import { formatUsd, usdOf, worth } from "@/prices/daily";
 import { PageHeader } from "@/ui/PageHeader";
 import { Amount, cx, HexMark, Meter, Panel, Skeleton, tierColor } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import { type TimePoint, TimeSeriesChart } from "@/viz/TimeSeriesChart";
 import block from "../block/block.module.css";
+import { PricePanel } from "./PricePanel";
 import s from "./supply.module.css";
 
 const BLOCKS_PER_DAY = BigInt(86_400 / BLOCK_SECONDS);
@@ -30,6 +33,7 @@ const BLOCKS_PER_DAY = BigInt(86_400 / BLOCK_SECONDS);
 export function SupplyPage() {
   const status = useStatus();
   const data = status.data;
+  const price = usePriceNow();
 
   if (!data) {
     return (
@@ -73,6 +77,7 @@ export function SupplyPage() {
         <div>
           <dt>Supply</dt>
           <dd>{total !== null ? <Amount value={total} compact unit={false} /> : "Not known"}</dd>
+          {total !== null && price !== null && <dd className={block.note}>{worth(total, price)}</dd>}
         </div>
         <div>
           <dt>Shielded</dt>
@@ -87,6 +92,9 @@ export function SupplyPage() {
         <div>
           <dt>New per day</dt>
           <dd>{perBlock !== null ? <Amount value={perBlock * BLOCKS_PER_DAY} unit={false} /> : "Not yet"}</dd>
+          {perBlock !== null && price !== null && (
+            <dd className={block.note}>{worth(perBlock * BLOCKS_PER_DAY, price)}</dd>
+          )}
         </div>
         <div>
           <dt>Next cut in</dt>
@@ -128,8 +136,18 @@ export function SupplyPage() {
         )}
       </div>
 
+      <PricePanel />
+
       {perBlock !== null && (
-        <Panel flush title="What a node earns" subtitle="From today's queue lengths and reward, before hosting costs">
+        <Panel
+          flush
+          title="What a node earns"
+          subtitle={
+            price === null
+              ? "From today's queue lengths and reward, before hosting costs"
+              : "From today's queue lengths, reward and price, before hosting costs"
+          }
+        >
           <div className={table.scroll}>
             <table className={table.table}>
               <thead>
@@ -147,6 +165,11 @@ export function SupplyPage() {
                   <th scope="col" className={table.right}>
                     FLUX a year
                   </th>
+                  {price !== null && (
+                    <th scope="col" className={cx(table.right, table.hideUnder560)}>
+                      Worth a month
+                    </th>
+                  )}
                   <th scope="col" className={cx(table.right, table.hideSm)}>
                     Return a year
                   </th>
@@ -163,6 +186,7 @@ export function SupplyPage() {
                           {TIER_INFO[t].name}
                           <span className={cx("muted", s.collateral)}>
                             {formatFlux(TIER_INFO[t].collateral)} FLUX collateral
+                            {price !== null && `, ${worth(TIER_INFO[t].collateral, price)}`}
                           </span>
                         </span>
                       </th>
@@ -174,6 +198,11 @@ export function SupplyPage() {
                         {nodes[t] > 0 ? (Number(BLOCKS_PER_DAY * 30n) / nodes[t]).toFixed(1) : "None"}
                       </td>
                       <td className={table.right}>{nodes[t] > 0 ? <Amount value={yearly} unit={false} /> : "None"}</td>
+                      {price !== null && (
+                        <td className={cx(table.right, table.hideUnder560)}>
+                          {nodes[t] > 0 ? formatUsd(usdOf(yearly / 12n, price)) : "None"}
+                        </td>
+                      )}
                       <td className={cx(table.right, table.hideSm)}>
                         {nodes[t] > 0
                           ? formatPercent(fluxNumber(yearly) / fluxNumber(TIER_INFO[t].collateral))
@@ -197,6 +226,7 @@ export function SupplyPage() {
                   <td className={table.right}>
                     <Amount value={devRewardAt(height + 1)! * BLOCKS_PER_DAY * 365n} compact unit={false} />
                   </td>
+                  {price !== null && <td className={table.hideUnder560} />}
                   <td className={table.hideSm} />
                 </tr>
               </tbody>

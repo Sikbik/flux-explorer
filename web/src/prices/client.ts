@@ -1,5 +1,14 @@
 /** The price history of the price service, to price transactions at their time. */
-import { decodeSlots, monthFile, monthOf, PRICE_STEP, type PriceIndex, slotOf } from "./format";
+import {
+  DAILY_FILE,
+  type DailyPrices,
+  decodeSlots,
+  monthFile,
+  monthOf,
+  PRICE_STEP,
+  type PriceIndex,
+  slotOf,
+} from "./format";
 
 /**
  * Where the prices are read: the public price service, or another copy of it named when the site is built
@@ -50,4 +59,12 @@ export async function loadPrices(times: Iterable<number>, signal?: AbortSignal):
   };
   await Promise.all(Array.from({ length: AT_ONCE }, read));
   return { source: index.source, license: index.license, at: (time) => priceAt(months, time) };
+}
+
+/** The daily prices, or null if the service has none to give. */
+export async function loadDaily(signal?: AbortSignal): Promise<DailyPrices | null> {
+  const response = await fetch(`${PRICES_URL}/${DAILY_FILE}`, { signal });
+  if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
+  const daily = (await response.json()) as DailyPrices;
+  return Number.isInteger(daily.from) && Array.isArray(daily.close) ? daily : null;
 }

@@ -1,10 +1,24 @@
 /**
  * FLUX's price history as the price service serves it: one file per month with a 32 bit float (little endian)
- * for every five minutes, NaN where nothing is known, and `index.json` to say what there is.
+ * for every five minutes, NaN where nothing is known, `daily.json` with the last price of each day, and
+ * `index.json` to say what there is.
  */
 
 /** Seconds that one value covers. */
 export const PRICE_STEP = 300;
+
+/**
+ * `daily.json`: the price at the end of each day, for charts over years, which need no finer, and for today's,
+ * the newest there is.
+ */
+export interface DailyPrices {
+  /** the first day, in days since 1970 */
+  from: number;
+  /** a price a day from there, null where there is none */
+  close: (number | null)[];
+}
+
+export const DAILY_FILE = "daily.json";
 
 export interface PriceIndex {
   step: number;

@@ -49,11 +49,11 @@ shows (not in the demo), and reads what each address a claim was paid to holds f
 chain (publicnode, TronGrid, AlgoNode and a Kadena community node), which so learns that address. Putting the
 section away stops those reads.
 
-The price on each row of a tax export comes from a small service at
+Dollar figures and the price on each row of a tax export come from a small service at
 [fluxprice.example.org](https://fluxprice.example.org), which works out FLUX's price every five minutes from
 trades on Gate and Base, back to May 2021. The CSV is made in your browser, which fetches only the
 months it needs, so the price service learns which months an export covers but never the address. If the
-service gives nothing, exports leave the price columns empty. To read
+service gives nothing, the dollar figures are left out and exports leave the price columns empty. To read
 another copy of it, build the site with `VITE_PRICES_URL` set and allow it in the server's
 `connect-src`.
 

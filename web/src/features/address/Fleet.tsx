@@ -1,11 +1,13 @@
 /** The FluxNodes that pay their rewards to an address. */
 import { Link } from "@tanstack/react-router";
 import { hostOf, placeName, useLocations } from "@/app/locations";
+import { usePriceNow } from "@/app/prices";
 import { useRegistry, useStatus, useTip } from "@/app/queries";
 import { dailyEarnings, payoutEtaSeconds, queuePlace, TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import { type NodeEntry, TIERS, type Tier } from "@/data/contract";
 import { formatDuration } from "@/lib/time";
+import { worth } from "@/prices/daily";
 import { Amount, HexMark, Panel, Stat, shorten, tierColor } from "@/ui/primitives";
 import s from "./address.module.css";
 
@@ -26,6 +28,7 @@ export function Fleet({
   const status = useStatus();
   const locations = useLocations();
   const height = useTip() || undefined;
+  const price = usePriceNow();
   const counts = status.data?.nodes;
   const collateral = nodes.reduce((a, n) => a + TIER_INFO[n.tier].collateral, 0n);
   const daily = height && counts ? nodes.reduce((a, n) => a + dailyEarnings(height, n.tier, counts), 0n) : null;
@@ -50,11 +53,19 @@ export function Fleet({
             .filter((v) => !v.startsWith("0 "))
             .join(", ")}
         />
-        <Stat label="Collateral they lock" value={<Amount value={collateral} compact />} />
+        <Stat
+          label="Collateral they lock"
+          value={<Amount value={collateral} compact />}
+          hint={price !== null ? worth(collateral, price) : undefined}
+        />
         <Stat
           label="Earns about, per day"
           value={daily !== null ? <Amount value={daily} /> : "…"}
-          hint="From queue length and today's reward"
+          hint={
+            daily !== null && price !== null
+              ? `${worth(daily, price)}, from queue length and today's reward`
+              : "From queue length and today's reward"
+          }
         />
         <Stat
           label="Next payment"

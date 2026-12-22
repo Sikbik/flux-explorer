@@ -15,7 +15,8 @@ export const PAGES = [
   { to: "/constellation", label: "Constellation", words: ["constellation", "map"] },
   { to: "/rich-list", label: "Rich list", words: ["rich list", "richlist", "holders", "whales"] },
   { to: "/observatory", label: "Observatory", words: ["observatory", "charts", "statistics", "stats"] },
-  { to: "/supply", label: "Supply", words: ["supply", "emission", "rewards", "earnings", "price"] },
+  { to: "/supply", label: "Supply", words: ["supply", "emission", "rewards", "earnings"] },
+  { to: "/supply", label: "Price of FLUX", words: ["price", "market", "usd", "dollar"], hash: "price" },
 ] as const;
 
 export type Page = (typeof PAGES)[number];

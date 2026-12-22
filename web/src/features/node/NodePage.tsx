@@ -3,6 +3,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { ServerOff } from "lucide-react";
 import type { ReactNode } from "react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
+import { usePriceNow } from "@/app/prices";
 import { useNodeHistory, useRegistry, useStatus, useTipBlock } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
@@ -15,9 +16,10 @@ import {
   queuePlace,
   tierRewardAt,
 } from "@/chain/protocol";
-import { fluxNumber, formatCount, formatFlux } from "@/chain/units";
+import { fluxNumber, formatCount, formatFlux, formatPercent, zat } from "@/chain/units";
 import type { NodeEntry, NodeHistory } from "@/data/contract";
 import { formatDateTime, formatDuration, useNow } from "@/lib/time";
+import { worth } from "@/prices/daily";
 import { PageHeader } from "@/ui/PageHeader";
 import {
   Amount,
@@ -260,6 +262,7 @@ export function NodePage() {
   const registry = useRegistry();
   const status = useStatus();
   const locations = useLocations();
+  const price = usePriceNow();
   const history = useNodeHistory(collateral);
   const node = registry.data?.nodes.find((n) => n.collateral === collateral);
   const fleet = useFleet(node?.address ?? "");
@@ -355,6 +358,7 @@ export function NodePage() {
               <dd>
                 <Amount value={node.amount} unit={false} />
               </dd>
+              {price !== null && <dd className={block.note}>{worth(node.amount, price)}</dd>}
             </div>
             <div>
               <dt>Reward per payment</dt>
@@ -363,10 +367,17 @@ export function NodePage() {
             <div>
               <dt>About, per day</dt>
               <dd>{daily !== null ? <Amount value={daily} decimals={2} unit={false} /> : "…"}</dd>
+              {daily !== null && price !== null && <dd className={block.note}>{worth(daily, price)}</dd>}
             </div>
             <div>
               <dt>About, per year</dt>
               <dd>{daily !== null ? <Amount value={daily * 365n} compact unit={false} /> : "…"}</dd>
+              {daily !== null && zat(node.amount) > 0n && (
+                <dd className={block.note}>
+                  {price !== null && `${worth(daily * 365n, price)}, `}
+                  {formatPercent(Number(daily * 365n) / Number(zat(node.amount)))} of its collateral
+                </dd>
+              )}
             </div>
             <div>
               <dt>In the registry since</dt>
@@ -381,7 +392,8 @@ export function NodePage() {
             </div>
           </dl>
           <p className={block.fineprint}>
-            Earnings are estimates from the current queue length and reward, before any hosting costs, in FLUX.
+            Earnings are estimates in FLUX from the current queue length and reward, before any hosting costs. Dollar
+            figures are at today's price.
           </p>
 
           <div className={block.grid2}>

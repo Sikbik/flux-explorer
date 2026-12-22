@@ -86,7 +86,7 @@ export function TimeSeriesChart({
   };
 
   const hovered = hover !== null ? data[hover] : undefined;
-  const xTicks = x.ticks(Math.max(2, Math.floor(innerWidth / 110)));
+  const xTicks = x.ticks(Math.max(3, Math.floor(innerWidth / 110)));
   // Short spans are labelled by clock time; longer ones by the calendar.
   const tickFormat = t1 - t0 < 3 * 86_400 ? (d: Date) => formatClock(d.getTime() / 1000).slice(0, 5) : x.tickFormat();
 

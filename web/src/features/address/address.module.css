@@ -126,6 +126,13 @@
   }
 }
 
+/* What the balance is worth, close under it. */
+.worth {
+  margin-top: calc(-1 * var(--sp-2));
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+
 .balanceLabel {
   color: var(--text-3);
   font-family: var(--font-mono);

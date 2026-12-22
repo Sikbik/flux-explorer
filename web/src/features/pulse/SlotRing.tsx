@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { BLOCK_SECONDS } from "@/chain/protocol";
 import { useNow } from "@/lib/time";
 import s from "./pulse.module.css";
@@ -8,7 +9,8 @@ const C = 2 * Math.PI * R;
 /** Counts down the current 30 second slot. */
 const SECONDS = Array.from({ length: BLOCK_SECONDS }, (_, i) => i);
 
-export function SlotRing({ lastBlockTime }: { lastBlockTime: number }) {
+/** `children` are what else there is to say about the slot, kept beside the ring. */
+export function SlotRing({ lastBlockTime, children }: { lastBlockTime: number; children?: ReactNode }) {
   const now = useNow();
   const age = Math.max(0, now - lastBlockTime);
   const late = age > BLOCK_SECONDS + 5;
@@ -43,9 +45,12 @@ export function SlotRing({ lastBlockTime }: { lastBlockTime: number }) {
           {late ? "…" : left}
         </text>
       </svg>
-      <span className={s.slotLabel}>
-        {late ? "Waiting for the next block" : left === 0 ? "Next block due now" : `Next block in about ${left} s`}
-      </span>
+      <div className={s.slotAside}>
+        <span className={s.slotLabel}>
+          {late ? "Waiting for the next block" : left === 0 ? "Next block due now" : `Next block in about ${left} s`}
+        </span>
+        {children}
+      </div>
     </div>
   );
 }

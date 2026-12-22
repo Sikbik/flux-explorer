@@ -17,6 +17,7 @@ import { BlockStream } from "./BlockStream";
 import { CloudStrip } from "./CloudStrip";
 import { GlobeStage } from "./GlobeStage";
 import { NextPaid } from "./NextPaid";
+import { PriceLine } from "./PriceLine";
 import s from "./pulse.module.css";
 import { SlotRing } from "./SlotRing";
 import { Ticker } from "./Ticker";
@@ -64,17 +65,22 @@ function Hero() {
           <p className={s.lede}>
             Every 30 seconds one FluxNode produces a block and three more are paid, one from each tier.
           </p>
-          {time ? <SlotRing lastBlockTime={time} /> : null}
-          {producer && (
-            <p className={s.producer}>
-              <span className="muted">Latest produced by</span>
-              <Link to="/node/$collateral" params={{ collateral: producer.collateral }} className={s.producerLink}>
-                <HexMark color={tierColor(producer.tier)} />
-                {producer.tier ? `a ${TIER_INFO[producer.tier].name} node` : "a FluxNode"}
-                {place ? ` in ${place}` : ""}
-              </Link>
-            </p>
-          )}
+          {time ? (
+            <SlotRing lastBlockTime={time}>
+              {producer && (
+                <p className={s.producer}>
+                  <span className="muted">Latest produced by </span>
+                  <Link to="/node/$collateral" params={{ collateral: producer.collateral }} className={s.producerLink}>
+                    <HexMark color={tierColor(producer.tier)} />
+                    {producer.tier ? `a ${TIER_INFO[producer.tier].name} node` : "a FluxNode"}
+                    {place ? ` in ${place}` : ""}
+                  </Link>
+                </p>
+              )}
+            </SlotRing>
+          ) : null}
+
+          <PriceLine />
 
           <dl className={s.facts}>
             <div>

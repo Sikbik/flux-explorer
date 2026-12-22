@@ -1,6 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { CircleDashed } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { usePriceNow } from "@/app/prices";
 import {
   type HistoryView,
   useAddress,
@@ -15,10 +16,11 @@ import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
 import { transparentKind } from "@/chain/address";
 import { TIER_INFO, tiersPaid } from "@/chain/protocol";
-import { formatCount, formatFlux } from "@/chain/units";
+import { formatCount, formatFlux, zat } from "@/chain/units";
 import { type AddressSummary, type AddressTx, SourceError } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
 import { formatDateTime } from "@/lib/time";
+import { formatPrice, worth } from "@/prices/daily";
 import { Fold } from "@/ui/Fold";
 import { NeedsIndex } from "@/ui/NeedsIndex";
 import { PageHeader } from "@/ui/PageHeader";
@@ -372,6 +374,7 @@ function Address({ address }: { address: string }) {
   const label = addressLabel(address);
   const items = useMemo(() => txs.data?.pages.flatMap((p) => p.items) ?? [], [txs.data]);
   const data = summary.data;
+  const price = usePriceNow();
   const balance = useTrail(address, data, items);
   const total = data?.txCount ?? balance.read;
   const failed = summary.isError && !data;
@@ -411,6 +414,11 @@ function Address({ address }: { address: string }) {
                 </span>
               ) : (
                 <Skeleton width={220} height={48} />
+              )}
+              {data && price !== null && zat(data.balance) > 0n && (
+                <span className={s.worth}>
+                  {worth(data.balance, price)} at {formatPrice(price)} a FLUX
+                </span>
               )}
               {data && (
                 <dl className={s.flowStats}>

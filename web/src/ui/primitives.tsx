@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, Copy, DatabaseZap, SearchX } from "lucide-react";
 import { type CSSProperties, createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { TIER_INFO } from "@/chain/protocol";
-import { formatCount, formatFlux, zat } from "@/chain/units";
+import { formatCount, formatFlux, formatPercent, zat } from "@/chain/units";
 import { SourceError, type Tier, type TxKind } from "@/data/contract";
 import { formatAge, formatDateTime, useNow } from "@/lib/time";
 import s from "./ui.module.css";
@@ -311,6 +311,16 @@ export function Amount({
       {fraction !== undefined && <span className={s.fraction}>.{fraction}</span>}
       {unit && <span className={s.unit}>FLUX</span>}
     </span>
+  );
+}
+
+/** By how much something rose or fell, told by an arrow and a word rather than a colour. */
+export function Change({ by }: { by: number }) {
+  return (
+    <>
+      <span aria-hidden="true">{by < 0 ? "▼" : "▲"}</span>
+      <span className="sr-only">{by < 0 ? "down" : "up"}</span> {formatPercent(Math.abs(by))}
+    </>
   );
 }
 

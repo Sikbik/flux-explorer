@@ -21,7 +21,7 @@ import { matchApps } from "@/fluxos/apps";
 import { useApps } from "@/fluxos/queries";
 import { addressLabel } from "@/lib/labels";
 import { classify, type Query } from "@/lib/search";
-import { KNOWN, PAGES, type Suggestion, suggest } from "@/lib/suggest";
+import { KNOWN, PAGES, type Page, type Suggestion, suggest } from "@/lib/suggest";
 import { HexMark, isUnsupported, Kbd, shorten, tierColor } from "@/ui/primitives";
 import { hostOf, useLocations } from "./locations";
 import { useRegistry, useStatus } from "./queries";
@@ -143,12 +143,12 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       hint,
       go: finish(input, () => navigate({ to: "/address/$address", params: { address: value } })),
     });
-    const page = (to: (typeof PAGES)[number]["to"], label: string): Option => ({
-      key: `page-${to}`,
+    const page = (found: Page): Option => ({
+      key: `page-${found.label}`,
       icon: <CornerDownRight />,
-      title: label,
+      title: found.label,
       hint: "Page",
-      go: finish(input, () => navigate({ to })),
+      go: finish(input, () => navigate({ to: found.to, hash: "hash" in found ? found.hash : undefined })),
     });
     // The FluxNode list, shown filtered.
     const list = (key: string, icon: ReactNode, title: ReactNode, count: number, search: NodesSearch): Option => ({
@@ -161,7 +161,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
     const suggested = (found: Suggestion): Option => {
       switch (found.type) {
         case "page":
-          return page(found.page.to, found.page.label);
+          return page(found.page);
         case "known":
           return address(found.address, found.label, <span className="mono">{shorten(found.address, 10, 8)}</span>);
         case "tier":
@@ -211,7 +211,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         return [
           ...recent,
           ...(tip ? [block(tip, `Latest block, ${formatCount(tip)}`, "Go to block")] : []),
-          ...PAGES.filter((p) => p.to === "/nodes" || p.to === "/rich-list").map((p) => page(p.to, p.label)),
+          ...PAGES.filter((p) => p.to === "/nodes" || p.to === "/rich-list").map(page),
           ...KNOWN.slice(0, 2).map((known) => address(known, addressLabel(known) ?? known, "Known address")),
         ];
       }

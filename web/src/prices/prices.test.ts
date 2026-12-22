@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadPrices, PRICES_URL, priceAt } from "./client";
+import { loadDaily, loadPrices, PRICES_URL, priceAt } from "./client";
+import { changeSince, formatPrice, formatUsd, highestPrice, latestPrice, worth } from "./daily";
 import { decodeSlots, monthOf, monthStart, slotOf } from "./format";
 
 const DAY = 86_400;
@@ -22,6 +23,32 @@ describe("price months", () => {
     const values = decodeSlots(monthBytes(3, { 0: 0.5, 2: 1.25 }));
     expect([values[0], values[2]]).toEqual([0.5, 1.25]);
     expect(Number.isNaN(values[1])).toBe(true);
+  });
+});
+
+describe("daily figures", () => {
+  const daily = { from: 18767, close: [2, 4, 1, null, 3] };
+
+  it("takes the newest price, the highest, and the change since a day", () => {
+    expect(latestPrice(daily)).toBe(3);
+    expect(latestPrice({ from: 1, close: [5, null] })).toBe(5);
+    expect(highestPrice(daily)).toEqual({ price: 4, time: 18768 * DAY });
+    expect(changeSince(daily, 4)).toBeCloseTo(0.5);
+    expect(changeSince(daily, 1)).toBe(null);
+  });
+
+  it("writes sums of money, and prices to three figures", () => {
+    expect([17_300_000, 69_603.4, 2.7345, 0.908, 0.001, 0].map(formatUsd)).toEqual([
+      "$17.3M",
+      "$69,603",
+      "$2.73",
+      "$0.91",
+      "under $0.01",
+      "$0.00",
+    ]);
+    expect([3.11766, 0.039881, 0.1, 0.02].map(formatPrice)).toEqual(["$3.12", "$0.0399", "$0.10", "$0.02"]);
+    expect(worth("100000000", 0.5)).toBe("≈\u00a0$0.50");
+    expect(worth("1", 0.04)).toBe("under $0.01");
   });
 });
 
@@ -58,6 +85,7 @@ describe("pricing", () => {
   it("is null where the service gives none", async () => {
     vi.stubGlobal("fetch", async () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }));
     expect(await loadPrices([0])).toBe(null);
+    expect(await loadDaily()).toBe(null);
   });
 
   it("asks only a service the server's policy lets the browser reach", () => {

@@ -37,3 +37,31 @@
 .barHead {
   width: 28%;
 }
+
+/* Clear of the header when the page is opened at the price. */
+.anchor {
+  scroll-margin-top: calc(var(--header-h) + var(--sp-4));
+}
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-7);
+  margin: 0 0 var(--sp-4);
+}
+
+.figures dt {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.figures dd {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--fs-28);
+  letter-spacing: -0.035em;
+}
