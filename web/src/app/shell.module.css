@@ -231,8 +231,8 @@
   width: 300px;
   padding: var(--sp-3);
   border-radius: var(--radius-lg);
-  background: var(--glass-strong);
-  backdrop-filter: blur(24px);
+  /* Solid: inside the header, a blur of its own would only see the header. */
+  background: var(--surface-1);
   box-shadow: var(--shadow-float);
   display: flex;
   flex-direction: column;

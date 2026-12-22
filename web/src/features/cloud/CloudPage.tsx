@@ -111,25 +111,33 @@ function Capacity() {
       </div>
 
       <Panel title="FluxOS versions" subtitle="The software each node runs">
-        <SegmentBar
-          label="Nodes by FluxOS version"
-          parts={versions.map((v, i) => ({
-            key: v.version,
-            label: v.version,
-            value: v.nodes,
-            color: i === 0 ? "var(--viz-1)" : "var(--viz-other)",
-          }))}
-        />
-        <ul className={s.versions}>
-          {versions.slice(0, 5).map((v) => (
-            <li key={v.version}>
-              <span className="mono">{v.version}</span>
-              <span className="muted">
-                {formatCount(v.nodes)} nodes, {formatPercent(v.nodes / nodes.length)}
-              </span>
-            </li>
-          ))}
-        </ul>
+        {versions.length === 1 ? (
+          <p className={s.oneVersion}>
+            All {formatCount(versions[0]!.nodes)} nodes run FluxOS <span className="mono">{versions[0]!.version}</span>.
+          </p>
+        ) : (
+          <>
+            <SegmentBar
+              label="Nodes by FluxOS version"
+              parts={versions.map((v, i) => ({
+                key: v.version,
+                label: v.version,
+                value: v.nodes,
+                color: i === 0 ? "var(--viz-1)" : "var(--viz-other)",
+              }))}
+            />
+            <ul className={s.versions}>
+              {versions.slice(0, 5).map((v) => (
+                <li key={v.version}>
+                  <span className="mono">{v.version}</span>
+                  <span className="muted">
+                    {formatCount(v.nodes)} nodes, {formatPercent(v.nodes / nodes.length)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </Panel>
     </>
   );

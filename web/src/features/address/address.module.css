@@ -113,6 +113,13 @@
   align-items: center;
 }
 
+.reward {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+
 @media (max-width: 980px) {
   .top {
     grid-template-columns: minmax(0, 1fr);

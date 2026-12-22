@@ -14,6 +14,7 @@ import {
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
 import { transparentKind } from "@/chain/address";
+import { TIER_INFO, tiersPaid } from "@/chain/protocol";
 import { formatCount, formatFlux } from "@/chain/units";
 import { type AddressSummary, type AddressTx, SourceError } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
@@ -29,6 +30,7 @@ import {
   EmptyState,
   ErrorState,
   Hash,
+  HexMark,
   isUnsupported,
   KindChip,
   Panel,
@@ -36,6 +38,7 @@ import {
   Skeleton,
   shorten,
   TimeAgo,
+  tierColor,
 } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import { TimeSeriesChart } from "@/viz/TimeSeriesChart";
@@ -109,6 +112,21 @@ function useTrail(address: string, summary: AddressSummary | undefined, shown: r
   };
 }
 
+/** What a block reward paid this address for, which the kind beside it does not say. */
+function Reward({ tx }: { tx: AddressTx }) {
+  const tiers = tx.height === null ? null : tiersPaid(tx.height, BigInt(tx.delta));
+  if (!tiers) return <span className="muted">Block reward</span>;
+  return (
+    <span className={s.reward}>
+      {tiers.map((tier) => (
+        <HexMark key={tier} color={tierColor(tier)} />
+      ))}
+      {tiers.map((tier) => TIER_INFO[tier].name).join(" and ")}
+      <span className="muted">node payout</span>
+    </span>
+  );
+}
+
 /** `after` is the balance after each transaction; a filtered history has none. */
 function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string, bigint> | null }) {
   return (
@@ -157,7 +175,7 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
               </td>
               <td className={table.hideSm}>
                 {tx.kind === "coinbase" ? (
-                  <span className="muted">Block reward</span>
+                  <Reward tx={tx} />
                 ) : tx.counterparties.length === 0 ? (
                   <span className="muted">Itself or shielded</span>
                 ) : (

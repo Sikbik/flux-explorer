@@ -10,6 +10,7 @@ import {
   queuePlace,
   subsidyAt,
   tierRewardAt,
+  tiersPaid,
 } from "./protocol";
 import { addZat, fluxToZat, formatFlux } from "./units";
 import { blockHash, merkleRoot, parsePonHeader, verifyBlock } from "./verify";
@@ -99,6 +100,15 @@ describe("emission", () => {
     expect(tierRewardAt(h, "nimbus")).toBe(fluxToZat("3.15"));
     expect(tierRewardAt(h, "stratus")).toBe(fluxToZat("8.1"));
     expect(devRewardAt(h)).toBe(fluxToZat("0.45"));
+  });
+
+  it("names the tiers that an amount of reward was for", () => {
+    const h = 3_233_978;
+    expect(tiersPaid(h, 810000000n)).toEqual(["stratus"]);
+    expect(tiersPaid(h, 90000000n + 810000000n)).toEqual(["cumulus", "stratus"]);
+    expect(tiersPaid(h, 45000000n)).toBeNull();
+    // In the years of mining the amounts were other ones.
+    expect(tiersPaid(1_000_000, 810000000n)).toBeNull();
   });
 
   it("sums subsidies across a cut and knows the next one", () => {

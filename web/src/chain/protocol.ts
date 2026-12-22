@@ -85,6 +85,19 @@ export function tierRewardAt(height: number, tier: Tier): bigint | null {
   return (subsidy * share) / PON_SUBSIDY;
 }
 
+/**
+ * The tiers whose rewards at a height add up to exactly an amount, for naming what an address was paid: one
+ * tier's, or those of several tiers paid to it in one block. Null where no set of tiers makes the amount.
+ */
+export function tiersPaid(height: number, amount: bigint): Tier[] | null {
+  const tiers = Object.values(TIER_INFO).map((info) => info.id);
+  for (let chosen = 1; chosen < 1 << tiers.length; chosen++) {
+    const set = tiers.filter((_, i) => chosen & (1 << i));
+    if (set.reduce((sum, tier) => sum + (tierRewardAt(height, tier) ?? 0n), 0n) === amount) return set;
+  }
+  return null;
+}
+
 /** What the dev fund receives from the subsidy (fees come on top). */
 export function devRewardAt(height: number): bigint | null {
   const subsidy = subsidyAt(height);

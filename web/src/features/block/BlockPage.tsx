@@ -200,7 +200,7 @@ function Transactions({ block }: { block: Block }) {
                   </td>
                   <td className={table.right}>
                     {tx.kind === "confirm" || tx.kind === "start" ? (
-                      <span className="muted">none</span>
+                      <span className="sr-only">none</span>
                     ) : (
                       <Amount exact value={tx.value} unit={false} />
                     )}

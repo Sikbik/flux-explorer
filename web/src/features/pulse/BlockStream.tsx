@@ -52,11 +52,9 @@ export function BlockStream({ count = 5 }: { count?: number }) {
                   <span>
                     {formatCount(block.txCount)} {block.txCount === 1 ? "transaction" : "transactions"}
                   </span>
-                  <span>
-                    {block.transferred === "0"
-                      ? "no transfers"
-                      : `${formatFlux(block.transferred, { compact: true, decimals: 2 })} FLUX moved`}
-                  </span>
+                  {block.transferred !== "0" && (
+                    <span>{formatFlux(block.transferred, { compact: true, decimals: 2 })} FLUX moved</span>
+                  )}
                 </span>
               </Link>
             </li>

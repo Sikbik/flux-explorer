@@ -54,13 +54,10 @@ function Row({ block, fresh }: { block: BlockSummary; fresh: boolean }) {
       </td>
       <td className={table.right}>
         {block.transferred === "0" ? (
-          <span className="muted">none</span>
+          <span className="sr-only">none</span>
         ) : (
           <Amount value={block.transferred} unit={false} compact />
         )}
-      </td>
-      <td className={cx(table.right, table.hideSm, table.hideUnder900)}>
-        <Amount value={block.reward} unit={false} />
       </td>
       <td className={cx(table.right, table.hideSm, table.hideUnder900, "muted")}>{formatBytes(block.size)}</td>
     </tr>
@@ -119,9 +116,6 @@ export function Blocks() {
                   FLUX moved
                 </th>
                 <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder900)}>
-                  Reward
-                </th>
-                <th scope="col" className={cx(table.right, table.hideSm, table.hideUnder900)}>
                   Size
                 </th>
               </tr>
@@ -130,7 +124,7 @@ export function Blocks() {
               {recent.isPending &&
                 PLACEHOLDERS.map((n) => (
                   <tr key={n}>
-                    <td colSpan={7}>
+                    <td colSpan={6}>
                       <Skeleton />
                     </td>
                   </tr>

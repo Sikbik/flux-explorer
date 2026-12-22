@@ -218,3 +218,7 @@
     font-size: var(--fs-16);
   }
 }
+
+.oneVersion {
+  color: var(--text-2);
+}
