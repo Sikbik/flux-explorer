@@ -131,6 +131,73 @@
   color: var(--status-warn);
 }
 
+/* Opens a counterparty's payments under its row. */
+.disclose {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.disclose:hover {
+  color: var(--text-1);
+}
+
+.disclose svg {
+  transition: transform var(--dur-fast);
+}
+
+.disclose[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.pairRow > td {
+  white-space: normal;
+  background: rgb(79 122 212 / 0.05);
+}
+
+.pair {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+}
+
+.pairSum {
+  color: var(--text-2);
+}
+
+.pairList {
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.pairList li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-1);
+  font-size: var(--fs-12);
+}
+
+.pairActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
 /* A counterparty's sum, with a rule beneath it as long as its share of the largest. */
 .side {
   position: relative;
