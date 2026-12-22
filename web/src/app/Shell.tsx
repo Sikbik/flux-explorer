@@ -6,12 +6,13 @@ import {
   ChartNoAxesCombined,
   CircleDollarSign,
   Cloud,
+  Ellipsis,
   Network,
   Orbit,
   Search,
   Settings2,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BLOCK_SECONDS } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import { useReducedMotion } from "@/lib/hooks";
@@ -45,25 +46,32 @@ function isActive(path: string, to: string): boolean {
   return path.startsWith(to);
 }
 
-function ViewMenu() {
-  const source = useSource();
-  const { motion: motionSetting, setMotion, globeQuality, setGlobeQuality } = useSettings();
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
+/** How many sections a phone's bottom bar shows; the rest are under More. */
+const PHONE_TABS = 4;
 
+/** Closes what is open on Escape, or on a press outside of it. */
+function useDismiss(wrap: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
-      if (!wrap.current?.contains(event.target as Node)) setOpen(false);
+      if (!wrap.current?.contains(event.target as Node)) close();
     };
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && close();
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [wrap, open, close]);
+}
+
+function ViewMenu() {
+  const source = useSource();
+  const { motion: motionSetting, setMotion, globeQuality, setGlobeQuality } = useSettings();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useDismiss(wrap, open, () => setOpen(false));
 
   return (
     <div className={s.menuWrap} ref={wrap}>
@@ -169,6 +177,58 @@ function SectionNav({ path }: { path: string }) {
         />
       )}
     </nav>
+  );
+}
+
+/** The sections along the bottom of a smaller screen. */
+function TabBar({ path, onSearch }: { path: string; onSearch: () => void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useDismiss(wrap, open, () => setOpen(false));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: going somewhere closes the sheet.
+  useEffect(() => setOpen(false), [path]);
+  const more = NAV.slice(PHONE_TABS);
+
+  const link = (item: (typeof NAV)[number], className: string | undefined) => {
+    const active = isActive(path, item.to);
+    return (
+      <Link
+        key={item.to}
+        to={item.to}
+        className={cx(className, active && s.tabActive)}
+        aria-current={active ? "page" : undefined}
+      >
+        <item.icon />
+        {item.label}
+      </Link>
+    );
+  };
+
+  return (
+    <div ref={wrap}>
+      {open && (
+        <nav id="more-sections" className={s.sheet} aria-label="More sections">
+          {more.map((item) => link(item, s.sheetLink))}
+        </nav>
+      )}
+      <nav className={s.tabbar} aria-label="Sections">
+        {NAV.map((item, i) => link(item, cx(s.tab, i >= PHONE_TABS && s.tabWide)))}
+        <button type="button" className={cx(s.tab, s.tabWide)} onClick={onSearch}>
+          <Search />
+          Search
+        </button>
+        <button
+          type="button"
+          className={cx(s.tab, s.tabMore, more.some((item) => isActive(path, item.to)) && s.tabActive)}
+          aria-expanded={open}
+          aria-controls={open ? "more-sections" : undefined}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Ellipsis />
+          More
+        </button>
+      </nav>
+    </div>
   );
 }
 
@@ -314,18 +374,7 @@ export function Shell() {
         </span>
       </footer>
 
-      <nav className={s.tabbar} aria-label="Sections">
-        {NAV.map((item) => (
-          <Link key={item.to} to={item.to} className={cx(s.tab, isActive(path, item.to) && s.tabActive)}>
-            <item.icon />
-            {item.label}
-          </Link>
-        ))}
-        <button type="button" className={s.tab} onClick={() => setSearchOpen(true)}>
-          <Search />
-          Search
-        </button>
-      </nav>
+      <TabBar path={path} onSearch={() => setSearchOpen(true)} />
 
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>

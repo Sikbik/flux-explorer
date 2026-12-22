@@ -350,7 +350,8 @@
   color: var(--text-2);
 }
 
-.tabbar {
+.tabbar,
+.sheet {
   display: none;
 }
 
@@ -435,8 +436,62 @@
     background: var(--accent-soft);
   }
 
+  .tab.tabMore {
+    display: none;
+  }
+
   .footer {
     padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+}
+
+/* A phone's bar has room for a few sections. The others, and More itself, only show here. */
+@media (max-width: 700px) {
+  .tab.tabWide {
+    display: none;
+  }
+
+  .tab.tabMore {
+    display: flex;
+    cursor: pointer;
+  }
+
+  .sheet {
+    display: grid;
+    position: fixed;
+    right: 6px;
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    z-index: var(--z-header);
+    min-width: 190px;
+    padding: 6px;
+    background: rgb(5 7 12 / 0.97);
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-md);
+  }
+
+  .sheetLink {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 11px 10px;
+    color: var(--text-2);
+    font-family: var(--font-display);
+    font-size: var(--fs-13);
+    font-weight: 600;
+    border-radius: var(--radius-md);
+  }
+
+  .sheetLink:hover {
+    text-decoration: none;
+  }
+
+  .sheetLink svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .sheetLink.tabActive {
+    color: var(--text-1);
   }
 }
 
