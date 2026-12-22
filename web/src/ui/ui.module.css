@@ -713,3 +713,16 @@
     grid-column: 1 / -1;
   }
 }
+
+/* A long heading takes a second line rather than push a lone link or button under itself. */
+.panelRow:has(> .panelActions > a:only-child, > .panelActions > .fold:only-child) {
+  flex-wrap: nowrap;
+}
+
+.panelRow:has(> .panelActions > a:only-child, > .panelActions > .fold:only-child) .panelTitle {
+  white-space: normal;
+}
+
+.panelRow:has(> .panelActions > a:only-child, > .panelActions > .fold:only-child) .panelActions {
+  flex-shrink: 0;
+}
