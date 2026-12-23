@@ -30,9 +30,10 @@ for (const file of [art, logo, montserrat, mono]) {
 const flag = process.argv.indexOf("--url");
 const address = flag > 0 ? process.argv[flag + 1] : undefined;
 const escaped = (text) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+// The bottom line is only for a domain, when one should be on the picture.
 const footer = address
-  ? escaped(address.replace(/^https?:\/\//, "").replace(/\/$/, ""))
-  : "Open source · Live from its own node";
+  ? `<div class="footer">${escaped(address.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</div>`
+  : "";
 
 const href = (file) => pathToFileURL(file).href;
 
@@ -44,7 +45,7 @@ const VARIANTS = [
     // The art is as wide as the card and keeps its left side empty; a little to the right gives the title room.
     art: "background-size: 1200px 631px; background-position: 20px 0;",
     shade: "linear-gradient(90deg, rgba(0,0,0,.85) 0%, rgba(0,0,0,.5) 30%, rgba(0,0,0,0) 48%)",
-    text: { top: 196, title: 96, tag: 31, gap: 30 },
+    text: { top: 214, title: 96, tag: 31, gap: 30 },
   },
   {
     file: "card-square.jpg",
@@ -53,7 +54,7 @@ const VARIANTS = [
     art: "background-size: 1900px 1000px; background-position: -700px -110px;",
     shade:
       "linear-gradient(180deg, rgba(0,0,0,0) 44%, rgba(0,0,0,.72) 66%, rgba(0,0,0,.94) 84%), linear-gradient(90deg, rgba(0,0,0,.6) 0%, rgba(0,0,0,0) 40%)",
-    text: { top: 690, title: 128, tag: 40, gap: 34 },
+    text: { top: 718, title: 128, tag: 40, gap: 34 },
   },
 ];
 
@@ -83,7 +84,7 @@ p { margin: ${text.gap}px 0 0; font-size: ${text.tag}px; line-height: 1.32; lett
     <div class="rule"></div>
     <p>Every <b>block</b>, live<br>Every <b>address</b>, mapped</p>
   </div>
-  <div class="footer">${footer}</div>
+  ${footer}
 </div>
 </body></html>`;
 
