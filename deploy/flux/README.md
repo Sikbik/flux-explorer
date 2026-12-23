@@ -27,7 +27,8 @@ $1.99, still pays for 1.3 CPUs, 1000 MB and 45 GB.
    the log of the `daemon` component tells how far it is.
 
 To have the site within minutes, leave out `EXPLORER_OPEN` at first. It then reads Flux's public APIs and says how far
-its node is. Once an instance has synced, add the variable with an update, which only restarts the website.
+its node is. Once an instance has synced, add the variable with an update. That restarts one instance after the other,
+and their chains stay.
 
 Updates come by themselves. Every six hours a Flux node looks whether the images of its apps have changed, and then
 replaces their containers. The chain that the node has synced stays.
