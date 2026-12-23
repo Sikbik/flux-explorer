@@ -135,8 +135,14 @@ export class Stage {
   /** share of the full resolution, lowered when frames take too long */
   private sharpness = 1;
   private slowFrames = 0;
+  /** long waits between frames, one after the other */
+  private gaps = 0;
   private paused = false;
+  /** nothing moves by itself: because the page asks for it, or because drawing would hold it up */
   private still: boolean;
+  private asked: boolean;
+  /** drawing takes so long that the map is blurred while something moves, and sharp again where it stops */
+  private slow: boolean;
   private stirred = true;
   /** where the view was when the text was last drawn */
   private readonly drawn = { x: 0, y: 0, zoom: 0, edge: 0 };
@@ -153,7 +159,8 @@ export class Stage {
   constructor(host: HTMLElement, options: StageOptions = {}) {
     this.host = host;
     this.events = options;
-    this.still = options.still ?? false;
+    this.asked = options.still ?? false;
+    this.still = this.asked;
     this.labelLimit = options.labels ?? 64;
     this.framed = options.frame ?? false;
     this.palette = readPalette(host);
@@ -169,6 +176,7 @@ export class Stage {
     }
     this.text.style.pointerEvents = "none";
     this.renderer = new Renderer(this.sky, this.palette);
+    this.slow = this.renderer.onProcessor;
     this.ink = this.text.getContext("2d")!;
     host.append(this.sky, this.text);
 
@@ -202,7 +210,7 @@ export class Stage {
       lattice: 0.11,
       still: this.still,
     };
-    this.setStill(this.still);
+    this.setStill(this.asked);
     this.movable = options.movable ?? true;
     this.detachInput = options.interactive === false ? () => {} : attachInput(this.sky, this, this.movable);
     this.resizing = new ResizeObserver(() => this.resize());
@@ -323,9 +331,10 @@ export class Stage {
   }
 
   setStill(still: boolean): void {
-    this.still = still;
-    this.scene.still = still;
-    this.camera.still = still;
+    this.asked = still;
+    this.still = still || this.slow;
+    this.scene.still = this.still;
+    this.camera.still = this.still;
     this.wake();
   }
 
@@ -735,7 +744,7 @@ export class Stage {
     const ambientGoal = this.still || this.replay ? 0 : 1;
     this.ambient += (ambientGoal - this.ambient) * (this.still ? 1 : 1 - Math.exp(-dt * 3));
 
-    this.renderer.draw(this.compose(this.dpr * this.sharpness));
+    this.renderer.draw(this.compose(this.slow ? BLURRIEST : this.dpr * this.sharpness));
     this.drawText(dt, stirred || moving);
     if (this.replay) {
       if (this.replay.done && this.replay.playing) {
@@ -756,6 +765,7 @@ export class Stage {
       (this.replay?.playing ?? false) ||
       this.ended !== null;
     if (busy && !this.paused) this.frame = requestAnimationFrame(this.tick);
+    else if (this.slow && !this.paused) this.renderer.draw(this.compose(this.dpr));
   };
 
   /** Redraws names and rules, unless they would come out the same: a map at rest costs no text. */
@@ -806,13 +816,22 @@ export class Stage {
     });
   }
 
-  /** Trades sharpness for speed when a device cannot keep up. */
+  /** Trades sharpness for speed when a device cannot keep up, and in the end what moves by itself. */
   private watchPace(elapsed: number): void {
-    if (elapsed <= 0 || elapsed > 0.25) return;
-    this.slowFrames = elapsed > 0.024 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.5);
-    if (this.slowFrames > 30 && this.sharpness * this.dpr > BLURRIEST) {
-      this.sharpness = Math.max(BLURRIEST / this.dpr, this.sharpness * 0.78);
-      this.slowFrames = 0;
+    if (elapsed <= 0 || this.slow) return;
+    // One long wait is the page doing something else. Several in a row are a computer without a graphics card.
+    this.gaps = elapsed > 0.25 ? this.gaps + 1 : 0;
+    if (elapsed > 0.25 && this.gaps < 3) return;
+    this.slowFrames =
+      elapsed > 0.024 ? this.slowFrames + Math.max(1, elapsed / 0.05) : Math.max(0, this.slowFrames - 0.5);
+    if (this.slowFrames <= 30) return;
+    this.slowFrames = 0;
+    const crawls = elapsed > 0.09;
+    const least = BLURRIEST / this.dpr;
+    if (this.sharpness > least) this.sharpness = crawls ? least : Math.max(least, this.sharpness * 0.78);
+    else if (crawls) {
+      this.slow = true;
+      this.setStill(this.asked);
     }
   }
 

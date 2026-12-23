@@ -1,4 +1,5 @@
 /** Draws one frame of the map from plain arrays. It holds no state about the map itself. */
+import { openWebGL } from "@/lib/webgl";
 import type { Palette, Rgb } from "../palette";
 import { cloudNoise, NOISE_SIZE } from "./noise";
 import { Instances, Program, Table } from "./program";
@@ -54,6 +55,8 @@ export const bodyScale = (zoom: number) => zoom ** 0.6;
 
 export class Renderer {
   readonly canvas: HTMLCanvasElement;
+  /** the processor does the drawing, for want of a graphics card */
+  readonly onProcessor: boolean;
   private readonly gl: WebGL2RenderingContext;
   private readonly palette: Palette;
   private parts: Parts | null = null;
@@ -64,7 +67,7 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement, palette: Palette) {
     this.canvas = canvas;
     this.palette = palette;
-    const gl = canvas.getContext("webgl2", {
+    const { gl, onProcessor } = openWebGL(canvas, {
       alpha: false,
       antialias: false,
       depth: false,
@@ -73,6 +76,7 @@ export class Renderer {
     });
     if (!gl) throw new Error("WebGL2 is not available");
     this.gl = gl;
+    this.onProcessor = onProcessor;
     this.parts = this.build();
     canvas.addEventListener("webglcontextlost", this.lost);
     canvas.addEventListener("webglcontextrestored", this.restored);

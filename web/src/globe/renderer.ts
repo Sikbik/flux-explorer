@@ -4,9 +4,7 @@
  * leaving them out saves about 50 KB.
  */
 import { Renderer, WebGLBackend, WebGPUBackend } from "three/webgpu";
-
-/** Drivers that have the processor do the drawing, by the names they go by. */
-const NO_CARD = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+import { openWebGL } from "@/lib/webgl";
 
 export interface MadeRenderer {
   renderer: Renderer;
@@ -26,15 +24,10 @@ export function createRenderer(canvas: HTMLCanvasElement, forceWebGL: boolean): 
   };
   let noCard = false;
   const webgl = () => {
-    // The context that three.js would ask for. Without a graphics card some browsers refuse one that has to be
-    // fast, and others only tell by the name of the driver.
-    const wanted: WebGLContextAttributes = { alpha: true, antialias: false, depth: false, stencil: false };
-    const fast = canvas.getContext("webgl2", { ...wanted, failIfMajorPerformanceCaveat: true });
-    const context = fast ?? canvas.getContext("webgl2", wanted);
-    const names = context?.getExtension("WEBGL_debug_renderer_info");
-    const driver = context?.getParameter(names?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER);
-    noCard = !fast || NO_CARD.test(String(driver));
-    return new WebGLBackend({ ...settings, context: context ?? undefined });
+    // The context that three.js would ask for.
+    const { gl, onProcessor } = openWebGL(canvas, { alpha: true, antialias: false, depth: false, stencil: false });
+    noCard = onProcessor;
+    return new WebGLBackend({ ...settings, context: gl ?? undefined });
   };
   const renderer = new Renderer(forceWebGL || !("gpu" in navigator) ? webgl() : new WebGPUBackend(settings), settings);
   // Marks the renderer for the few places in three.js that ask which family it belongs to.
