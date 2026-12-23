@@ -39,8 +39,9 @@ web/labs/          the globe and the map alone, with made-up data
 ## The web server
 
 It is written in [Rattle](https://github.com/anthropics/rattle), whose compiler checks proofs. The
-[server's page](server/README.md#build) says how to get the toolchain and build it. A pull request doesn't run its
-tests, because the compiler takes hours to build, so please say there that they passed for you.
+[server's page](server/README.md#build) says how to get the toolchain and build it. Nothing else needs that: the
+image takes the finished program from a release. A pull request doesn't run the server's tests, because the compiler
+takes hours to build, so please say there that they passed for you.
 
 ## How the parts fit together
 
@@ -62,5 +63,6 @@ tests, because the compiler takes hours to build, so please say there that they 
   Every value is in `web/src/design/tokens.css`.
 - **Words** are plain English that a newcomer to Flux understands. `npm run lint` also refuses em dashes, and paths
   into somebody's home directory.
-- **Branches**: work goes to `development`, and moves to `main` in batches. Then [a workflow](.github/workflows/image.yml)
-  repeats every check, also of the server and its proofs, looks at each page in a browser, and publishes the image.
+- **Branches**: work goes to `development`, and moves to `main` in batches. [The same checks](.github/workflows/ci.yml)
+  run on both and on every pull request. They also build the image and look at each page in a browser. On `main` they
+  end with publishing that image.

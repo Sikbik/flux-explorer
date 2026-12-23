@@ -12,8 +12,8 @@ beside the site, and the footer links to it. Besides those packages:
   logo belong to their owners; these files are not covered by this repository's MIT license. The picture behind
   the cards is generated art, made for this project.
 - **Web server**: links code of the Rattle toolchain, among it the verified zlib example that packs API
-  answers (Apache-2.0, with ported parts under their own licences). `deploy/build.sh` puts those licences
-  and notices into the image under `/licenses`.
+  answers (Apache-2.0, with ported parts under their own licences). A release of the server has those licences
+  and notices beside the program, and the image has them under `/licenses`.
 - **Live data**: without a node, the site reads the Flux project's public APIs from the browser. Node locations
   and capacity figures come from stats.runonflux.io, apps from api.runonflux.io, and parallel asset claims
   from fusion.runonflux.io. Balances on other chains come from publicnode (Ethereum, BNB Chain, Avalanche,

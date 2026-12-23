@@ -1,0 +1,7 @@
+# Only what the image is made of.
+*
+!LICENSE
+!web
+web/node_modules
+web/dist
+web/.env*

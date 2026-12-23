@@ -94,7 +94,7 @@ checks, the conventions, and how the parts fit together.
 ```text
 web/       the site: React, TypeScript, and a three.js globe on WebGPU
 server/    the web server, in Rattle, with proofs that it can't panic or leave the site's folder
-deploy/    the container image and the Flux app
+deploy/    the app on Flux
 docs/      data and privacy, and third-party work
 ```
 

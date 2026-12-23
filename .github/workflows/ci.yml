@@ -1,0 +1,70 @@
+name: ci
+
+# Every change gets the same checks. What moves to main also becomes the image ghcr.io/sikbik/flux-explorer. Flux nodes
+# look for a newer one every six hours, so a site that runs there follows by itself.
+on:
+  push:
+    branches: [development, main]
+  pull_request:
+  workflow_dispatch:
+
+# On main one at a time, so that `latest` always ends up as the newest.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/sikbik/flux-explorer
+  # Without attestations the image is one plain manifest, which every registry and host understands.
+  BUILDX_NO_DEFAULT_ATTESTATIONS: 1
+
+jobs:
+  explorer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Check the site
+        working-directory: web
+        run: npm ci && npm run lint && npm run typecheck && npm test
+
+      - name: Build the image
+        run: docker build --tag "$IMAGE" --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Look at every page in a browser
+        run: |
+          docker run --detach --name explorer --publish 8080:8080 "$IMAGE"
+          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 http://localhost:8080/healthz
+          CHROME=$(command -v google-chrome) node web/scripts/smoke.mjs http://localhost:8080
+          docker logs explorer | head -1
+
+      # The image has the server of a release. Changed code that no release has yet must not go unnoticed.
+      - name: Check that the server is up to date
+        if: github.ref == 'refs/heads/main'
+        run: |
+          release=$(sed -n 's/^ARG SERVER=//p' Dockerfile)
+          git fetch --quiet --depth=1 origin tag "$release"
+          git diff --exit-code --stat "$release" HEAD -- server ':!server/README.md'
+
+      - name: Publish the image
+        if: github.ref == 'refs/heads/main' && github.repository == 'Sikbik/flux-explorer'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker tag "$IMAGE" "$IMAGE:${GITHUB_SHA::7}"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker push --quiet "$IMAGE:${GITHUB_SHA::7}"
+          docker push --quiet "$IMAGE:latest"
+          docker logout ghcr.io
