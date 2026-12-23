@@ -25,7 +25,8 @@ const stop = source.subscribe((event) => {
 ```
 
 `resolveSourceId` takes `?source=rattle|public|demo` from the address first (it then holds for the tab), then
-the choice saved with `saveSourceId`, then `rattle` if its API answers, and otherwise `public`.
+the choice saved with `saveSourceId`, then `rattle` if its API answers and the node has caught up, and otherwise
+`public`. During the node's first sync the public APIs stand in for it, and `nodeBehind` says so.
 
 - **Errors** are `SourceError`s. `notFound`: there is no such thing. `unsupported`: this source cannot answer.
   `unavailable`: try again. `invalid`: the question or the answer makes no sense.

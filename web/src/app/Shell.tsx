@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -15,6 +16,7 @@ import {
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BLOCK_SECONDS } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
+import { askNode, nodeBehind } from "@/data";
 import { useReducedMotion } from "@/lib/hooks";
 import { SEARCH_SHORTCUT } from "@/lib/platform";
 import { type MotionSetting, useSettings } from "@/lib/settings";
@@ -287,9 +289,44 @@ function NetworkPill() {
   );
 }
 
+/** While the site's own node isn't ready, the public APIs stand in for it. This says so, and when that is over. */
+function NodeNotice() {
+  const { data: node } = useQuery({
+    queryKey: ["own-node"],
+    queryFn: askNode,
+    initialData: nodeBehind,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+  });
+  if (!node) return null;
+  return (
+    <p className={s.syncing} role="status">
+      <span className={s.syncMark} aria-hidden="true" />
+      {node.ready ? (
+        <>
+          This site's own node is ready.
+          <button type="button" className={s.syncAction} onClick={() => window.location.reload()}>
+            Use it
+          </button>
+        </>
+      ) : (
+        <>
+          This site's own node{" "}
+          {node.synced
+            ? "is almost ready"
+            : `is still syncing: block ${formatCount(node.height)} of ${formatCount(node.headers)}`}
+          . Until it is ready, everything here comes from Flux's public APIs.
+        </>
+      )}
+    </p>
+  );
+}
+
 /** A node still catching up describes the past; say so rather than pass it off as now. */
 function SyncNotice() {
+  const source = useSource();
   const status = useStatus().data;
+  if (source.id === "public" && nodeBehind()) return <NodeNotice />;
   if (!status || status.synced) return null;
   return (
     <p className={s.syncing} role="status">

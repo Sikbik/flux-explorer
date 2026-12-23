@@ -113,6 +113,19 @@
   text-transform: uppercase;
 }
 
+.syncAction {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  letter-spacing: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
 .syncMark {
   flex: none;
   width: 9px;

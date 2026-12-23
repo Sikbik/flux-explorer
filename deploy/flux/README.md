@@ -23,8 +23,8 @@ $1.99, still pays for 1.3 CPUs, 1000 MB and 45 GB.
    is called `flux-spec.local.json`.
 2. **Register it** with your copy, for example at [cloud.runonflux.com](https://cloud.runonflux.com). The owner is
    your own Flux ID.
-3. **Open** `https://<name>.app.runonflux.io` a few minutes later. Until the first sync is done, the site says how
-   far its node is.
+3. **Open** `https://<name>.app.runonflux.io` a few minutes later. Until the first sync is done, the site reads
+   Flux's public APIs, and says how far its node is.
 
 Updates come by themselves. Every six hours a Flux node looks whether the images of its apps have changed, and then
 replaces their containers. The chain that the node has synced stays.

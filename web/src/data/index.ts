@@ -21,7 +21,7 @@ const isSourceId = (value: unknown): value is SourceId => typeof value === "stri
  * 1. `?source=rattle|public|demo` in the address, which then holds for the browser tab, so moving around
  *    and reloading keep it. It is not saved: a link to the simulation must not change what the next visit shows;
  * 2. the choice saved with `saveSourceId`;
- * 3. fluxd-rattle, when its API answers next to the site; otherwise the public APIs.
+ * 3. fluxd-rattle, when its API answers next to the site and has caught up with the chain; otherwise the public APIs.
  */
 export async function resolveSourceId(): Promise<SourceId> {
   const asked = new URLSearchParams(globalThis.location?.search ?? "").get("source");
@@ -30,9 +30,24 @@ export async function resolveSourceId(): Promise<SourceId> {
   if (choice && choice !== "rattle") return choice;
   // Asked even when the choice is made: what fluxd-rattle can do depends on its index, and the first view
   // wants to know.
-  const answers = await rattleAnswers();
-  return choice ?? (answers ? "rattle" : "public");
+  const node = await askNode();
+  if (choice) return choice;
+  behind = node && !node.ready ? node : null;
+  return node?.ready ? "rattle" : "public";
 }
+
+/** How far the node next to the site is. It isn't `ready` during its first sync, and while it makes its index. */
+export interface NodeProgress {
+  ready: boolean;
+  synced: boolean;
+  height: number;
+  headers: number;
+}
+
+let behind: NodeProgress | null = null;
+
+/** The node next to the site, if `resolveSourceId` passed it over because it wasn't ready. */
+export const nodeBehind = (): NodeProgress | null => behind;
 
 /** Remembers a choice for later visits; null returns to the automatic one. */
 export function saveSourceId(id: SourceId | null): void {
@@ -56,22 +71,26 @@ export function createSource(id: SourceId): ChainSource {
   }
 }
 
-/** Whether fluxd-rattle has its explorer index, as far as `rattleAnswers` found out. */
+/** Whether fluxd-rattle has its explorer index, as far as `askNode` found out. */
 let indexed = false;
 
-/** The daemon's API, or the server in front of it, answers with a status. A site without it may answer with a page. */
-async function rattleAnswers(): Promise<boolean> {
+/** Asks the node next to the site for its status. Null without one: such a site may answer with a page. */
+export async function askNode(): Promise<NodeProgress | null> {
   try {
     const response = await fetch("/api/v1/status", {
       signal: AbortSignal.timeout(PROBE_TIMEOUT),
       headers: { accept: "application/json" },
     });
-    if (!response.ok) return false;
+    if (!response.ok) return null;
     const status = (await response.json()) as Partial<Status> | null;
     indexed = status?.index?.ready === true;
-    return typeof status?.height === "number" && typeof status.hash === "string";
+    if (typeof status?.height !== "number" || typeof status.hash !== "string") return null;
+    const synced = status.synced !== false;
+    // Without a word about an index the node doesn't make one, and is as ready as it will be.
+    const ready = synced && status.index?.ready !== false;
+    return { ready, synced, height: status.height, headers: status.headers ?? status.height };
   } catch {
-    return false;
+    return null;
   }
 }
 

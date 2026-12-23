@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveEvent } from "@/data/contract";
 import { loadLocations } from "./geo";
-import { createSource, resolveSourceId, saveSourceId } from "./index";
+import { askNode, createSource, nodeBehind, resolveSourceId, saveSourceId } from "./index";
 
 class Storage {
   private readonly items = new Map<string, string>();
@@ -38,6 +38,30 @@ describe("resolveSourceId", () => {
     expect(await resolveSourceId()).toBe("public");
     probe.mockRejectedValueOnce(new TypeError("network"));
     expect(await resolveSourceId()).toBe("public");
+  });
+
+  it("lets the public APIs stand in until the daemon has caught up and has its index", async () => {
+    const daemon = (status: object) =>
+      probe.mockResolvedValueOnce(Response.json({ height: 5, hash: "ab", headers: 9, ...status }));
+    daemon({ synced: false, index: { height: 0, ready: false } });
+    expect(await resolveSourceId()).toBe("public");
+    expect(nodeBehind()).toEqual({ ready: false, synced: false, height: 5, headers: 9 });
+    daemon({ synced: true, index: { height: 3, ready: false } });
+    expect(await resolveSourceId()).toBe("public");
+    expect(nodeBehind()).toMatchObject({ ready: false, synced: true });
+    daemon({ synced: true, index: { height: 9, ready: true } });
+    expect(await askNode()).toMatchObject({ ready: true });
+    daemon({ synced: true, index: { height: 9, ready: true } });
+    expect(await resolveSourceId()).toBe("rattle");
+    expect(nodeBehind()).toBe(null);
+    // A daemon that makes no index has nothing left to wait for.
+    daemon({ synced: true });
+    expect(await resolveSourceId()).toBe("rattle");
+    // Whoever asks for the daemon gets it at any time.
+    visit("?source=rattle");
+    daemon({ synced: false });
+    expect(await resolveSourceId()).toBe("rattle");
+    expect(nodeBehind()).toBe(null);
   });
 
   it("obeys the address, and keeps to it while the tab is open", async () => {
