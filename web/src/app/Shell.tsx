@@ -368,7 +368,7 @@ export function Shell() {
           {source.id === "demo" && "Simulated data. Nothing on this page is real."}
         </span>
         <span>
-          <a href="https://github.com/Sikbik/flux-explorer">Flux Explorer</a> and{" "}
+          A community project: <a href="https://github.com/Sikbik/flux-explorer">Flux Explorer</a> and{" "}
           <a href="https://github.com/Sikbik/fluxd-rattle">fluxd-rattle</a>, open source under MIT (
           <a href="/licenses.txt">licences</a>)
         </span>

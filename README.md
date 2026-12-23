@@ -1,7 +1,7 @@
 # Flux Explorer
 
-A block explorer for the [Flux](https://runonflux.com) network: a live globe of every FluxNode, blocks that
-your own browser checks, and a map of who pays whom.
+A block explorer for the [Flux](https://runonflux.com) network, made by the community: a live globe of every
+FluxNode, blocks that your own browser checks, and a map of who pays whom.
 
 **[See it live at explorer.stache.beer](https://explorer.stache.beer)**
 
