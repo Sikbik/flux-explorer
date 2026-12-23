@@ -1,10 +1,11 @@
-# Explorer server
+# The web server
 
-A small web server for the explorer, written in Rattle, a dialect of Rust whose compiler checks proofs.
-It does three things:
+A small web server for the explorer, written in [Rattle](https://github.com/anthropics/rattle), a dialect of Rust
+whose compiler checks proofs. It does three things:
 
 - serves the built website from memory,
-- forwards `/api/*` to the [explorer API](API.md) of fluxd-rattle, and compresses its answers,
+- forwards `/api/*` to the [web API](https://github.com/Sikbik/fluxd-rattle/blob/main/docs/API.md) of fluxd-rattle,
+  and compresses its answers,
 - follows the API's event stream once and passes every event on to all browsers.
 
 It is one program without any library or file of its own, and serves everyone from a single thread. It speaks
@@ -12,9 +13,12 @@ plain HTTP/1.1. TLS belongs to whatever stands in front of it.
 
 ## Build
 
-The Rattle toolchain is not part of this repository. By default the build takes it from a checkout of
-[fluxd-rattle](https://github.com/Sikbik/fluxd-rattle) beside this one, where that project's own
-bootstrap puts it. From `server/`:
+Most people don't need to: the image `ghcr.io/sikbik/flux-explorer` has the server and the site.
+
+The Rattle toolchain is not part of this repository. The build takes it from a checkout of
+[fluxd-rattle](https://github.com/Sikbik/fluxd-rattle) beside this one. That project describes
+[how to get it](https://github.com/Sikbik/fluxd-rattle/blob/main/docs/DEVELOPMENT.md#get-the-toolchain), which takes
+some hours once. Then, from `server/`:
 
 ```sh
 bazel=../../fluxd-rattle/.toolchain/bin/bazel
@@ -27,6 +31,9 @@ checks the standard library once, which takes a few minutes and several gigabyte
 then at `bazel-bin/crates/flux_explorer/flux_explorer`. It is statically linked and needs no other file, so
 it runs in an empty container. The notes about AVX-512 that the build prints are about parts of the compressor
 that the server doesn't use.
+
+`deploy/build.sh` builds the site and the server, and packs both into an image with nothing else in it but their
+licenses.
 
 While working on a crate, `$bazel run //crates/NAME:NAME.dev` checks its proofs in seconds and lists the
 open goals. Only a build or a test gives a verdict.
@@ -151,7 +158,7 @@ can't have one. Mind that a target can say which account somebody looked at.
 | Client that vanished without a word | 2 minutes |
 | Time for the API | 3 s to connect, 15 s between two pieces, 60 s in all |
 
-They are in [`limits.rt`](../server/crates/server/src/limits.rt).
+They are in [`limits.rt`](crates/server/src/limits.rt).
 
 ## How it is built
 

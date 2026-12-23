@@ -1,6 +1,6 @@
 /**
- * The shapes the interface works with. They mirror the explorer API of fluxd-rattle field for field
- * (docs/API.md), so the fluxd-rattle source passes them through and the other sources map onto them.
+ * The shapes the interface works with. They mirror the web API of fluxd-rattle field for field
+ * (docs/API.md in its repository), so the fluxd-rattle source passes them through and the other sources map onto them.
  *
  * Amounts are decimal strings of zatoshis (1 FLUX = 1e8 zatoshis): JSON numbers lose precision
  * above 2^53, about 90 million FLUX.
