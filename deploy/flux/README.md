@@ -13,8 +13,8 @@ first sync quicker and do little else.
 
 Flux rounds a price up to the next $0.49 or $0.99, so these figures take the whole step: two
 instances cost $2.49 a month with them (rates of December 2026). The chain and index take about
-29 GB today and grow by some 10 MB a day; the memory is mostly room for the disk cache during the
-first sync, without which the node can be killed for memory.
+29 GB today and grow by some 10 MB a day; the memory is far above the daemon's own use (about 600 MB),
+because the disk cache of its volume counts against it during the first sync.
 
 | Variable | Component | |
 |---|---|---|
