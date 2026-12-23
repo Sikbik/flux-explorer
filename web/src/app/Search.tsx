@@ -108,7 +108,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   const registry = useRegistry();
   // The app list and the node places are large, so they are only read once someone types a word.
   const word = query.type === "text" && query.text.length >= 3;
-  const apps = useApps(word);
+  const real = useSource().id !== "demo";
+  const apps = useApps(word && real);
   const locations = useLocations(word);
 
   const finish = (value: string, go: () => void) => () => {

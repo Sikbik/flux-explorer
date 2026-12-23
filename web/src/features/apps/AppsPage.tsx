@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 import { useRegistry } from "@/app/queries";
 import shell from "@/app/shell.module.css";
+import { useSource } from "@/app/source";
 import { formatCount, formatPercent } from "@/chain/units";
 import type { AppInfo } from "@/fluxos/api";
 import { expiryHeight, groupBy, type Resources, resources } from "@/fluxos/apps";
@@ -18,6 +19,7 @@ import block from "../block/block.module.css";
 import nodes from "../nodes/nodes.module.css";
 import s from "./apps.module.css";
 import { CloudTabs } from "./CloudTabs";
+import { NoSimulatedApps } from "./NoSimulatedApps";
 import { APP_SORTS, type AppSort, type AppsSearch } from "./search";
 import { useFluxTip } from "./tip";
 
@@ -140,7 +142,7 @@ function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (
   );
 }
 
-export function AppsPage() {
+function Directory() {
   const search = useSearch({ from: "/apps" });
   const navigate = useNavigate({ from: "/apps" });
   const apps = useApps();
@@ -290,3 +292,5 @@ export function AppsPage() {
     </div>
   );
 }
+
+export const AppsPage = () => (useSource().id === "demo" ? <NoSimulatedApps title="Apps" /> : <Directory />);

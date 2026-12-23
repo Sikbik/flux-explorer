@@ -1,6 +1,7 @@
 /** The cloud the FluxNodes form: what it offers, what apps use of it, and what runs there. */
 import { Link } from "@tanstack/react-router";
 import shell from "@/app/shell.module.css";
+import { useSource } from "@/app/source";
 import { TIER_INFO } from "@/chain/protocol";
 import { formatCount, formatPercent } from "@/chain/units";
 import { bandwidth, bytes } from "@/fluxos/format";
@@ -12,6 +13,7 @@ import table from "@/ui/table.module.css";
 import { RankedBars, SegmentBar } from "@/viz/bars";
 import { ColumnsChart } from "@/viz/ColumnsChart";
 import { CloudTabs } from "../apps/CloudTabs";
+import { NoSimulatedApps } from "../apps/NoSimulatedApps";
 import block from "../block/block.module.css";
 import s from "./cloud.module.css";
 import { HexGauge } from "./HexGauge";
@@ -214,6 +216,7 @@ function Apps() {
 }
 
 export function CloudPage() {
+  if (useSource().id === "demo") return <NoSimulatedApps title="Flux Cloud" />;
   return (
     <div className={shell.page}>
       <PageHeader kicker={<Badge tone="info">Live from FluxOS</Badge>} title="Flux Cloud" aside={<CloudTabs />}>

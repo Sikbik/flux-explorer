@@ -5,6 +5,7 @@ import { type ReactNode, useMemo } from "react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useRegistry } from "@/app/queries";
 import shell from "@/app/shell.module.css";
+import { useSource } from "@/app/source";
 import { BLOCK_SECONDS, TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import type { NodeEntry } from "@/data/contract";
@@ -35,6 +36,7 @@ import block from "../block/block.module.css";
 import { NetworkGlobe } from "../globe/NetworkGlobe";
 import s from "./apps.module.css";
 import { CloudTabs } from "./CloudTabs";
+import { NoSimulatedApps } from "./NoSimulatedApps";
 import { useFluxTip } from "./tip";
 
 /** A link to a block that works whatever data source is in use. */
@@ -456,6 +458,7 @@ function App({ name }: { name: string }) {
 
 export function AppPage() {
   const { name } = useParams({ from: "/apps/$name" });
+  if (useSource().id === "demo") return <NoSimulatedApps title={name} />;
   // Another app starts fresh, not with the last one's choices.
   return <App key={name} name={name} />;
 }

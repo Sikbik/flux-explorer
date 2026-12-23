@@ -107,11 +107,9 @@ export function ExportPanel({
         setState({ step: "empty" });
         return;
       }
-      // Without prices the file still has every amount.
-      const prices = await loadPrices(
-        entries.map((e) => e.time),
-        signal,
-      ).catch(() => null);
+      // Without prices the file still has every amount. The simulation's FLUX is worth nothing.
+      const times = entries.map((e) => e.time);
+      const prices = source.id === "demo" ? null : await loadPrices(times, signal).catch(() => null);
       signal.throwIfAborted();
       const each = priced(entries, prices);
       const rows = daily ? combineRewards(each) : each;
