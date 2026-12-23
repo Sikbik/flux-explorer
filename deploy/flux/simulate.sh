@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Runs flux-spec.json on a Docker host as a FluxOS node runs one instance of it: the same container names,
+# Runs flux-spec.json on a Docker server as a FluxOS node runs one instance of it: the same container names,
 # private network, resource limits, volumes and published ports. README.md says what still differs on Flux.
 #
 #   deploy/flux/simulate.sh up        copy the images, then make or replace the containers (data is kept);
 #                                     with component names after it, only those
-#   deploy/flux/simulate.sh nginx     put each domain of the spec in front of its port, with a certificate
 #   deploy/flux/simulate.sh status    what runs, what it uses, and whether the explorer and its node answer
 #   deploy/flux/simulate.sh down      remove the containers and the network, keeping the data
 #   deploy/flux/simulate.sh destroy   also remove the data
 #
-# FLUX_SIM_HOST       an ssh name of the server, with root and Docker (required)
+# FLUX_SIM_HOST       the server, as ssh knows it, with root, Docker and systemd (required)
+# FLUX_SIM_URL        where people will reach it, instead of the spec's EXPLORER_PUBLIC_URL
 # FLUX_SPEC           the app specification (default flux-spec.json beside this script)
 # FLUX_SIM_SUBNET     the third number of the app's 172.23.x.0/24 network (default 200)
 # FLUX_SIM_DIRECT_IO  on (default), or off to open the volumes just as FluxOS does, which gets the daemon
@@ -18,8 +18,13 @@
 # The images must be on this machine under the names that the spec gives them.
 set -euo pipefail
 
+case ${1:-} in
+  up | status | down | destroy) ;;
+  *) sed -n '2,/^set -euo/{/^set -euo/d;p}' "$0"; exit 2 ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 HOST=${FLUX_SIM_HOST:?names the server, for example root@test.example.org}
+PUBLIC_URL=${FLUX_SIM_URL:-}
 SPEC=${FLUX_SPEC:-$here/flux-spec.json}
 SUBNET=${FLUX_SIM_SUBNET:-200}
 DIRECT_IO=${FLUX_SIM_DIRECT_IO:-on}
@@ -27,6 +32,7 @@ ROOT=/srv/flux-sim
 
 command -v jq >/dev/null || { echo "jq is needed" >&2; exit 1; }
 [[ $DIRECT_IO =~ ^(on|off)$ ]] || { echo "FLUX_SIM_DIRECT_IO is on or off" >&2; exit 1; }
+[[ $PUBLIC_URL =~ ^(https?://[a-zA-Z0-9.:-]+)?$ ]] || { echo "FLUX_SIM_URL is an address such as https://test.example.org" >&2; exit 1; }
 spec() { jq -r "$@" "$SPEC"; }
 APP=$(spec '.name')
 NETWORK=fluxDockerNetwork_$APP
@@ -110,8 +116,11 @@ run_component() {
     --cpus "$cpu" --memory "${ram}m" --memory-swap "$((ram + 2000))m" --ulimit nofile=100000:100000
     --log-driver json-file --log-opt max-size=5m --log-opt max-file=4 --restart unless-stopped
     -v "$ROOT/$APP/$id/appdata:$data")
-  while IFS= read -r env; do args+=(-e "$env"); done < <(field "$name" '.environmentParameters[]')
-  # FluxOS publishes each port for TCP and UDP on every address; here only nginx on the server reaches them.
+  while IFS= read -r env; do
+    [[ -z $PUBLIC_URL || $env != EXPLORER_PUBLIC_URL=* ]] || env=EXPLORER_PUBLIC_URL=$PUBLIC_URL
+    args+=(-e "$env")
+  done < <(field "$name" '.environmentParameters[]')
+  # FluxOS publishes each port for TCP and UDP on every address. Here only the server itself reaches them.
   while IFS=' ' read -r outside inside; do
     args+=(-p "127.0.0.1:$outside:$inside/tcp" -p "127.0.0.1:$outside:$inside/udp")
   done < <(field "$name" '[.ports, .containerPorts] | transpose[] | "\(.[0]) \(.[1])"')
@@ -181,67 +190,9 @@ destroy() {
   done
 }
 
-# One nginx site for each domain of the spec, in front of the port that the domain belongs to. It puts the
-# old state back if nginx refuses it, or if another site of the server starts answering differently.
-nginx_site() {
-  local domain=$1 port=$2
-  [[ $domain =~ ^[a-zA-Z0-9.-]+$ ]] || { echo "not a domain: $domain" >&2; exit 1; }
-  sed -e "s/__DOMAIN__/$domain/g" -e "s/__PORT__/$port/g" -e "s/__ZONE__/fluxsim_$port/g" "$here/nginx.conf.template" |
-    on_host "mkdir -p '$ROOT/$APP' && cat > '$ROOT/$APP/$domain.nginx'"
-  on_host "DOMAIN='$domain' SITE='$ROOT/$APP/$domain.nginx' bash -s" <<'REMOTE'
-set -euo pipefail
-AV=/etc/nginx/sites-available/$DOMAIN
-EN=/etc/nginx/sites-enabled/$DOMAIN
-others() {
-  awk '$1 == "server_name" { for (i = 2; i <= NF; i++) { sub(";", "", $i); if ($i != "_") print $i } }' \
-    /etc/nginx/sites-enabled/* | grep -vx "$DOMAIN" | sort -u
-}
-codes() { for site in $(others); do printf '%s=%s ' "$site" "$(curl -s -m 10 -o /dev/null -w '%{http_code}' "https://$site/")"; done; }
-reload() { nginx -t >/dev/null 2>&1 && systemctl reload nginx; }
-BEFORE=$(codes)
-
-rm -f "$SITE.bak"
-if [ -f "$AV" ]; then cp "$AV" "$SITE.bak"; fi
-restore() {
-  if [ -f "$SITE.bak" ]; then cp "$SITE.bak" "$AV"; else rm -f "$AV" "$EN"; fi
-  reload
-}
-[ -L "$EN" ] || ln -s "$AV" "$EN"
-
-if [ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
-  # The challenge is answered over plain http before there is a certificate to serve https with.
-  printf 'server {\n  listen 80;\n  listen [::]:80;\n  server_name %s;\n  location ^~ /.well-known/acme-challenge/ {\n    root /var/www/letsencrypt;\n  }\n}\n' "$DOMAIN" >"$AV"
-  reload || { echo "nginx refused the challenge site"; restore; exit 1; }
-  certbot certonly --webroot -w /var/www/letsencrypt -d "$DOMAIN" --non-interactive --agree-tos || { restore; exit 1; }
-fi
-
-cp "$SITE" "$AV"
-nginx -t || { echo "nginx refused the site"; restore; exit 1; }
-systemctl reload nginx
-sleep 1
-AFTER=$(codes)
-if [ "$BEFORE" != "$AFTER" ]; then
-  echo "another site changed, putting nginx back:"
-  echo "  before: $BEFORE"
-  echo "  after:  $AFTER"
-  restore
-  exit 1
-fi
-echo "nginx serves $DOMAIN; the other sites answer as before"
-REMOTE
-}
-
 case ${1:-} in
   up) up "${@:2}" ;;
-  nginx)
-    spec '.compose[] | [.domains, .ports] | transpose[] | select(.[0] != "") | "\(.[0]) \(.[1])"' |
-      while read -r domain port; do
-        step "nginx for $domain"
-        nginx_site "$domain" "$port" </dev/null
-      done
-    ;;
   status) status ;;
   down) down ;;
   destroy) destroy ;;
-  *) sed -n '2,18p' "$0"; exit 2 ;;
 esac

@@ -1,34 +1,19 @@
 {
   "version": 8,
-  "name": "rattleexplorer",
-  "description": "A Flux explorer with its own node: fluxd-rattle keeps the index, the web server shows it.",
+  "name": "explore",
+  "description": "Flux Explorer: blocks, FluxNodes, apps and addresses, read from a fluxd-rattle node of its own.",
   "compose": [
     {
-      "name": "daemon",
-      "description": "fluxd-rattle with the explorer index. Every instance syncs the chain itself.",
-      "repotag": "ghcr.io/sikbik/fluxd-rattle:latest",
-      "ports": [],
-      "containerPorts": [],
-      "domains": [],
-      "environmentParameters": ["FLUXD_INDEX=on", "FLUXD_RPC=off"],
-      "commands": [],
-      "containerData": "/data",
-      "cpu": 1.5,
-      "ram": 2000,
-      "hdd": 50,
-      "repoauth": ""
-    },
-    {
       "name": "explorer",
-      "description": "The website and its server, which asks the daemon beside it.",
+      "description": "The website and its server, which asks the node beside it.",
       "repotag": "ghcr.io/sikbik/flux-explorer:latest",
-      "ports": [31280],
+      "ports": [31612],
       "containerPorts": [8080],
-      "domains": ["explorer.stache.beer"],
+      "domains": [""],
       "environmentParameters": [
-        "EXPLORER_API=fluxdaemon_rattleexplorer:8124",
+        "EXPLORER_API=fluxdaemon_explore:8124",
         "EXPLORER_PRICES=https://fluxprice.example.org/v1",
-        "EXPLORER_PUBLIC_URL=https://explorer.stache.beer"
+        "EXPLORER_PUBLIC_URL=https://explore.app.runonflux.io"
       ],
       "commands": [],
       "containerData": "/tmp",
@@ -36,13 +21,28 @@
       "ram": 100,
       "hdd": 1,
       "repoauth": ""
+    },
+    {
+      "name": "daemon",
+      "description": "fluxd-rattle, a Flux archive node with the explorer index. Every instance syncs the chain itself.",
+      "repotag": "ghcr.io/sikbik/fluxd-rattle:latest",
+      "ports": [],
+      "containerPorts": [],
+      "domains": [],
+      "environmentParameters": ["FLUXD_INDEX=on", "FLUXD_RPC=off"],
+      "commands": [],
+      "containerData": "/data",
+      "cpu": 1.7,
+      "ram": 1500,
+      "hdd": 49,
+      "repoauth": ""
     }
   ],
   "instances": 2,
   "contacts": [],
   "geolocation": [],
-  "nodes": [],
   "expire": 88000,
+  "nodes": [],
   "staticip": false,
   "enterprise": ""
 }
