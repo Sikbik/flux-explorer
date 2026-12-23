@@ -34,7 +34,8 @@ the same container names, private network, CPU, memory and disk limits, volumes 
 with a certificate stands in for Flux's load balancer.
 
 ```sh
-deploy/build.sh ghcr.io/sikbik/flux-explorer:latest   # and the daemon's image, see its usage guide
+deploy/build.sh ghcr.io/sikbik/flux-explorer:latest
+docker pull ghcr.io/sikbik/fluxd-rattle:latest         # or a build of your own, see its usage guide
 deploy/flux/simulate.sh up                             # FLUX_SIM_HOST names the server
 deploy/flux/simulate.sh nginx                          # a certificate and site for each domain in the spec
 deploy/flux/simulate.sh status
@@ -64,7 +65,8 @@ up. `FLUX_SIM_DIRECT_IO=off` opens the volumes just as FluxOS does.
 
 ## Before deploying it on Flux
 
-1. Push both images to a public registry, under the names that the spec gives.
+1. Push the explorer's image to a public registry, under the name that the spec gives. The daemon's is
+   public already.
 2. Point the domain at the app with a CNAME to `<app name>.app.runonflux.io`, and put the domain in
    `domains` and `EXPLORER_PUBLIC_URL`.
 3. Expect every new instance to sync the chain from genesis before it can show all of it. On two fast
