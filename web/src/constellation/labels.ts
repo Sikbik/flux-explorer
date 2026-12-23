@@ -27,6 +27,8 @@ interface Shown {
   alpha: number;
   wanted: boolean;
   side: Side;
+  /** the side that points outward lay beyond the edge of the view, so this one is only for the time being */
+  pushed: boolean;
   text: Text;
 }
 
@@ -223,6 +225,7 @@ export class Labels {
     candidates.sort((a, b) => b.rank - a.rank);
 
     for (const label of this.shown.values()) label.wanted = false;
+    const within = (box: Rect) => box.x0 >= 6 && box.x1 <= camera.width - 6;
     const taken = new Grid();
     for (const rect of covered) taken.add(rect);
     for (const { box } of orbitNames(scene, camera)) taken.add(box);
@@ -246,9 +249,11 @@ export class Labels {
       };
       const known = this.shown.get(id);
       const outward: Side = kindIsAxial(actor) ? "below" : OUTWARD[down ? 1 : 0][star.side < 0 ? 0 : 1];
-      // Stay on the side it is on, so labels do not hop around. Those of the centre are tried in two rounds.
+      // Stay on the side it is on, so labels do not hop around; but not on one it was pushed to by the edge of the
+      // view, as happens while the view is still coming to rest. Those of the centre are tried in two rounds.
+      const kept = known?.pushed ? undefined : known?.side;
       const rounds: readonly (readonly Side[])[] =
-        star.hop === 0 ? CENTRE[down ? 1 : 0] : [known ? [known.side, ...PLACES[outward]] : PLACES[outward]];
+        star.hop === 0 ? CENTRE[down ? 1 : 0] : [kept ? [kept, ...PLACES[outward]] : PLACES[outward]];
       const matters = rank >= IMPORTANT || among(letter) < LARGEST;
       const sideFor = ({ width, height }: Text): Side | null => {
         for (const sides of rounds) {
@@ -256,11 +261,11 @@ export class Labels {
           let least = Number.POSITIVE_INFINITY;
           for (const at of sides) {
             const box = boxOf(at, c.x, c.y, c.r, width, height);
-            if (box.x0 < 6 || box.x1 > camera.width - 6 || taken.touches(box)) continue;
+            if (!within(box) || taken.touches(box)) continue;
             const hidden = discs.covers(box, c.disc);
             // The names that matter most may lie over lesser stars when there is no clear place, but over as little
             // of them as possible. Moving there has to be worth it.
-            const cost = at === known?.side ? hidden * 0.7 : hidden;
+            const cost = at === kept ? hidden * 0.7 : hidden;
             if (cost < least && (hidden === 0 || matters)) {
               side = at;
               least = cost;
@@ -285,8 +290,10 @@ export class Labels {
       const box = boxOf(side, c.x, c.y, c.r, text.width, text.height);
       taken.add({ x0: box.x0 - 5, y0: box.y0 - 2, x1: box.x1 + 5, y1: box.y1 + 2 });
       count++;
-      if (known) Object.assign(known, { wanted: true, side, text });
-      else this.shown.set(id, { alpha: 0, wanted: true, side, text });
+      const first = PLACES[outward][0]!;
+      const pushed = star.hop > 0 && side !== first && !within(boxOf(first, c.x, c.y, c.r, text.width, text.height));
+      if (known) Object.assign(known, { wanted: true, side, pushed, text });
+      else this.shown.set(id, { alpha: 0, wanted: true, side, pushed, text });
     }
   }
 

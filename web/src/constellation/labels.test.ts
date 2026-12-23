@@ -24,12 +24,14 @@ interface Circumstances {
   taken?: Rect[];
   /** the data source knows with how many others everybody deals */
   graphs?: boolean;
+  /** draw first with this one at the edge of the view, where it can be while the view is still coming to rest */
+  cramped?: string;
 }
 
 /** The names a map shows, in order of importance, with the room each of them and its star take. */
 async function namesOn(
   payments: Payment[],
-  { operators = [], selected, width = 1000, height = 700, limit = 64, taken = [], graphs }: Circumstances = {},
+  { operators = [], selected, width = 1000, height = 700, limit = 64, taken = [], graphs, cramped }: Circumstances = {},
 ) {
   const source = sourceOf(payments, { adds: true, graphs });
   const axis = width < height ? "y" : "x";
@@ -64,7 +66,16 @@ async function namesOn(
       });
     },
   } as unknown as CanvasRenderingContext2D;
-  new Labels(palette).draw(ctx, { scene, camera, dt: 0, limit, taken, announcements: [], instantly: true });
+  const labels = new Labels(palette);
+  const draw = () => labels.draw(ctx, { scene, camera, dt: 0, limit, taken, announcements: [], instantly: true });
+  if (cramped) {
+    const rest = camera.x;
+    camera.x += (camera.toScreen(scene.stars.get(cramped)!).x - 20) / camera.zoom;
+    draw();
+    camera.x = rest;
+    names.length = 0;
+  }
+  draw();
   return names;
 }
 
@@ -134,6 +145,16 @@ describe("Labels", () => {
       [other]: `FluxOS app payments (${other.slice(0, 5)}…)`,
     });
     expect(namesakes([one, DEV_FUND_ADDRESS]).size).toBe(0);
+  });
+
+  it("do not stay on a side the edge of the view pushed them to", async () => {
+    const beside = async (circumstances: Circumstances) => {
+      const names = await namesOn([["payer", "A", 5]], circumstances);
+      const { box, star } = names.find(({ id }) => id === "payer")!;
+      return box.x1 <= star.x0 ? "left" : box.x0 >= star.x1 ? "right" : "above or below";
+    };
+    expect(await beside({})).toBe("left");
+    expect(await beside({ cramped: "payer" })).toBe("left");
   });
 
   it("leave out the amount where there is only room for a name", async () => {
