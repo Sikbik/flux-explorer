@@ -12,7 +12,6 @@
       "domains": [""],
       "environmentParameters": [
         "EXPLORER_API=fluxdaemon_explore:8124",
-        "EXPLORER_PRICES=https://fluxprice.example.org/v1",
         "EXPLORER_PUBLIC_URL=https://explore.app.runonflux.io"
       ],
       "commands": [],

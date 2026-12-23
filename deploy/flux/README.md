@@ -18,9 +18,10 @@ $1.99, still pays for 1.3 CPUs, 1000 MB and 45 GB.
 
 ## Deploy it
 
-1. **Name it.** App names are unique on Flux, so take another one than `explore`. It is in three places of the file:
-   `name`, `EXPLORER_API` (`fluxdaemon_<name>:8124`) and `EXPLORER_PUBLIC_URL`.
-2. **Register it** with the file, for example at [cloud.runonflux.com](https://cloud.runonflux.com). The owner is
+1. **Name it**, in a copy of the file. App names are unique on Flux, so take another one than `explore`. It is in
+   three places: `name`, `EXPLORER_API` (`fluxdaemon_<name>:8124`) and `EXPLORER_PUBLIC_URL`. Git ignores a copy that
+   is called `flux-spec.local.json`.
+2. **Register it** with your copy, for example at [cloud.runonflux.com](https://cloud.runonflux.com). The owner is
    your own Flux ID.
 3. **Open** `https://<name>.app.runonflux.io` a few minutes later. Until the first sync is done, the site says how
    far its node is.
@@ -37,7 +38,7 @@ start, and the site reads Flux's public APIs instead.
 | Variable | Component | |
 |---|---|---|
 | `EXPLORER_API` | explorer | The node on the private network: `flux<component>_<app>:8124` |
-| `EXPLORER_PRICES` | explorer | The service that the dollar figures come from |
+| `EXPLORER_PRICES` | explorer | Not in the file: a [price service](../../docs/DATA.md#prices), if you have one, for dollar figures |
 | `EXPLORER_PUBLIC_URL` | explorer | Where people reach the site, so that a shared link shows its picture |
 | `FLUXD_INDEX=on` | daemon | Keeps the index that addresses, transactions and statistics need |
 | `FLUXD_RPC=off` | daemon | Nothing here asks its JSON-RPC interface |
@@ -53,6 +54,7 @@ with the same container names, private network, limits, volumes and ports:
 ```sh
 export FLUX_SIM_HOST=root@test.example.org        # with Docker and systemd
 export FLUX_SIM_URL=https://test.example.org      # if a proxy with TLS stands in front of it
+export FLUX_SPEC=deploy/flux/flux-spec.local.json # your copy
 docker pull ghcr.io/sikbik/flux-explorer && docker pull ghcr.io/sikbik/fluxd-rattle
 deploy/flux/simulate.sh up
 deploy/flux/simulate.sh status
