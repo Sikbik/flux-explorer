@@ -12,6 +12,7 @@
       "domains": [""],
       "environmentParameters": [
         "EXPLORER_API=fluxdaemon_explore:8124",
+        "EXPLORER_OPEN=ready",
         "EXPLORER_PUBLIC_URL=https://explore.app.runonflux.io"
       ],
       "commands": [],

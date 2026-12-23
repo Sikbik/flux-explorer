@@ -40,7 +40,7 @@ pub struct Limits {
     pub silence_time: u64,
     /// For the whole answer of the API, with the wait for its turn.
     pub answer_time: u64,
-    /// The same for the question whether the API works at all.
+    /// The same for a client that asks whether the node is ready.
     pub ready_time: u64,
 
     /// Between two heartbeats of the event stream.
@@ -50,6 +50,11 @@ pub struct Limits {
     /// The first wait before the event stream is asked for again. Each failure doubles it.
     pub retry_least: u64,
     pub retry_most: u64,
+
+    /// Between two questions whether the node is ready, if the door depends on that.
+    pub ask_time: u64,
+    /// So many answers in a row have to say that it isn't before the door closes.
+    pub misses: usize,
 
     /// How long no client is accepted after Linux had no room for one.
     pub full_pause: u64,
@@ -69,7 +74,7 @@ impl Limits {
             drain_time: 2_000,
             connect_time: 3_000, silence_time: 15_000, answer_time: 60_000, ready_time: 5_000,
             beat_time: 15_000, feed_silence: 45_000, retry_least: 1_000, retry_most: 30_000,
-            full_pause: 500, stop_time: 8_000, tick: 250,
+            ask_time: 1_000, misses: 2, full_pause: 500, stop_time: 8_000, tick: 250,
         }
     }
 

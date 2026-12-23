@@ -59,6 +59,7 @@ flux_explorer --root web/dist
 | `--root FOLDER` | `EXPLORER_ROOT` | none, required | The built website |
 | `--listen IP:PORT` | `EXPLORER_LISTEN` | `0.0.0.0:8080` | Where to serve it |
 | `--api HOST:PORT` | `EXPLORER_API` | `127.0.0.1:8124` | The explorer API |
+| `--open always\|ready` | `EXPLORER_OPEN` | `always` | With `ready`, nobody can connect [while the node isn't ready](#several-instances) |
 | `--prices URL` | `EXPLORER_PRICES` | none | A [price service](../docs/DATA.md#prices) for browsers to ask |
 | `--public-url URL` | `EXPLORER_PUBLIC_URL` | none | Where people reach the site, for the picture of a shared link |
 
@@ -79,6 +80,29 @@ With fewer it takes fewer clients, and says so when it starts. It uses about 7 M
 the site, and more while it passes on answers of the API. The compressed answers that it keeps add up to 32 MiB,
 for which it needs about 40 MB, since memory comes in blocks of certain sizes.
 
+### Several instances
+
+A load balancer in front of several instances should send people only to those that have something to show. An
+instance is ready once the node behind its API has the whole chain and its index, and the server asks the API about
+that. There are two ways to tell the balancer:
+
+- `/readyz` answers `200` or `503`, for a balancer that can ask for a path.
+- With `--open ready` the server doesn't listen at all until its node is ready, for a balancer that only tries to
+  connect. That of [Flux](../deploy/flux/README.md) does no more for most apps.
+
+The server asks every second. If the node can't be reached or has no index twice in a row, the port closes again. Idle
+connections and event streams end, and the browsers come back through another instance. In the meantime a request that
+the lost node can't answer ends without a response instead of a `502`, and a balancer takes that as a reason to ask
+another instance: HAProxy with `retry-on empty-response`, which Flux sets, and nginx by default.
+
+A node that is only busy gets a minute for its answer. One that is some blocks behind stays in service, so a change of
+the network's rules that no node knows yet can't take all instances away at once.
+
+If no instance is ready, such as during the very first sync, nobody can reach the site with `--open ready`. With
+`always` everybody can, and the pages take their data from Flux's public APIs until the node is ready.
+
+### How it ends
+
 The program ends with status 2 if it can't use its settings, and with 1 if it can't start or fails. On
 `SIGTERM` or `SIGINT` it stops accepting clients, closes idle connections and event streams, and gives
 responses under way up to 8 seconds. A second signal ends it at once.
@@ -91,7 +115,7 @@ Only `GET` and `HEAD`. Every response has a `Content-Security-Policy`, `X-Conten
 | Path | Answer |
 |---|---|
 | `/healthz` | `200` while the process works |
-| `/readyz` | `200` if the API answers `/api/v1/status`, else `503` |
+| `/readyz` | `200` if the node behind the API has the whole chain and its index, else `503` |
 | `/api/v1/events` | The event stream, see below |
 | `/api/*` | What the API answers |
 | `/config.json` | `{"prices":"..."}`, the price service that the site asks, or `null` |

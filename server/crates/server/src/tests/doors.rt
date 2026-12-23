@@ -1,0 +1,204 @@
+#![dialect(Rust)]
+//! A door that depends on the node.
+
+use super::api::{Api, Version, nowhere};
+use super::streams::follow;
+use super::*;
+
+/// No other test listens at this address, so none can get the port of a door that is closed for now.
+const HERE: &str = "127.0.0.2:0";
+const OPEN: &str = "The site is open.";
+const CLOSED: &str = "The site is closed until it is.";
+
+/// Versions of the node: without its index, with it, and so busy that it needs a while for any answer.
+const SYNCING: u32 = 1;
+const READY: u32 = 2;
+const BUSY: u32 = 3;
+/// It isn't ready for one question, and is for the next.
+const FICKLE: u32 = 4;
+const FICKLE_BUT_READY: u32 = 5;
+
+/// It answers nothing but the question whether it is ready.
+#[unconfined]
+fn node(head: &str, version: &Version, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    if !head.starts_with("GET /api/v1/richlist?limit=1 HTTP/1.1\r\n") { return; }
+    let is_ready = match version.number {
+        SYNCING => false,
+        BUSY => {
+            version.wait_for_next();
+            true
+        }
+        FICKLE => {
+            version.follow_with(FICKLE_BUT_READY);
+            false
+        }
+        FICKLE_BUT_READY => {
+            version.follow_with(FICKLE);
+            true
+        }
+        _ => true,
+    };
+    let status = if is_ready { "200 OK" } else { "503 Service Unavailable" };
+    // The server doesn't wait for more than the head.
+    let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\n{{}}").as_bytes());
+}
+
+fn quick() -> Limits
+    panics_only_if { ⊤ }
+{
+    Limits { ask_time: 20, ..limits() }
+}
+
+/// A server beside a node of this version. If that one is ready, the door is open.
+#[unconfined]
+fn beside(version: u32, limits: Limits) -> (Api, Running)
+    panics_only_if { ⊤ }
+{
+    let api = Api::versioned(node);
+    api.set_version(version);
+    // Nobody listens at the first address.
+    let mut server = start_at(HERE, vec![nowhere(), api.address], true, limits);
+    if version == READY { server.until_logged(OPEN); }
+    (api, server)
+}
+
+#[unconfined]
+fn is_closed(server: &Running) -> bool
+    panics_only_if { ⊤ }
+{
+    matches!(TcpStream::connect(server.address), Err(error) if error.kind() == io::ErrorKind::ConnectionRefused)
+}
+
+#[test]
+#[unconfined]
+fn nobody_can_connect_until_the_node_is_ready()
+    panics_only_if { ⊤ }
+{
+    let (api, mut server) = beside(SYNCING, quick());
+    eventually!(api.count_done() >= 5);
+    assert!(is_closed(&server));
+    api.set_version(READY);
+    server.until_logged(OPEN);
+    assert_eq!(server.get("/", "").text(), "<!doctype html>page");
+    assert_eq!(server.get("/readyz", "").status, 200);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn the_door_closes_when_the_node_is_lost_and_opens_again()
+    panics_only_if { ⊤ }
+{
+    let (api, mut server) = beside(READY, quick());
+    let (mut idle, mut busy, mut follower) = (server.connect(), server.connect(), follow(&server));
+    idle.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(idle.reply().text(), "<svg/>");
+    busy.send(b"GET /assets/app-1.js HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(busy.head().status, 200);
+
+    api.set_version(SYNCING);
+    server.until_logged(CLOSED);
+    assert!(is_closed(&server) && idle.has_ended() && follower.has_ended());
+    // Whoever was in the middle of a response gets all of it.
+    while busy.unread.len() < SCRIPT { assert!(busy.read()); }
+    busy.unread.clear();
+    assert!(busy.has_ended());
+
+    api.set_version(READY);
+    server.until_logged(OPEN);
+    assert_eq!(server.get("/favicon.svg", "").status, 200);
+    server.end();
+}
+
+#[test]
+#[unconfined]
+fn one_miss_closes_nothing()
+    panics_only_if { ⊤ }
+{
+    let (api, server) = beside(READY, quick());
+    api.set_version(FICKLE);
+    let count = api.count_done();
+    eventually!(api.count_done() >= count + 20);
+    assert_eq!(server.get("/favicon.svg", "").status, 200);
+    assert!(!server.end().contains(CLOSED));
+}
+
+#[test]
+#[unconfined]
+fn a_busy_node_is_not_a_lost_one()
+    panics_only_if { ⊤ }
+{
+    let (api, server) = beside(READY, quick());
+    api.set_version(BUSY);
+    let count = api.count_done();
+    // Time enough for many questions.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(api.count_done() <= count + 1);
+    assert_eq!(server.get("/favicon.svg", "").status, 200);
+    api.set_version(READY);
+    assert!(!server.end().contains(CLOSED));
+}
+
+#[test]
+#[unconfined]
+fn a_node_that_never_answers_is_lost()
+    panics_only_if { ⊤ }
+{
+    let (api, mut server) = beside(READY, Limits { answer_time: 50, ..quick() });
+    api.set_version(BUSY);
+    server.until_logged(CLOSED);
+    assert!(is_closed(&server));
+    server.end();
+    api.set_version(READY);
+}
+
+/// So the load balancer asks another instance, instead of telling the client about an error.
+#[test]
+#[unconfined]
+fn a_request_that_the_node_cannot_answer_ends_without_a_response()
+    panics_only_if { ⊤ }
+{
+    let (_api, server) = beside(READY, quick());
+    let mut client = server.connect();
+    client.send(b"GET /favicon.svg HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert_eq!(client.reply().text(), "<svg/>");
+    client.send(b"GET /api/v1/status HTTP/1.1\r\nHost: a\r\n\r\n");
+    assert!(client.has_ended());
+    let log = server.end();
+    assert!(log.contains(" GET /api/v1/status 502 0 ") && !log.contains(CLOSED));
+}
+
+#[test]
+#[unconfined]
+fn a_door_stays_closed_without_a_node()
+    panics_only_if { ⊤ }
+{
+    for api in [vec![nowhere()], Vec::new()] {
+        let server = start_at(HERE, api, true, quick());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(is_closed(&server));
+        let log = server.end();
+        assert!(!log.contains(OPEN) && !log.contains(CLOSED));
+    }
+}
+
+#[unconfined]
+fn without_an_index(_head: &str, stream: &mut TcpStream)
+    panics_only_if { ⊤ }
+{
+    let _ = stream.write_all(b"HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\n\r\n");
+}
+
+#[test]
+#[unconfined]
+fn a_node_that_makes_no_index_counts_as_ready()
+    panics_only_if { ⊤ }
+{
+    let api = Api::start(without_an_index);
+    let mut server = start_at(HERE, vec![api.address], true, quick());
+    server.until_logged(OPEN);
+    assert_eq!(server.get("/readyz", "").status, 200);
+    server.end();
+}

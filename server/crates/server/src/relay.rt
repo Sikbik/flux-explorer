@@ -7,6 +7,7 @@
 //! other call fails, the client asks again, and this time it gets the answer by itself.
 
 use crate::client::{Client, Errand, Manner, NEVER, Payload, Purpose, State, Terms, Wish};
+use crate::doorkeeper::{QUESTION, is_ready};
 use crate::pack::shared_tag;
 use crate::reply::{self, Problem};
 use crate::Server;
@@ -87,12 +88,10 @@ impl<'a> Server<'a> {
         self.ask(client.name, Errand::new(Purpose::Relay, manner, wish))
     }
 
-    /// Asks the API for something small, only to learn whether it works.
+    /// Asks the API for something small, only to learn whether its node is ready.
     #[unconfined]
     pub(crate) fn probe(&mut self, client: &Client<'a>, manner: Manner) -> State<'a> {
-        let wish = Wish {
-            target: b"/api/v1/status".to_vec(), condition: None, takes_brotli: false, takes_gzip: false,
-        };
+        let wish = Wish { target: QUESTION.to_vec(), condition: None, takes_brotli: false, takes_gzip: false };
         self.ask(client.name, Errand::new(Purpose::Probe, manner, wish))
     }
 
@@ -113,8 +112,19 @@ impl<'a> Server<'a> {
                 errand.call = Some(name);
                 State::Waiting(errand)
             }
-            Err(trouble) => errand.purpose.problem(problem_of(trouble)).reply(errand.manner, self.time),
+            Err(trouble) => self.without_answer(&errand, problem_of(trouble)),
         }
+    }
+
+    /// What a client gets if the API has no answer for it. With a door that depends on the node
+    /// there are other instances, and the load balancer asks one of them if this connection ends
+    /// without a response.
+    fn without_answer(&self, errand: &Errand, problem: Problem) -> State<'a> {
+        let is_lost = matches!(problem, Problem::Unreachable | Problem::BadAnswer);
+        if is_lost && errand.purpose == Purpose::Relay && self.keeper.is_some() {
+            return State::Leaving(problem.status());
+        }
+        errand.purpose.problem(problem).reply(errand.manner, self.time)
     }
 
     /// The request to the API. If the server has a version of the answer for this client, or
@@ -422,7 +432,7 @@ impl<'a> Server<'a> {
     /// Tells a waiting client what went wrong.
     fn settle(&mut self, client: &mut Client<'a>, problem: Problem) {
         let State::Waiting(errand) = &client.state else { return };
-        let state = errand.purpose.problem(problem).reply(errand.manner, self.time);
+        let state = self.without_answer(errand, problem);
         self.enter(client, state);
     }
 
@@ -433,7 +443,7 @@ impl<'a> Server<'a> {
             State::Waiting(errand) => {
                 let state = match call.answer() {
                     Some(answer) => self.response(client.name, errand, &answer, body),
-                    None => errand.purpose.problem(Problem::BadAnswer).reply(errand.manner, self.time),
+                    None => self.without_answer(&errand, Problem::BadAnswer),
                 };
                 self.go_over(client, state);
             }
@@ -445,7 +455,7 @@ impl<'a> Server<'a> {
     #[unconfined]
     fn response(&mut self, asker: u64, errand: Errand, answer: &Answer<'_>, body: Vec<u8>) -> State<'a> {
         if errand.purpose == Purpose::Probe {
-            if answer.status < 200 || answer.status > 299 { return Problem::NotReady.reply(errand.manner, self.time); }
+            if !is_ready(answer.status) { return Problem::NotReady.reply(errand.manner, self.time); }
             return reply::text(b"ready\n", errand.manner, self.time);
         }
         if answer.status == 304 { return self.unchanged(asker, errand, answer); }
@@ -514,7 +524,7 @@ impl<'a> Server<'a> {
             if fetch.call.is_connected() {
                 self.finish_call(fetch, Some(Problem::Late));
             } else {
-                self.try_next(fetch, Problem::Late);
+                self.try_next(fetch, Problem::Unreachable);
             }
         }
     }

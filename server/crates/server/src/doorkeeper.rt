@@ -1,0 +1,160 @@
+//! Opens and closes the door with the node, if the settings ask for that.
+//!
+//! Behind a load balancer there are several of these servers, each with a node of its own. One
+//! whose node still syncs has little to show, so its clients should go to another. How the
+//! balancer finds out isn't up to this server, and some do no more than try to connect, as
+//! those of Flux do. So nobody can connect while the node isn't ready.
+//!
+//! A node that is behind by some blocks is ready all the same. If a change of the network's
+//! rules leaves all of them behind at once, people can still see what there was before.
+
+use crate::{DOOR, NODE, Server};
+use ascii::{Value, Word};
+use call::{Call, Order, Trouble, Went};
+use sockets::{Interest, Listener};
+use std::io;
+use std::net::SocketAddr;
+
+/// A small question that only a node with the whole chain and its index can answer.
+pub(crate) const QUESTION: &[u8] = b"/api/v1/richlist?limit=1";
+/// The answer is much shorter.
+const MAX_ANSWER: usize = 65_536;
+
+/// Whether this status of the answer means that the node is ready. One that doesn't make an
+/// index says `501`, and will never be readier.
+#[total]
+pub(crate) fn is_ready(status: u16) -> bool { status == 200 || status == 501 }
+
+/// Asks the node again and again whether it is ready.
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+pub(crate) struct Doorkeeper {
+    /// Where the door is.
+    address: SocketAddr,
+    stage: Stage,
+    /// How many addresses of the API can't be reached. The next one is the one to ask.
+    attempt: usize,
+    /// How many answers in a row said that the node isn't ready.
+    misses: usize,
+}
+
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+enum Stage {
+    /// The next question comes at this time.
+    Resting(u64),
+    Asking(Question),
+    /// Whether the node is ready. Nothing has come of it yet.
+    Answered(bool),
+}
+
+#[derive(Drop)]
+#[partial]
+#[never_panics]
+struct Question {
+    call: Call,
+    told: Interest,
+    /// When something has to have happened.
+    until: u64,
+}
+
+impl Doorkeeper {
+    #[total]
+    pub fn new(address: SocketAddr) -> Doorkeeper {
+        Doorkeeper { address, stage: Stage::Resting(0), attempt: 0, misses: 0 }
+    }
+
+    /// Asks at the next address, as soon as it can.
+    #[unconfined]
+    fn pass_over(&mut self) {
+        self.attempt = self.attempt.saturating_add(1);
+        self.stage = Stage::Resting(0);
+    }
+}
+
+impl<'a> Server<'a> {
+    /// Asks the node when it is time to, and does what follows from its answer.
+    #[unconfined]
+    pub(crate) fn check_door(&mut self) -> io::Result<()> {
+        let Some(mut keeper) = self.keeper.take() else { return Ok(()) };
+        if let Stage::Asking(question) = &keeper.stage {
+            if self.now >= question.until {
+                if question.call.is_connected() { keeper.stage = Stage::Answered(false); } else { keeper.pass_over(); }
+            }
+        }
+        if let Stage::Resting(until) = keeper.stage {
+            if self.now >= until { self.ask_node(&mut keeper); }
+        }
+        if let Stage::Answered(is_ready) = keeper.stage { self.decide(&mut keeper, is_ready)?; }
+        self.keeper = Some(keeper);
+        Ok(())
+    }
+
+    /// Asks at the first address that doesn't refuse at once. If there is none, that is the answer.
+    #[unconfined]
+    fn ask_node(&mut self, keeper: &mut Doorkeeper) {
+        let order = Order {
+            target: Word::fixed(QUESTION), host: self.host, accept: Value::fixed(b"application/json"),
+            takes_brotli: false, takes_gzip: false, if_none_match: None,
+        };
+        while let Some(address) = self.directory.address(keeper.attempt) {
+            if let Ok(call) = Call::start(address, order.text()) {
+                let told = call.interest();
+                if self.poller.add(call.socket(), NODE, told).is_ok() {
+                    let until = self.now.saturating_add(self.limits.connect_time);
+                    keeper.stage = Stage::Asking(Question { call, told, until });
+                    return;
+                }
+            }
+            keeper.attempt = keeper.attempt.saturating_add(1);
+        }
+        keeper.stage = Stage::Answered(false);
+    }
+
+    /// Goes on with the question. Only the status of its answer counts.
+    #[unconfined]
+    pub(crate) fn turn_question(&mut self) {
+        let Some(keeper) = &mut self.keeper else { return };
+        let Stage::Asking(question) = &mut keeper.stage else { return };
+        let went = question.call.advance(&mut self.buffer, &mut Vec::new(), MAX_ANSWER);
+        let status = question.call.answer().map(|answer| answer.status);
+        if status.is_none() && went == Went::On {
+            // A node that was reached may have much to do before it can answer.
+            if question.call.is_connected() { question.until = self.now.saturating_add(self.limits.answer_time); }
+            let wanted = question.call.interest();
+            if wanted == question.told || self.poller.change(question.call.socket(), NODE, wanted).is_ok() {
+                question.told = wanted;
+                return;
+            }
+        }
+        match status {
+            Some(status) => keeper.stage = Stage::Answered(is_ready(status)),
+            None if went == Went::Wrong(Trouble::Unreachable) => keeper.pass_over(),
+            None => keeper.stage = Stage::Answered(false),
+        }
+    }
+
+    /// Opens the door for a node that is ready, and closes it when one isn't any more.
+    #[unconfined]
+    fn decide(&mut self, keeper: &mut Doorkeeper, is_ready: bool) -> io::Result<()> {
+        keeper.stage = Stage::Resting(self.now.saturating_add(self.limits.ask_time));
+        if !is_ready {
+            keeper.attempt = 0;
+            keeper.misses = keeper.misses.saturating_add(1);
+            if self.door.is_some() && keeper.misses >= self.limits.misses {
+                self.journal.notice(self.time, b"The node isn't ready any more. The site is closed until it is.");
+                self.close_door();
+            }
+            return Ok(());
+        }
+        keeper.misses = 0;
+        if self.door.is_some() { return Ok(()); }
+        let listener = Listener::bind(keeper.address)?;
+        self.poller.add_listener(&listener, DOOR)?;
+        self.door = Some(listener);
+        self.journal.notice(self.time, b"The node is ready. The site is open.");
+        Ok(())
+    }
+}

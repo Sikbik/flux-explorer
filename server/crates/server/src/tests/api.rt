@@ -32,6 +32,14 @@ impl Version {
     {
         eventually!(*self.current.lock().unwrap() != self.number);
     }
+
+    /// The next request finds this one.
+    #[unconfined]
+    pub fn follow_with(&self, number: u32)
+        panics_only_if { ⊤ }
+    {
+        *self.current.lock().unwrap() = number;
+    }
 }
 
 /// What it says to a request.

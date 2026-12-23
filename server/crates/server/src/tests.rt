@@ -14,6 +14,7 @@ macro_rules! eventually {
 }
 
 mod api;
+mod doors;
 mod files;
 mod packed;
 mod relays;
@@ -64,14 +65,22 @@ struct Running {
 fn start(api: Vec<SocketAddr>, limits: Limits) -> Running
     panics_only_if { ⊤ }
 {
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    start_at("127.0.0.1:0", api, false, limits)
+}
+
+/// Starts one at this address, whose door may depend on the node.
+#[unconfined]
+fn start_at(address: &str, api: Vec<SocketAddr>, waits: bool, limits: Limits) -> Running
+    panics_only_if { ⊤ }
+{
+    let listener = Listener::bind(address.parse().unwrap()).unwrap();
     let address = listener.address().unwrap();
     let (stop, stopped) = UnixStream::pair().unwrap();
     let (log, output) = UnixStream::pair().unwrap();
     let thread = std::thread::spawn(move || panics_only_if { ⊤ } {
         let (site, directory) = (site(), Directory::new(api));
         let parts = Parts {
-            site: &site, directory: &directory, host: Word::new(b"api:1").unwrap(), listener,
+            site: &site, directory: &directory, host: Word::new(b"api:1").unwrap(), listener, waits,
             prices: Value::new(b"https://prices.example"), config: b"{\"prices\":\"https://prices.example/v1\"}",
             output: output.as_raw_fd(), limits,
         };

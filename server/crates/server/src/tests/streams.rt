@@ -8,7 +8,7 @@ const FOLLOW: &[u8] = b"GET /api/v1/events HTTP/1.1\r\nHost: a\r\nAccept: text/e
 
 /// Starts to follow, up to the end of the greeting.
 #[unconfined]
-fn follow(server: &Running) -> Connection
+pub(super) fn follow(server: &Running) -> Connection
     panics_only_if { ⊤ }
 {
     let mut client = server.connect();

@@ -154,14 +154,14 @@ fn the_next_address_is_tried()
 
 #[test]
 #[unconfined]
-fn ready_means_that_the_api_answers()
+fn ready_means_that_the_node_can_answer()
     panics_only_if { ⊤ }
 {
     let api = Api::start(echo);
     let server = start(vec![api.address], limits());
     let ready = server.get("/readyz", "");
     assert!(ready.status == 200 && ready.text() == "ready\n");
-    assert!(api.asked()[0].starts_with("GET /api/v1/status HTTP/1.1\r\n"));
+    assert!(api.asked()[0].starts_with("GET /api/v1/richlist?limit=1 HTTP/1.1\r\n"));
     server.end();
 
     let api = Api::start(variously);

@@ -9,6 +9,7 @@
 //! - `relay` asks the API on behalf of the clients.
 //! - `pack` lets a second thread pack the API's answers with gzip, and keeps them.
 //! - `feed` follows the event stream of the API, once for all clients.
+//! - `doorkeeper` lets nobody in while the node isn't ready, if the settings say so.
 //!
 //! Nothing here can panic, which the proof checks. A connection that is taken out of
 //! its place and not put back is closed, so a mistake in the logic would cost that
@@ -17,6 +18,7 @@
 #![never_panics]
 
 mod client;
+mod doorkeeper;
 mod feed;
 mod limits;
 mod pack;
@@ -29,6 +31,7 @@ pub use limits::Limits;
 use ascii::{Value, Word};
 use client::{Client, NEVER, State};
 use directory::Directory;
+use doorkeeper::Doorkeeper;
 use events::Hub;
 use feed::Feed;
 use journal::Journal;
@@ -43,10 +46,12 @@ use std::io;
 use std::os::linux;
 use std::time::{Instant, UNIX_EPOCH};
 
-// The kinds of names. The listener, the stop signal and the press have fixed names of the first kind.
+// The kinds of names. The first kind has fixed names: for the listener, the stop signal, the press and
+// the question whether the node is ready.
 const DOOR: u64 = 0;
 const STOP: u64 = KINDS;
 const PRESS: u64 = 2 * KINDS;
+const NODE: u64 = 3 * KINDS;
 const CLIENT: u64 = 1;
 const CALL: u64 = 2;
 const FEED: u64 = 3;
@@ -69,6 +74,8 @@ pub struct Parts<'a> {
     /// What `/config.json` says.
     pub config: &'a [u8],
     pub listener: Listener,
+    /// Whether nobody can connect while the node behind the API isn't ready.
+    pub waits: bool,
     /// Where the log goes. Its owner keeps it open.
     pub output: i32,
     pub limits: Limits,
@@ -86,9 +93,12 @@ pub struct Server<'a> {
     limits: Limits,
 
     poller: Poller,
+    /// Closed without one, so nobody can connect.
     door: Option<Listener>,
-    /// When clients are accepted again, if they aren't now.
+    /// When clients are accepted again, if they aren't now. Until then they wait at the door.
     door_opens: Option<u64>,
+    /// Who opens and closes the door, if it isn't always open.
+    keeper: Option<Doorkeeper>,
 
     names: Names,
     clients: Vec<Option<Client<'a>>>,
@@ -124,16 +134,22 @@ pub struct Server<'a> {
 impl<'a> Server<'a> {
     #[unconfined]
     pub fn new(parts: Parts<'a>) -> io::Result<Server<'a>> {
-        let Parts { site, directory, host, prices, config, listener, output, limits } = parts;
+        let Parts { site, directory, host, prices, config, listener, waits, output, limits } = parts;
         let poller = Poller::new()?;
-        poller.add_listener(&listener, DOOR)?;
+        // The listener has shown that the address can be used, even if it closes for now.
+        let (door, keeper) = if waits {
+            (None, Some(Doorkeeper::new(listener.address()?)))
+        } else {
+            poller.add_listener(&listener, DOOR)?;
+            (Some(listener), None)
+        };
         let press = Press::start()?;
         poller.add_descriptor(press.descriptor(), PRESS)?;
         let (mut clients, mut calls) = (Vec::new(), Vec::new());
         for _ in 0..limits.clients { clients.push(None); }
         for _ in 0..limits.calls { calls.push(None); }
         let mut server = Server {
-            site, directory, host, prices, config, limits, poller, door: Some(listener), door_opens: None,
+            site, directory, host, prices, config, limits, poller, door, door_opens: None, keeper,
             names: Names::new(limits.clients, CLIENT), clients,
             call_names: Names::new(limits.calls, CALL), calls, has_queue: false, held: 0,
             press, jobs: Vec::new(), last_job: 0, shelf: Shelf::new(limits.shelf),
@@ -157,7 +173,7 @@ impl<'a> Server<'a> {
             for index in 0..count {
                 if let Some(event) = self.poller.event(index) { self.take_event(event, stop); }
             }
-            self.tick();
+            self.tick()?;
             self.begin_queued();
             self.journal.write(0);
         }
@@ -197,19 +213,21 @@ impl<'a> Server<'a> {
                 self.stop(stop);
             } else if event.token == PRESS {
                 self.take_packed();
+            } else if event.token == NODE {
+                self.turn_question();
             },
         }
     }
 
     /// What has to happen at its time, even if no connection is ready.
     #[unconfined]
-    fn tick(&mut self) {
+    fn tick(&mut self) -> io::Result<()> {
         if self.now >= self.beat_at {
             self.beat_at = self.now.saturating_add(self.limits.beat_time);
             self.hub.beat();
             self.wake_followers();
         }
-        if self.now < self.tick_at { return; }
+        if self.now < self.tick_at { return Ok(()); }
         self.tick_at = self.now.saturating_add(self.limits.tick);
         let had_answers = self.held > 0;
         self.held = self.count_held();
@@ -221,6 +239,7 @@ impl<'a> Server<'a> {
         if let Some(time) = self.door_opens {
             if self.now >= time { self.set_door(None); }
         }
+        self.check_door()
     }
 
     /// Lets clients in, or keeps them waiting until some time.
@@ -295,8 +314,17 @@ impl<'a> Server<'a> {
         }
         self.stop_by = Some(self.now.saturating_add(self.limits.stop_time));
         self.journal.notice(self.time, b"Stopping.");
-        self.door = None;
+        self.keeper = None;
         self.end_feed();
+        self.close_door();
+    }
+
+    /// Lets nobody in any more. Whoever waits for nothing or follows the events has to leave,
+    /// and the others do so after their response.
+    #[unconfined]
+    fn close_door(&mut self) {
+        self.door = None;
+        self.door_opens = None;
         for place in 0..self.clients.len() {
             let is_done = match self.clients.get(place) {
                 Some(Some(client)) => client.is_following() || (client.is_idle() && client.is_empty()),

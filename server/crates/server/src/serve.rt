@@ -50,6 +50,7 @@ impl<'a> Server<'a> {
                 State::Sending(_) => self.send(&mut client),
                 State::Following(_) => self.follow(&mut client),
                 State::Draining => self.drain(&client),
+                State::Leaving(_) => Step::Over,
             };
             match step {
                 Step::On => {}
@@ -129,7 +130,7 @@ impl<'a> Server<'a> {
     #[unconfined]
     fn answer(&mut self, client: &mut Client<'a>, request: &Request<'_>) -> State<'a> {
         let manner = Manner {
-            is_head: request.method == Method::Head, closes: !request.keeps_alive || self.stop_by.is_some(),
+            is_head: request.method == Method::Head, closes: !request.keeps_alive || self.door.is_none(),
         };
         client.asked = Some(Asked::of(request.method, request.target, self.now));
         let Ok(path) = webpath::resolve(request.path) else {
@@ -234,6 +235,7 @@ impl<'a> Server<'a> {
             State::Draining => self.limits.drain_time,
             State::Reading if client.is_empty() => self.limits.idle_time,
             State::Reading => self.limits.head_time,
+            State::Leaving(_) => 0,
         };
         client.since = self.now;
         client.until = self.now.saturating_add(time);
@@ -255,7 +257,7 @@ impl<'a> Server<'a> {
                 Moved::End | Moved::Broken => Step::Over,
             };
         }
-        let closes = sending.closes || self.stop_by.is_some();
+        let closes = sending.closes || self.door.is_none();
         self.note(client);
         if closes {
             client.socket.finish();
@@ -386,6 +388,7 @@ impl<'a> Server<'a> {
         let (status, bytes) = match &client.state {
             State::Sending(sending) => (sending.status, sending.body_sent()),
             State::Following(it) => (200, it.total.saturating_sub(it.head as u64)),
+            State::Leaving(status) => (*status, 0),
             _ => (CLIENT_LEFT, 0),
         };
         self.journal.response(&Entry {

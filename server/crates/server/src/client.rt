@@ -48,6 +48,8 @@ pub(crate) enum State<'a> {
     /// Has got the last response. What still arrives is thrown away, so that Linux
     /// doesn't cut the connection before the client has read that response.
     Draining,
+    /// Its connection ends without a response, for which the log has this status.
+    Leaving(u16),
 }
 
 /// How a client wants its response, whatever that is.
@@ -98,7 +100,7 @@ pub(crate) struct Wish {
 pub(crate) enum Purpose {
     /// The client gets the answer.
     Relay,
-    /// The client only wants to know whether there is one.
+    /// The client only wants to know whether the node is ready.
     Probe,
 }
 
@@ -232,7 +234,7 @@ impl<'a> Client<'a> {
         if self.is_eager { return Interest::Both; }
         match &self.state {
             State::Reading | State::Draining => Interest::Read,
-            State::Waiting(_) | State::Packing(_) => Interest::Nothing,
+            State::Waiting(_) | State::Packing(_) | State::Leaving(_) => Interest::Nothing,
             State::Sending(_) => Interest::Write,
             State::Following(_) => Interest::of(true, self.until != NEVER),
         }

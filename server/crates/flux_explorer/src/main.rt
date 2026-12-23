@@ -40,8 +40,8 @@ fn main() -> u8 {
     while let Some(argument) = rest.next_bytes() { arguments.push(argument); }
     let variables = Given {
         listen: env::var_bytes(b"EXPLORER_LISTEN"), root: env::var_bytes(b"EXPLORER_ROOT"),
-        api: env::var_bytes(b"EXPLORER_API"), prices: env::var_bytes(b"EXPLORER_PRICES"),
-        public_url: env::var_bytes(b"EXPLORER_PUBLIC_URL"),
+        api: env::var_bytes(b"EXPLORER_API"), open: env::var_bytes(b"EXPLORER_OPEN"),
+        prices: env::var_bytes(b"EXPLORER_PRICES"), public_url: env::var_bytes(b"EXPLORER_PUBLIC_URL"),
     };
     let settings = match settings::read(arguments.as_slice(), variables) {
         Ok(Command::Serve(settings)) => settings,
@@ -134,6 +134,9 @@ fn serve(settings: Settings) -> Result<(), String> {
         "Serving {} files from {shown_root} on http://{address}{known_as}, with the API at \
          {shown_host}{shown_prices}.\n", site.len(),
     ));
+    if settings.waits {
+        say("Nobody can connect until the node there has the whole chain and its index. Its own log tells how far it is.\n");
+    }
     if limits.clients < usual.clients {
         say(&format!(
             "It takes {} clients at once instead of {}, since it may not open more files.\n", limits.clients,
@@ -141,7 +144,8 @@ fn serve(settings: Settings) -> Result<(), String> {
         ));
     }
     let parts = Parts {
-        site: &site, directory: &directory, host, prices, config: config.as_slice(), listener, output: OUTPUT, limits,
+        site: &site, directory: &directory, host, prices, config: config.as_slice(), listener, waits: settings.waits,
+        output: OUTPUT, limits,
     };
     let mut server = Server::new(parts).map_err(|error| format!("The server cannot start: {error}"))?;
     server.run(signals.as_raw_fd()).map_err(|error| format!("The server failed: {error}"))
