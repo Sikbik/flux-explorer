@@ -120,8 +120,17 @@ function paidOut(records: readonly ClaimRecord[], airdrops: readonly SnapshotCla
   ];
 }
 
+/** True when some of these went somewhere other than as FLUX to the address itself. */
+const elsewhere = (paid: readonly { address: string; asFlux: boolean }[], own: string) =>
+  paid.some((p) => p.address && !(p.asFlux && p.address === own));
+
 function History({ claims, own }: { claims: Paid[]; own: string }) {
   const list = useExpand(claims.length, FEW);
+  // A column that would say the same in every row is left out.
+  const destinations = elsewhere(
+    claims.map((c) => ({ address: c.to, asFlux: c.asFlux })),
+    own,
+  );
   const shown = claims.slice(0, list.shown);
   if (claims.length === 0) return null;
   return (
@@ -149,9 +158,11 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
               <th scope="col" className={cx(table.right, table.hideSm, s.colFee)}>
                 Fee
               </th>
-              <th scope="col" className={table.hideSm}>
-                Paid to
-              </th>
+              {destinations && (
+                <th scope="col" className={table.hideSm}>
+                  Paid to
+                </th>
+              )}
               <th scope="col">Transaction</th>
             </tr>
           </thead>
@@ -174,13 +185,15 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
                   <td className={cx(table.right, table.hideSm, s.colFee)}>
                     <Amount value={c.fee} decimals={2} unit={false} />
                   </td>
-                  <td className={table.hideSm}>
-                    {!c.to ? null : c.asFlux ? (
-                      <AsFlux to={c.to} own={own} />
-                    ) : (
-                      <Elsewhere value={c.to} href={chain.account(c.to)} />
-                    )}
-                  </td>
+                  {destinations && (
+                    <td className={table.hideSm}>
+                      {!c.to ? null : c.asFlux ? (
+                        <AsFlux to={c.to} own={own} />
+                      ) : (
+                        <Elsewhere value={c.to} href={chain.account(c.to)} />
+                      )}
+                    </td>
+                  )}
                   <td>
                     {!c.txid ? null : c.asFlux ? (
                       <Link to="/tx/$txid" params={{ txid: c.txid }} className="mono">
@@ -229,6 +242,12 @@ function ClaimsBody({
   const unread = balances.some((b) => b.isError);
   // Most addresses had no airdrop; a column of "None" would only be noise.
   const airdropped = claims.chains.some((c) => c.airdrop);
+  // Nor does a column of dashes, or one that says "here" on every row, when all of it was paid as FLUX.
+  const held = targets.length > 0;
+  const destinations = elsewhere(
+    claims.chains.flatMap((c) => c.paidTo),
+    address,
+  );
 
   return (
     <>
@@ -247,7 +266,11 @@ function ClaimsBody({
           {asFlux > 0n && (
             <dd className={s.claimHint}>
               {asFlux >= claims.claimed ? (
-                "All of it paid as FLUX, on this chain"
+                destinations ? (
+                  "All of it paid as FLUX, on this chain"
+                ) : (
+                  "All of it paid as FLUX, to this address"
+                )
               ) : (
                 <>
                   <Amount value={asFlux} decimals={2} /> paid as FLUX on this chain
@@ -256,7 +279,7 @@ function ClaimsBody({
             </dd>
           )}
         </div>
-        {targets.length > 0 && (
+        {held && (
           <div>
             <dt>Held there now</dt>
             <dd>
@@ -303,12 +326,16 @@ function ClaimsBody({
                   Airdrop
                 </th>
               )}
-              <th scope="col" className={table.hideSm}>
-                Paid to
-              </th>
-              <th scope="col" className={table.right}>
-                Held now
-              </th>
+              {destinations && (
+                <th scope="col" className={table.hideSm}>
+                  Paid to
+                </th>
+              )}
+              {held && (
+                <th scope="col" className={table.right}>
+                  Held now
+                </th>
+              )}
               <th scope="col" className={cx(table.right, table.hideSm, s.colFees)}>
                 Fees paid
               </th>
@@ -342,28 +369,32 @@ function ClaimsBody({
                     <Airdrop airdrop={c.airdrop} />
                   </td>
                 )}
-                <td className={table.hideSm}>
-                  {c.paidTo[0] ? (
-                    <>
-                      {c.paidTo[0].asFlux ? (
-                        <AsFlux to={c.paidTo[0].address} own={address} />
-                      ) : (
-                        <Elsewhere value={c.paidTo[0].address} href={chainOf(c.chain).account(c.paidTo[0].address)} />
-                      )}
-                      {c.paidTo.length > 1 && (
-                        <span className="muted" title={c.paidTo.map((d) => d.address).join("\n")}>
-                          {" "}
-                          +{c.paidTo.length - 1}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span className="muted">None</span>
-                  )}
-                </td>
-                <td className={table.right}>
-                  <Held balances={on(c.chain)} />
-                </td>
+                {destinations && (
+                  <td className={table.hideSm}>
+                    {c.paidTo[0] ? (
+                      <>
+                        {c.paidTo[0].asFlux ? (
+                          <AsFlux to={c.paidTo[0].address} own={address} />
+                        ) : (
+                          <Elsewhere value={c.paidTo[0].address} href={chainOf(c.chain).account(c.paidTo[0].address)} />
+                        )}
+                        {c.paidTo.length > 1 && (
+                          <span className="muted" title={c.paidTo.map((d) => d.address).join("\n")}>
+                            {" "}
+                            +{c.paidTo.length - 1}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="muted">None</span>
+                    )}
+                  </td>
+                )}
+                {held && (
+                  <td className={table.right}>
+                    <Held balances={on(c.chain)} />
+                  </td>
+                )}
                 <td className={cx(table.right, table.hideSm, s.colFees)}>
                   <Amount value={c.fees} decimals={2} unit={false} />
                 </td>

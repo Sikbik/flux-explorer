@@ -3,13 +3,19 @@ import { DatabaseZap } from "lucide-react";
 import { useStatus } from "@/app/queries";
 import { SourceFallback, useSource } from "@/app/source";
 import { formatCount, formatPercent } from "@/chain/units";
-import { EmptyState, Meter } from "./primitives";
+import { EmptyState, ErrorState, Meter, Skeleton } from "./primitives";
 import s from "./ui.module.css";
 
 export function NeedsIndex({ what }: { what: string }) {
   const source = useSource();
-  const status = useStatus().data;
+  const query = useStatus();
+  const status = query.data;
   const index = source.id === "rattle" ? status?.index : undefined;
+
+  // A node that has not answered may well have the index: say what is wrong, or wait.
+  if (source.id === "rattle" && !status) {
+    return query.isError ? <ErrorState error={query.error} retry={() => query.refetch()} /> : <Skeleton height={160} />;
+  }
 
   if (status && index && !index.ready) {
     const done = Math.min(1, index.height / Math.max(1, status.height));

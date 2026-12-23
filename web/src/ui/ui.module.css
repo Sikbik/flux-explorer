@@ -525,6 +525,13 @@
   white-space: nowrap;
 }
 
+.segmentCaption {
+  align-self: center;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
 .segment:hover {
   color: var(--text-1);
 }

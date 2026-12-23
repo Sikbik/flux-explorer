@@ -5,6 +5,8 @@
  * - every block once, in order, with short gaps filled in after a reconnect;
  * - a reorganisation as `reorg` followed by the blocks of the new branch;
  * - polling while the push channel is down, and reconnecting with growing pauses;
+ * - `live` only once the channel is up and the chain behind it answers, since a server may accept the
+ *   channel while it cannot reach its node;
  * - nothing while the page has been in the background for a while.
  *
  * The first event after subscribing is the current tip, so a view that loaded its first blocks a
@@ -65,6 +67,8 @@ export class LiveFeed {
   private closePush: (() => void) | null = null;
   private failures = 0;
   private suspended = false;
+  /** the push channel is open, which alone does not make the feed live */
+  private channelUp = false;
 
   private pollTimer: ReturnType<typeof setTimeout> | undefined;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -121,6 +125,7 @@ export class LiveFeed {
 
   /** Closes the channel and every timer, but remembers where the chain was. */
   private halt(): void {
+    this.channelUp = false;
     this.session?.abort();
     this.closePush?.();
     this.closePush = null;
@@ -147,6 +152,7 @@ export class LiveFeed {
     let disconnect: (() => void) | undefined;
     this.closePush = () => {
       done = true;
+      this.channelUp = false;
       clearTimeout(timer);
       disconnect?.();
     };
@@ -155,14 +161,16 @@ export class LiveFeed {
         if (done || up) return;
         up = true;
         clearTimeout(timer);
-        clearTimeout(this.pollTimer);
-        this.failures = 0;
-        this.setState("live");
+        this.channelUp = true;
         this.listenForSilence();
-        this.check();
+        // Asking the chain makes the feed live if it answers; if not, poll until it does.
+        void this.check().then((reached) => {
+          if (!reached && !done) this.poll(0);
+        });
       },
       block: (hash, content) => {
         if (done) return;
+        this.live();
         this.listenForSilence();
         this.enqueue((signal) => this.advance(hash, signal, content));
       },
@@ -176,7 +184,16 @@ export class LiveFeed {
     if (done) disconnect();
   }
 
+  /** The chain has answered or spoken: if the channel is up as well, the feed is live. */
+  private live(): void {
+    if (!this.channelUp) return;
+    clearTimeout(this.pollTimer);
+    this.failures = 0;
+    this.setState("live");
+  }
+
   private lost(): void {
+    this.channelUp = false;
     if (!this.session || this.session.signal.aborted) return;
     clearTimeout(this.silenceTimer);
     this.failures++;
@@ -223,6 +240,7 @@ export class LiveFeed {
     return this.enqueue(async (signal) => {
       const tip = await this.driver.tip(signal);
       reached = true;
+      this.live();
       if (tip.hash === this.last?.hash || (this.last && tip.height < this.last.height)) return;
       await this.advance(tip.hash, signal);
     }).then(() => reached);

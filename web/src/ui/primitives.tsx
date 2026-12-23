@@ -164,11 +164,12 @@ export const KIND_COLOR: Record<TxKind, string> = {
   coinbase: "var(--viz-other)",
 };
 
-export function KindChip({ kind }: { kind: TxKind }) {
+/** A kind of transaction with its colour; `children` say something other than its name. */
+export function KindChip({ kind, children }: { kind: TxKind; children?: ReactNode }) {
   return (
     <span className={s.chip}>
       <span className={s.dot} style={{ background: KIND_COLOR[kind] }} />
-      {KIND_LABEL[kind]}
+      {children ?? KIND_LABEL[kind]}
     </span>
   );
 }
@@ -364,15 +365,23 @@ export function Segmented<T extends string | number>({
   value,
   options,
   onChange,
+  caption,
 }: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
+  /** A word shown before the options, where they would not say on their own what they choose. */
+  caption?: string;
 }) {
   return (
     <fieldset className={s.segmented}>
       <legend className="sr-only">{label}</legend>
+      {caption && (
+        <span className={s.segmentCaption} aria-hidden="true">
+          {caption}
+        </span>
+      )}
       {options.map((option) => (
         <button
           key={option.value}
@@ -405,16 +414,20 @@ export function EmptyState({
   children,
   icon,
   action,
+  heading,
 }: {
   title: string;
   children?: ReactNode;
   icon?: ReactNode;
   action?: ReactNode;
+  /** The title is the heading of the page, which has no other. */
+  heading?: boolean;
 }) {
+  const Title = heading ? "h1" : "p";
   return (
     <div className={s.state}>
       {icon ?? <SearchX className={s.stateIcon} strokeWidth={1.25} />}
-      <p className={s.stateTitle}>{title}</p>
+      <Title className={s.stateTitle}>{title}</Title>
       {children && <p className={s.stateText}>{children}</p>}
       {action}
     </div>

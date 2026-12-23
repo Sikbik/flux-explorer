@@ -221,6 +221,18 @@ describe("LiveFeed", () => {
     expect(seen()).toContain("live");
   });
 
+  it("does not call an open channel live while the chain behind it does not answer", async () => {
+    const server = new Server(100);
+    server.online = false;
+    const { seen, stop } = follow(server);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(seen()).toEqual(["connecting", "offline"]);
+    server.online = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen().slice(2)).toEqual(["live", "a100"]);
+    stop();
+  });
+
   it("notices a channel that has gone quiet", async () => {
     const server = new Server(100);
     const { seen } = follow(server);

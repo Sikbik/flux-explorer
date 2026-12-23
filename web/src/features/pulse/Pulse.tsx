@@ -9,7 +9,7 @@ import { devRewardAt, nextReduction, subsidyAt, TIER_INFO, tierRewardAt } from "
 import { addZat, fluxNumber, formatCount, formatFlux, formatPercent } from "@/chain/units";
 import { TIERS } from "@/data/contract";
 import { formatDuration } from "@/lib/time";
-import { Badge, HexMark, Meter, Panel, RollingNumber, Skeleton, tierColor } from "@/ui/primitives";
+import { Badge, ErrorState, HexMark, Meter, Panel, RollingNumber, Skeleton, tierColor } from "@/ui/primitives";
 import { SegmentBar } from "@/viz/bars";
 import { Heartbeat } from "@/viz/Heartbeat";
 import { Activity } from "./Activity";
@@ -40,6 +40,9 @@ function Hero() {
   const cut = height ? nextReduction(height) : null;
   // Null until proof of node, which a syncing node has not reached yet.
   const reward = height ? subsidyAt(height) : null;
+  // A figure not here yet is drawn as loading, and one that could not be asked for as a dash.
+  const failed = status.isError && !status.data;
+  const awaited = (width: number, size = 24) => (failed ? "–" : <Skeleton width={width} height={size} />);
 
   return (
     <section className={s.hero} aria-label="The Flux network, live">
@@ -60,7 +63,7 @@ function Hero() {
           </span>
           <h1 className={s.height}>
             <span className="sr-only">Block height </span>
-            {height ? <RollingNumber value={height} /> : <Skeleton width={320} height={72} />}
+            {height ? <RollingNumber value={height} /> : awaited(320, 72)}
           </h1>
           <p className={s.lede}>
             Every 30 seconds one FluxNode produces a block and three more are paid, one from each tier.
@@ -85,7 +88,7 @@ function Hero() {
           <dl className={s.facts}>
             <div>
               <dt>FluxNodes</dt>
-              <dd>{total ? formatCount(total) : <Skeleton width={80} height={24} />}</dd>
+              <dd>{total ? formatCount(total) : awaited(80)}</dd>
               {nodes && (
                 <dd className={s.tierSplit}>
                   <SegmentBar
@@ -102,19 +105,19 @@ function Hero() {
             </div>
             <div>
               <dt>Supply</dt>
-              <dd>{supplyTotal ? formatFlux(supplyTotal, { compact: true }) : <Skeleton width={90} height={24} />}</dd>
+              <dd>{supplyTotal ? formatFlux(supplyTotal, { compact: true }) : awaited(90)}</dd>
               <dd className={s.factHint}>
                 {shielded !== null ? `${formatFlux(shielded, { compact: true })} shielded` : ""}
               </dd>
             </div>
             <div>
               <dt>Block reward</dt>
-              <dd>{reward !== null ? formatFlux(reward) : "…"}</dd>
+              <dd>{reward !== null ? formatFlux(reward) : failed ? "–" : "…"}</dd>
               <dd className={s.factHint}>FLUX, split four ways</dd>
             </div>
             <div>
               <dt>Next reward cut</dt>
-              <dd>{cut ? formatDuration(cut.secondsAway).split(" ").slice(0, 2).join(" ") : "…"}</dd>
+              <dd>{cut ? formatDuration(cut.secondsAway).split(" ").slice(0, 2).join(" ") : failed ? "–" : "…"}</dd>
               <dd className={s.factHint}>{cut ? `10% less, from block ${formatCount(cut.height)}` : ""}</dd>
             </div>
           </dl>
@@ -219,34 +222,44 @@ export function Pulse() {
   const status = useStatus();
   const navigate = useNavigate();
   const height = status.data?.height ?? 0;
+  // With no answer at all there is nothing to draw: say so once rather than leave boxes loading.
+  const unreachable = status.isError && !status.data;
 
   return (
     <>
       <Hero />
       <Ticker />
       <div className={shell.page}>
-        <Panel
-          title="Heartbeat of the network"
-          subtitle="One hexagon per FluxNode, in payment order. Each block the paid three move to the back."
-          actions={<Link to="/nodes">Explore FluxNodes</Link>}
-          live
-        >
-          {registry.data ? (
-            <Heartbeat
-              registry={registry.data}
-              tip={height}
-              onSelect={(collateral) => void navigate({ to: "/node/$collateral", params: { collateral } })}
-            />
-          ) : (
-            <Skeleton height={260} />
-          )}
-        </Panel>
+        {unreachable ? (
+          <ErrorState error={status.error} retry={() => status.refetch()} />
+        ) : (
+          <Panel
+            title="Heartbeat of the network"
+            subtitle="One hexagon per FluxNode, in payment order. Each block the paid three move to the back."
+            actions={<Link to="/nodes">Explore FluxNodes</Link>}
+            live
+          >
+            {registry.data ? (
+              <Heartbeat
+                registry={registry.data}
+                tip={height}
+                onSelect={(collateral) => void navigate({ to: "/node/$collateral", params: { collateral } })}
+              />
+            ) : registry.isError ? (
+              <ErrorState error={registry.error} retry={() => registry.refetch()} />
+            ) : (
+              <Skeleton height={260} />
+            )}
+          </Panel>
+        )}
         <Activity />
         {source.id !== "demo" && <CloudStrip />}
-        <div className={s.grid2}>
-          {height ? <RewardPanel height={height} /> : <Skeleton height={200} />}
-          <SupplyPanel />
-        </div>
+        {!unreachable && (
+          <div className={s.grid2}>
+            {height ? <RewardPanel height={height} /> : <Skeleton height={200} />}
+            <SupplyPanel />
+          </div>
+        )}
       </div>
     </>
   );

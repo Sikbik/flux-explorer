@@ -13,6 +13,7 @@ export function PageError({ error, reset }: ErrorComponentProps) {
   return (
     <div className={s.page} role="alert">
       <EmptyState
+        heading
         title="This page failed to draw"
         icon={<TriangleAlert size={44} strokeWidth={1.25} />}
         action={

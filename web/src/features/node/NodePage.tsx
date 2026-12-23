@@ -306,6 +306,7 @@ export function NodePage() {
     return (
       <div className={shell.page}>
         <EmptyState
+          heading
           title="This node is not in the registry"
           icon={<ServerOff size={44} strokeWidth={1.25} />}
           action={collateralLink}

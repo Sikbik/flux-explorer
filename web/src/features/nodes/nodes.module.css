@@ -91,6 +91,19 @@ dl dd.tierHint {
   gap: var(--sp-3);
 }
 
+/* In the column beside a list, and on a phone, the filters line up under the title. */
+@container (min-width: 1040px) {
+  .filters {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 720px) {
+  .filters {
+    justify-content: flex-start;
+  }
+}
+
 .search {
   min-width: min(260px, 100%);
   padding: 6px 10px;

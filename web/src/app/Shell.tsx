@@ -281,7 +281,7 @@ function NetworkPill() {
           connection === "offline" && s.offline,
         )}
       />
-      {height ? <RollingNumber value={height} /> : "…"}
+      {height ? <RollingNumber value={height} /> : status.isError ? "–" : "…"}
       <span className="sr-only">latest block, connection {connection}</span>
     </Link>
   );

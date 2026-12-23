@@ -86,7 +86,18 @@ export function SegmentBar({
 /** Kinds in the order they stack. Coinbase is left out: every block has exactly one. */
 export const COMPOSITION_KINDS: TxKind[] = ["transfer", "app", "confirm", "start", "shielded"];
 
-export function KindBar({ kinds, tall, thin }: { kinds: KindCounts; tall?: boolean; thin?: boolean }) {
+/** `quiet` greys the confirmations, which fill most of every block, so the rest stands out. */
+export function KindBar({
+  kinds,
+  tall,
+  thin,
+  quiet,
+}: {
+  kinds: KindCounts;
+  tall?: boolean;
+  thin?: boolean;
+  quiet?: boolean;
+}) {
   return (
     <SegmentBar
       label="Transactions by kind"
@@ -96,7 +107,7 @@ export function KindBar({ kinds, tall, thin }: { kinds: KindCounts; tall?: boole
         key: kind,
         label: KIND_LABEL[kind],
         value: kinds[kind],
-        color: KIND_COLOR[kind],
+        color: quiet && kind === "confirm" ? "var(--surface-4)" : KIND_COLOR[kind],
         text: tall ? formatCount(kinds[kind]) : undefined,
       }))}
     />

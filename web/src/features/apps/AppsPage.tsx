@@ -271,6 +271,7 @@ export function AppsPage() {
             />
             <Segmented<AppSort>
               label="Sort by"
+              caption="Sort by"
               value={sort}
               onChange={(value) => change({ sort: value === "new" ? undefined : value })}
               options={APP_SORTS.map((value) => ({ value, label: SORT_LABELS[value] }))}

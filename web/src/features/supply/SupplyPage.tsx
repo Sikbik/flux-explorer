@@ -21,7 +21,7 @@ import { TIERS } from "@/data/contract";
 import { formatDate, formatDuration } from "@/lib/time";
 import { formatUsd, usdOf, worth } from "@/prices/daily";
 import { PageHeader } from "@/ui/PageHeader";
-import { Amount, cx, HexMark, Meter, Panel, Skeleton, tierColor } from "@/ui/primitives";
+import { Amount, cx, ErrorState, HexMark, Meter, Panel, Skeleton, tierColor } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import { type TimePoint, TimeSeriesChart } from "@/viz/TimeSeriesChart";
 import block from "../block/block.module.css";
@@ -39,7 +39,11 @@ export function SupplyPage() {
     return (
       <div className={shell.page}>
         <PageHeader title="Supply" />
-        <Skeleton height={480} />
+        {status.isError ? (
+          <ErrorState error={status.error} retry={() => status.refetch()} />
+        ) : (
+          <Skeleton height={480} />
+        )}
       </div>
     );
   }

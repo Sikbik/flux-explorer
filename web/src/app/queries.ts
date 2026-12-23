@@ -96,7 +96,9 @@ export function useCapabilities(): Capabilities {
 export function useIndexMissing(): boolean {
   const source = useSource();
   const capabilities = useCapabilities();
-  return source.id === "rattle" && !capabilities.richList;
+  // Until the node has answered, there is no telling what it has.
+  const answered = useStatus().data !== undefined;
+  return source.id === "rattle" && answered && !capabilities.richList;
 }
 
 export function useAddress(address: string) {

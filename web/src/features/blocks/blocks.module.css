@@ -12,15 +12,34 @@
 
 .mix {
   min-width: 190px;
-  width: 26%;
+  width: 34%;
 }
 
 .count {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sp-3);
   font-variant-numeric: tabular-nums;
   margin-bottom: 5px;
   font-size: var(--fs-12);
   color: var(--text-2);
+}
+
+.carried {
+  display: contents;
+}
+
+.carried > span {
+  font-size: var(--fs-12);
+  gap: 5px;
+}
+
+/* In a narrower table the colours of the bar speak for themselves. */
+@container (max-width: 900px) {
+  .carried {
+    display: none;
+  }
 }
 
 .under,

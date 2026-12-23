@@ -45,6 +45,9 @@ export function Activity() {
 
   const late = gaps.filter((g) => g.color).length;
 
+  // The list of blocks above says why; empty charts would claim every slot was filled.
+  if (blocks.isError && !blocks.data) return null;
+
   if (blocks.isPending) {
     return (
       <div className={s.grid3}>

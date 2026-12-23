@@ -5,10 +5,10 @@ import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useBlock, useStatus, useTip } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
-import { NODE_PAYMENTS_HEIGHT, PON_HEIGHT, TIER_INFO } from "@/chain/protocol";
+import { BLOCK_SECONDS, NODE_PAYMENTS_HEIGHT, PON_HEIGHT, TIER_INFO } from "@/chain/protocol";
 import { formatBytes, formatCount, formatFlux } from "@/chain/units";
 import { type Block, type BlockTx, SourceError, TX_KINDS, type TxKind } from "@/data/contract";
-import { formatDateTime } from "@/lib/time";
+import { formatDateTime, formatDuration } from "@/lib/time";
 import { PageHeader } from "@/ui/PageHeader";
 import {
   Amount,
@@ -268,6 +268,15 @@ function paidWhom(height: number): string {
   return "Mined blocks of this time paid their miner";
 }
 
+/** How long until a block ahead of the chain is due, as a person would say it. */
+function until(blocks: number): string {
+  const seconds = blocks * BLOCK_SECONDS;
+  const days = seconds / 86_400;
+  if (days < 60) return formatDuration(seconds).split(" ").slice(0, 4).join(" ");
+  if (days < 730) return `${Math.round(days / 30.44)} months`;
+  return `${formatCount(Math.round(days / 365.25))} years`;
+}
+
 export function BlockPage() {
   const { id } = useParams({ from: "/block/$id" });
   const key = /^\d+$/.test(id) ? Number(id) : id;
@@ -296,16 +305,20 @@ export function BlockPage() {
       <div className={shell.page}>
         {missing || future ? (
           <EmptyState
+            heading
             title={future ? "This block has not been produced yet" : "No such block"}
             icon={<CircleDashed size={44} strokeWidth={1.25} />}
             action={<Link to="/blocks">See the latest blocks</Link>}
           >
             {future && status.data
-              ? `The chain is at block ${formatCount(status.data.height)}. Block ${formatCount(key)} is about ${formatCount((key - status.data.height) * 30)} seconds away.`
+              ? `The chain is at block ${formatCount(status.data.height)}. Block ${formatCount(key)} is due in about ${until(key - status.data.height)}.`
               : "Check the height or hash and try again."}
           </EmptyState>
         ) : (
-          <ErrorState error={block.error} retry={() => block.refetch()} />
+          <>
+            <PageHeader title={typeof key === "number" ? `Block ${formatCount(key)}` : "Block"} />
+            <ErrorState error={block.error} retry={() => block.refetch()} />
+          </>
         )}
       </div>
     );

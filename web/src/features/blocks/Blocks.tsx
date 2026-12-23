@@ -5,13 +5,34 @@ import { useBlocksBetween, useOlderBlocks, useRecentBlocks } from "@/app/queries
 import shell from "@/app/shell.module.css";
 import { TIER_INFO } from "@/chain/protocol";
 import { formatBytes, formatCount } from "@/chain/units";
-import type { BlockSummary } from "@/data/contract";
+import type { BlockSummary, KindCounts } from "@/data/contract";
 import { PageHeader } from "@/ui/PageHeader";
-import { Amount, Button, cx, ErrorState, HexMark, Panel, Skeleton, TimeAgo, tierColor } from "@/ui/primitives";
+import {
+  Amount,
+  Button,
+  cx,
+  ErrorState,
+  HexMark,
+  KIND_LABEL,
+  KindChip,
+  Panel,
+  Skeleton,
+  TimeAgo,
+  tierColor,
+} from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import { KindBar } from "@/viz/bars";
 import s from "./blocks.module.css";
 import { keepBlocks, missingBlocks, NOTHING_KEPT } from "./kept";
+
+/** What a block carried besides the confirmations every block is full of. */
+const carried = (kinds: KindCounts) =>
+  (["transfer", "app", "start", "shielded"] as const)
+    .filter((kind) => kinds[kind] > 0)
+    .map((kind) => {
+      const plural = kinds[kind] > 1 && kind !== "shielded" ? "s" : "";
+      return { kind, text: `${formatCount(kinds[kind])} ${KIND_LABEL[kind].toLowerCase()}${plural}` };
+    });
 
 function Row({ block, fresh }: { block: BlockSummary; fresh: boolean }) {
   const locations = useLocations();
@@ -49,8 +70,17 @@ function Row({ block, fresh }: { block: BlockSummary; fresh: boolean }) {
         )}
       </td>
       <td className={s.mix}>
-        <span className={s.count}>{formatCount(block.txCount)}</span>
-        <KindBar kinds={block.kinds} />
+        <span className={s.count}>
+          {formatCount(block.txCount)}
+          <span className={s.carried}>
+            {carried(block.kinds).map(({ kind, text }) => (
+              <KindChip key={kind} kind={kind}>
+                {text}
+              </KindChip>
+            ))}
+          </span>
+        </span>
+        <KindBar kinds={block.kinds} quiet />
       </td>
       <td className={table.right}>
         {block.transferred === "0" ? (
@@ -91,12 +121,13 @@ export function Blocks() {
   return (
     <div className={shell.page}>
       <PageHeader title="Blocks">
-        A FluxNode produces one every 30 seconds. The bar shows what each block carried: transfers, app payments,
-        confirmations, node starts and shielded transactions.
+        A FluxNode produces one every 30 seconds. Most of a block is nodes confirming they are still running, the grey
+        part of each bar; anything else it carried is named above it.
       </PageHeader>
       <Panel flush>
         {recent.isError && <ErrorState error={recent.error} retry={() => recent.refetch()} />}
-        <div className={table.scroll}>
+        {/* A head over nothing says less than the error alone. */}
+        <div className={table.scroll} hidden={recent.isError && rows.length === 0}>
           <table className={table.table}>
             <thead>
               <tr>

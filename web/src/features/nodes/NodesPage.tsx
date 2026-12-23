@@ -61,6 +61,23 @@ export function NodesPage() {
     if (hash === "registry" && ready) list.current?.scrollIntoView();
   }, [hash, ready, search.q, search.tier]);
 
+  const failed = registry.isError && !registry.data;
+  const header = (
+    <PageHeader kicker={!failed && <Badge tone="ok">Live registry</Badge>} title="FluxNodes">
+      The computers that run Flux. Each locks FLUX as collateral, takes turns producing blocks, and is paid in queue
+      order.
+    </PageHeader>
+  );
+  // Without a registry there is nothing to count, rank or map.
+  if (failed) {
+    return (
+      <div className={shell.page}>
+        {header}
+        <ErrorState error={registry.error} retry={() => registry.refetch()} />
+      </div>
+    );
+  }
+
   const nodes = registry.data?.nodes ?? [];
   const tip = Math.max(status.data?.height ?? 0, registry.data?.height ?? 0);
   const byTier = (t: Tier) => nodes.filter((n) => n.tier === t).length;
@@ -94,10 +111,7 @@ export function NodesPage() {
 
   return (
     <div className={shell.page}>
-      <PageHeader kicker={<Badge tone="ok">Live registry</Badge>} title="FluxNodes">
-        The computers that run Flux. Each locks FLUX as collateral, takes turns producing blocks, and is paid in queue
-        order.
-      </PageHeader>
+      {header}
 
       {registry.isError && <ErrorState error={registry.error} retry={() => registry.refetch()} />}
 
@@ -249,7 +263,7 @@ export function NodesPage() {
               <input
                 type="search"
                 className={s.search}
-                placeholder="IP, address, country or host"
+                placeholder="IP, address or country"
                 aria-label="Filter nodes"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -265,6 +279,7 @@ export function NodesPage() {
               />
               <Segmented<Sort>
                 label="Sort by"
+                caption="Sort by"
                 value={sort}
                 onChange={(value) => change({ sort: value === "queue" ? undefined : value })}
                 options={[

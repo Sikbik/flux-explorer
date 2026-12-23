@@ -54,6 +54,13 @@ export function LiveBridge() {
     return source.subscribe((event: LiveEvent) => {
       if (event.type === "connection") {
         useLive.setState({ connection: event.state });
+        // What failed while the chain was away is asked for again as soon as it answers.
+        if (event.state === "live" || event.state === "polling") {
+          void queryClient.invalidateQueries({
+            queryKey: [source.id],
+            predicate: (query) => query.state.status === "error",
+          });
+        }
         return;
       }
       if (event.type === "reorg") {
