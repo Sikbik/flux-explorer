@@ -9,9 +9,11 @@
 #   deploy/flux/simulate.sh down      remove the containers and the network, keeping the data
 #   deploy/flux/simulate.sh destroy   also remove the data
 #
-# FLUX_SIM_HOST   an ssh name of the server, with root and Docker (required)
-# FLUX_SPEC       the app specification (default flux-spec.json beside this script)
-# FLUX_SIM_SUBNET the third number of the app's 172.23.x.0/24 network (default 200)
+# FLUX_SIM_HOST       an ssh name of the server, with root and Docker (required)
+# FLUX_SPEC           the app specification (default flux-spec.json beside this script)
+# FLUX_SIM_SUBNET     the third number of the app's 172.23.x.0/24 network (default 200)
+# FLUX_SIM_DIRECT_IO  on (default), or off to open the volumes just as FluxOS does, which gets the daemon
+#                     killed on some kernels: README.md says which
 #
 # The images must be on this machine under the names that the spec gives them.
 set -euo pipefail
@@ -20,9 +22,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 HOST=${FLUX_SIM_HOST:?names the server, for example root@test.example.org}
 SPEC=${FLUX_SPEC:-$here/flux-spec.json}
 SUBNET=${FLUX_SIM_SUBNET:-200}
+DIRECT_IO=${FLUX_SIM_DIRECT_IO:-on}
 ROOT=/srv/flux-sim
 
 command -v jq >/dev/null || { echo "jq is needed" >&2; exit 1; }
+[[ $DIRECT_IO =~ ^(on|off)$ ]] || { echo "FLUX_SIM_DIRECT_IO is on or off" >&2; exit 1; }
 spec() { jq -r "$@" "$SPEC"; }
 APP=$(spec '.name')
 NETWORK=fluxDockerNetwork_$APP
@@ -41,7 +45,7 @@ step() { printf '\n==> %s\n' "$*"; }
 # the folder `appdata` in it to the component's containerData.
 volume() {
   local id=$1 size=$2
-  on_host "ID='$id' APP='$APP' SIZE='$size' ROOT='$ROOT' bash -s" <<'REMOTE'
+  on_host "ID='$id' APP='$APP' SIZE='$size' ROOT='$ROOT' DIRECT_IO='$DIRECT_IO' bash -s" <<'REMOTE'
 set -euo pipefail
 dir=$ROOT/$APP/$ID
 image=${dir}FLUXFSVOL
@@ -66,9 +70,28 @@ Options=loop
 [Install]
 WantedBy=multi-user.target
 UNIT
+# mount has no option for it, so a second unit sets it on the loop device, also after a restart.
+direct=flux-sim-direct-io-$ID.service
+cat >"/etc/systemd/system/$direct" <<UNIT
+[Unit]
+Description=Direct I/O $DIRECT_IO for the volume of $ID (simulated Flux app $APP)
+BindsTo=$unit
+After=$unit
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'losetup --direct-io=$DIRECT_IO "\$\$(findmnt -no SOURCE $dir)"'
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 systemctl daemon-reload
 systemctl enable -q --now "$unit"
 mountpoint -q "$dir" || { echo "$dir is not mounted" >&2; exit 1; }
+systemctl enable -q "$direct"
+systemctl restart "$direct"
 mkdir -p "$dir/appdata"
 REMOTE
 }
@@ -149,8 +172,10 @@ destroy() {
   for name in "${COMPONENTS[@]}"; do
     on_host "dir=$ROOT/$APP/flux${name}_$APP
       unit=\$(systemd-escape -p --suffix=mount \$dir)
+      direct=flux-sim-direct-io-flux${name}_$APP.service
+      systemctl disable -q --now \$direct 2>/dev/null || true
       systemctl disable -q --now \$unit 2>/dev/null || true
-      rm -f /etc/systemd/system/\$unit \${dir}FLUXFSVOL
+      rm -f /etc/systemd/system/\$direct /etc/systemd/system/\$unit \${dir}FLUXFSVOL
       rmdir \$dir 2>/dev/null || true
       systemctl daemon-reload"
   done
@@ -218,5 +243,5 @@ case ${1:-} in
   status) status ;;
   down) down ;;
   destroy) destroy ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,18p' "$0"; exit 2 ;;
 esac
