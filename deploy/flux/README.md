@@ -5,14 +5,16 @@ private network. Nothing else is needed but the price service, which the browser
 
 | Component | Image | What it does | CPUs | Memory | Disk |
 |---|---|---|---:|---:|---:|
-| `daemon` | `ghcr.io/sikbik/fluxd-rattle` | [fluxd-rattle](https://github.com/Sikbik/fluxd-rattle), which keeps the chain and the explorer's index | 1 | 2300 MB | 35 GB |
+| `daemon` | `ghcr.io/sikbik/fluxd-rattle` | [fluxd-rattle](https://github.com/Sikbik/fluxd-rattle), which keeps the chain and the explorer's index | 1 | 3500 MB | 50 GB |
 | `explorer` | `ghcr.io/sikbik/flux-explorer` | The website and its server, the only part with a published port | 0.2 | 100 MB | 1 GB |
 
 It asks for two instances and fits any node, Cumulus included. More processors make a new instance's
 first sync quicker and do little else.
 
-Flux rounds a price up to the next $0.49 or $0.99, so these figures take the whole step: the most
-memory that goes with one processor while two instances cost $1.99 a month (rates of December 2026).
+Flux rounds a price up to the next $0.49 or $0.99, so these figures take the whole step: two
+instances cost $2.49 a month with them (rates of December 2026). The chain and index take about
+29 GB today and grow by some 10 MB a day; the memory is mostly room for the disk cache during the
+first sync, without which the node can be killed for memory.
 
 | Variable | Component | |
 |---|---|---|
