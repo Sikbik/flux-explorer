@@ -1,7 +1,7 @@
 /**
  * The constellation's harness: npx vite --config labs/constellation/vite.config.ts
  *
- *   /            the full page in a bare shell, on a made-up network (?real uses the app's own sources)
+ *   /            the full page in a bare shell, on a made-up network (LAB_REAL=1 uses the app's own sources)
  *   /engine.html the drawing engine alone
  */
 import { fileURLToPath } from "node:url";

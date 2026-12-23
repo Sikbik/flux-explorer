@@ -25,7 +25,7 @@ names. Whether that node was due, and whether each transaction is valid, only a 
 | What you see | Who is asked | What they learn |
 |---|---|---|
 | Where nodes are, and what they offer | `stats.runonflux.io` | Nothing about what you look at: the list has all nodes |
-| Apps on Flux | `api.runonflux.io` | Which app you open |
+| Apps on Flux | `api.runonflux.io` | Which app you open, and which payment for an app |
 | FLUX claimed on other chains | Flux Fusion, at `fusion.runonflux.io` | The Flux address that you look at |
 | What a claim's destination holds today | A public node of that chain: PublicNode, TronGrid, AlgoNode, or Kadena's community node | The address on that chain. Fold the section away and they are not asked |
 | Prices | The price service at [fluxprice.example.org](https://fluxprice.example.org) | Which months you need prices for, never an address |

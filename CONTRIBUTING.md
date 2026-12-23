@@ -10,8 +10,10 @@ You need Node 24 or later.
 ```sh
 cd web
 npm ci
-npm run dev                                   # http://localhost:5173
-npm run lint && npm test && npm run build     # what CI runs, with the types checked
+npm run dev           # http://localhost:5173
+
+# What CI runs:
+npm run lint && npm test && npm run typecheck && npm run build
 ```
 
 The page reads mainnet through Flux's public APIs. If a [fluxd-rattle](https://github.com/Sikbik/fluxd-rattle) node
