@@ -74,8 +74,9 @@ dl dd.hint {
   }
 }
 
+/* Clipped and not hidden, which would make a box that scrolls and hold the head of the list in it. */
 .scroll {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .row {
@@ -277,5 +278,13 @@ dl dd.hint {
 @media (max-width: 980px) {
   .where {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A finger scrolls the page, never a box inside it. */
+@media (max-width: 720px) {
+  .instances,
+  .historyScroll {
+    max-height: none;
   }
 }

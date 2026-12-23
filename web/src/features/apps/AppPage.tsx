@@ -1,7 +1,7 @@
 /** One app: what it runs, where it runs, and what was paid for it on chain. */
 import { Link, useParams } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useRegistry } from "@/app/queries";
 import shell from "@/app/shell.module.css";
@@ -12,12 +12,13 @@ import type { AppInfo, AppInstance, AppMessage } from "@/fluxos/api";
 import { appUrl, expiryHeight, places, resources } from "@/fluxos/apps";
 import { bytes, cores, memory, timeLeft } from "@/fluxos/format";
 import { useApp, useAppInstances, useAppMessages } from "@/fluxos/queries";
+import { usePhone } from "@/lib/hooks";
 import { formatAge, formatDate, formatDuration, useNow } from "@/lib/time";
+import { useExpand } from "@/ui/Expand";
 import { PageHeader } from "@/ui/PageHeader";
 import {
   Amount,
   Badge,
-  Button,
   buttonClass,
   cx,
   EmptyState,
@@ -126,6 +127,9 @@ function Instances({ name, instances }: { name: string; instances: AppInstance[]
     [instances, byIp],
   );
   const ids = useMemo(() => rows.flatMap((r) => (r.node ? [r.node.collateral] : [])), [rows]);
+  // A wide screen has them all in a box of their own; a phone starts with a few.
+  const phone = usePhone();
+  const list = useExpand(rows.length, phone ? 12 : rows.length);
 
   return (
     <div className={s.where}>
@@ -135,7 +139,7 @@ function Instances({ name, instances }: { name: string; instances: AppInstance[]
         label="Globe showing the nodes running this app. Arrow keys turn it."
         interactive
       />
-      <div className={cx(table.scroll, s.instances)}>
+      <div ref={list.anchor} className={cx(table.scroll, s.instances)}>
         <table className={table.table}>
           <thead>
             <tr>
@@ -149,7 +153,7 @@ function Instances({ name, instances }: { name: string; instances: AppInstance[]
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ instance, node }) => (
+            {rows.slice(0, list.shown).map(({ instance, node }) => (
               <tr key={instance.ip}>
                 <td>
                   {node ? (
@@ -284,14 +288,15 @@ function Rules({ app }: { app: AppInfo }) {
 const FEW = 12;
 
 function History({ messages }: { messages: AppMessage[] }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? messages : messages.slice(0, FEW);
+  const list = useExpand(messages.length, FEW);
+  const shown = messages.slice(0, list.shown);
   return (
     <>
-      {/* All of them scroll in their own box, so the page does not grow long. */}
+      {/* On a wide screen all of them scroll in their own box, so the page does not grow long. */}
       <div
-        className={cx(table.scroll, all && s.historyScroll)}
-        {...(all && { role: "region", "aria-label": "Registration history", tabIndex: 0 })}
+        ref={list.anchor}
+        className={cx(table.scroll, list.boxed && s.historyScroll)}
+        {...(list.boxed && { role: "region", "aria-label": "Registration history", tabIndex: 0 })}
       >
         <table className={table.table}>
           <thead>
@@ -334,13 +339,7 @@ function History({ messages }: { messages: AppMessage[] }) {
           </tbody>
         </table>
       </div>
-      {messages.length > FEW && (
-        <div className={table.more}>
-          <Button onClick={() => setAll(!all)} aria-expanded={all}>
-            {all ? "Show fewer" : `Show all ${formatCount(messages.length)}`}
-          </Button>
-        </div>
-      )}
+      {list.buttons}
     </>
   );
 }

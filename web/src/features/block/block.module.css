@@ -379,3 +379,10 @@
     margin-top: 6px;
   }
 }
+
+@media (max-width: 720px) {
+  .tiles {
+    max-height: none;
+    overflow: visible;
+  }
+}

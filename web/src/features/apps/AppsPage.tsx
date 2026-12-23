@@ -1,8 +1,7 @@
 /** Every app on the Flux cloud: what it asks for, what runs, and when it lapses. */
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { X } from "lucide-react";
-import { useDeferredValue, useMemo, useRef } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { useRegistry } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { formatCount, formatPercent } from "@/chain/units";
@@ -11,6 +10,7 @@ import { expiryHeight, groupBy, type Resources, resources } from "@/fluxos/apps"
 import { bytes, cores, memory, timeLeft } from "@/fluxos/format";
 import { useApps, useInstances } from "@/fluxos/queries";
 import { useUrlText } from "@/lib/hooks";
+import { useListRows } from "@/lib/virtual";
 import { PageHeader } from "@/ui/PageHeader";
 import { Badge, cx, EmptyState, ErrorState, Panel, Segmented, Skeleton, shorten } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
@@ -53,19 +53,10 @@ type Show = "all" | "public" | "private";
 function AppTable({ rows, tip, onOwner }: { rows: Row[]; tip: number; onOwner: (owner: string) => void }) {
   // The virtualizer keeps mutable state that memoization would freeze.
   "use no memo";
-  const parent = useRef<HTMLDivElement>(null);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => parent.current,
-    estimateSize: () => ROW,
-    overscan: 12,
-  });
-  const items = virtualizer.getVirtualItems();
-  const before = items[0]?.start ?? 0;
-  const after = virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0);
+  const { box, items, before, after } = useListRows({ count: rows.length, size: ROW, overscan: 12 });
 
   return (
-    <div ref={parent} className={cx(nodes.registryScroll, s.scroll)}>
+    <div ref={box} className={cx(nodes.registryScroll, s.scroll)}>
       <table className={cx(table.table, nodes.registry, s.apps)} aria-rowcount={rows.length + 1}>
         <thead>
           <tr>

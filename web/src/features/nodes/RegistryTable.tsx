@@ -1,12 +1,11 @@
 /** Every FluxNode, virtualized so thousands of rows scroll smoothly. */
 import { Link } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useRef } from "react";
 import { hostOf, type NodeLocation, placeName } from "@/app/locations";
 import { BLOCK_SECONDS, CONFIRM_EXPIRY_BLOCKS } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import type { NodeEntry } from "@/data/contract";
 import { formatDuration } from "@/lib/time";
+import { useListRows } from "@/lib/virtual";
 import { cx, shorten, TierBadge } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import s from "./nodes.module.css";
@@ -24,21 +23,12 @@ export function RegistryTable({
 }) {
   // The virtualizer keeps mutable state that memoization would freeze.
   "use no memo";
-  const parent = useRef<HTMLDivElement>(null);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => parent.current,
-    estimateSize: () => ROW,
-    overscan: 16,
-  });
-  const items = virtualizer.getVirtualItems();
-  const before = items[0]?.start ?? 0;
-  const after = virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0);
+  const { box, items, before, after } = useListRows({ count: rows.length, size: ROW, overscan: 16 });
   const ago = (height: number) =>
     height > 0 ? `${formatDuration(Math.max(0, tip - height) * BLOCK_SECONDS)} ago` : "never";
 
   return (
-    <div ref={parent} className={s.registryScroll}>
+    <div ref={box} className={s.registryScroll}>
       <table className={cx(table.table, s.registry)} aria-rowcount={rows.length + 1}>
         <thead>
           <tr>

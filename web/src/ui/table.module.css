@@ -82,6 +82,7 @@
 .more {
   display: flex;
   justify-content: center;
+  gap: var(--sp-3);
   padding: var(--sp-4);
 }
 

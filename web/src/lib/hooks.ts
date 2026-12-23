@@ -17,6 +17,9 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
+/** A phone's width, where a long list is part of the page rather than a box with a scroll of its own. */
+export const usePhone = (): boolean => useMediaQuery("(max-width: 720px)");
+
 /** True when motion should be reduced, from the system setting or the in-app switch. */
 export function useReducedMotion(): boolean {
   const setting = useSettings((s) => s.motion);

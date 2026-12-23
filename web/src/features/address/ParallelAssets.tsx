@@ -4,7 +4,6 @@
  */
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
 import { useSource } from "@/app/source";
 import type { ClaimRecord, MiningSummary, SnapshotClaim } from "@/fusion/api";
 import { READERS } from "@/fusion/balances";
@@ -12,8 +11,9 @@ import { chainOf } from "@/fusion/chains";
 import { type ChainClaims, type Claims, claimsByChain } from "@/fusion/claims";
 import { useActiveChains, useBalances, useFusion } from "@/fusion/queries";
 import { formatDate } from "@/lib/time";
+import { useExpand } from "@/ui/Expand";
 import { Fold } from "@/ui/Fold";
-import { Amount, Button, cx, ErrorState, Meter, Panel, Skeleton, shorten } from "@/ui/primitives";
+import { Amount, cx, ErrorState, Meter, Panel, Skeleton, shorten } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import s from "./address.module.css";
 
@@ -121,16 +121,17 @@ function paidOut(records: readonly ClaimRecord[], airdrops: readonly SnapshotCla
 }
 
 function History({ claims, own }: { claims: Paid[]; own: string }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? claims : claims.slice(0, FEW);
+  const list = useExpand(claims.length, FEW);
+  const shown = claims.slice(0, list.shown);
   if (claims.length === 0) return null;
   return (
     <>
       <h3 className={s.claimHistory}>Claims paid out</h3>
-      {/* All of them scroll in their own box, so what follows stays close. */}
+      {/* On a wide screen all of them scroll in their own box, so what follows stays close. */}
       <div
-        className={cx(table.scroll, s.historyScroll, all && s.claimScroll)}
-        {...(all && { role: "region", "aria-label": "Claims paid out", tabIndex: 0 })}
+        ref={list.anchor}
+        className={cx(table.scroll, s.historyScroll, list.boxed && s.claimScroll)}
+        {...(list.boxed && { role: "region", "aria-label": "Claims paid out", tabIndex: 0 })}
       >
         <table className={cx(table.table, s.compact)}>
           <thead>
@@ -195,13 +196,7 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
           </tbody>
         </table>
       </div>
-      {claims.length > FEW && (
-        <div className={table.more}>
-          <Button onClick={() => setAll(!all)} aria-expanded={all}>
-            {all ? "Show fewer" : `Show all ${claims.length}`}
-          </Button>
-        </div>
-      )}
+      {list.buttons}
     </>
   );
 }

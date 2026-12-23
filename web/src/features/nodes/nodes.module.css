@@ -184,3 +184,15 @@ dl dd.tierHint {
 .anchor {
   scroll-margin-top: var(--header-h);
 }
+
+/* On a phone the list is part of the page, under a head that sticks below the site's own. */
+@media (max-width: 720px) {
+  .registryScroll {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .registry thead th {
+    top: var(--header-h);
+  }
+}

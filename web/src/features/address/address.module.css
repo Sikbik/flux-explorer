@@ -397,3 +397,12 @@
     white-space: normal;
   }
 }
+
+@media (max-width: 720px) {
+  .hive,
+  .pairList,
+  .claimScroll {
+    max-height: none;
+    overflow: visible;
+  }
+}
