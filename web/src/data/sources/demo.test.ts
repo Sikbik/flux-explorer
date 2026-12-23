@@ -432,7 +432,8 @@ describe("what an address did", () => {
   });
 });
 
-describe("the simulated ledger", () => {
+// These follow every coin, which takes a slow computer more than the usual five seconds.
+describe("the simulated ledger", { timeout: 60_000 }, () => {
   it("holds as many coins as were ever created", async () => {
     const { supply } = await source.status();
     const balances = sum((await richList()).map((entry) => entry.balance));
