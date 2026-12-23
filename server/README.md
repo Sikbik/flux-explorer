@@ -31,11 +31,22 @@ checks the standard library once. On four processors that takes about eight minu
 and needs no other file, so it runs in an empty container. The notes about AVX-512 that the build prints are
 about parts of the compressor that the server doesn't use.
 
-`deploy/build.sh` builds the site and the server, and packs both into an image with nothing else in it but their
-licenses.
-
 While working on a crate, `bazel run //crates/NAME:NAME.dev` checks its proofs in seconds and lists the
 open goals. Only a build or a test gives a verdict.
+
+## Release
+
+The image takes the finished program from a [release](https://github.com/Sikbik/flux-explorer/releases) of this
+repository, so that anyone can build it with nothing but Docker. After a change to the server, make the next release
+once that change is on `development`:
+
+```sh
+server/release.sh       # checks every proof, runs every test, and packs flux_explorer.tar.gz
+gh release create server-2 server/flux_explorer.tar.gz --target development --title "Web server 2" --notes "What is new"
+```
+
+Then put its name and the checksum that `release.sh` printed into the [Dockerfile](../Dockerfile). The same code gives
+the same program, byte for byte, so with the toolchain anyone can check what a release holds.
 
 ## Run
 

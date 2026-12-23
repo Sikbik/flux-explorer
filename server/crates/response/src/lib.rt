@@ -23,7 +23,9 @@ const POLICY_START: &[u8] = b"Content-Security-Policy: default-src 'self'; \
     img-src 'self' data: blob:; \
     font-src 'self' data:; \
     connect-src 'self' https://api.runonflux.io https://stats.runonflux.io https://explorer.runonflux.io \
-    wss://explorer.runonflux.io https://fusion.runonflux.io https://ethereum-rpc.publicnode.com \
+    wss://explorer.runonflux.io https://explorer2.runonflux.io wss://explorer2.runonflux.io \
+    https://explorer.flux.zelcore.io wss://explorer.flux.zelcore.io \
+    https://fusion.runonflux.io https://ethereum-rpc.publicnode.com \
     https://bsc-rpc.publicnode.com https://avalanche-c-chain-rpc.publicnode.com \
     https://polygon-bor-rpc.publicnode.com https://base-rpc.publicnode.com https://solana-rpc.publicnode.com \
     https://api.trongrid.io https://mainnet-api.algonode.cloud https://api.chainweb-community.org";

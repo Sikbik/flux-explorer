@@ -93,6 +93,12 @@ import { nodesIn, summaryOf } from "./summary";
 const EXPLORERS = ["explorer.runonflux.io", "explorer2.runonflux.io", "explorer.flux.zelcore.io"] as const;
 const GATEWAY = "https://api.runonflux.io/daemon";
 const STATS = "https://stats.runonflux.io";
+/** Every place that this source asks. The server's policy has to name each of them. */
+export const PUBLIC_PLACES: readonly string[] = [
+  ...EXPLORERS.flatMap((host) => [`https://${host}`, `wss://${host}`]),
+  new URL(GATEWAY).origin,
+  STATS,
+];
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;

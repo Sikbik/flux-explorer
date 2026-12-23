@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BALANCE_HOSTS, pactZats, READERS, tokenAccount, tronHex } from "./balances";
+import { pactZats, READERS, tokenAccount, tronHex } from "./balances";
 import { CHAINS } from "./chains";
 
 /** Answers every request with `body`, and notes what was asked. */
@@ -84,11 +83,5 @@ describe("balances on other chains", () => {
     expect(pactZats(1.5)).toBe(150_000_000n);
     expect(pactZats({ int: 3 })).toBe(300_000_000n);
     expect(() => pactZats("1")).toThrow();
-  });
-
-  it("goes only where the server's policy lets the browser go", () => {
-    const server = readFileSync(new URL("../../../server/crates/response/src/lib.rt", import.meta.url), "utf8");
-    const allowed = /connect-src ([^;"]*)[;"]/.exec(server.replaceAll(/\\\n\s*/g, ""))?.[1]?.split(" ") ?? [];
-    for (const host of BALANCE_HOSTS) expect(allowed).toContain(host);
   });
 });

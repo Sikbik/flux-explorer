@@ -1,2 +1,4 @@
 # Bazel's links to its output
 /bazel-*
+# What release.sh makes
+/flux_explorer.tar.gz
