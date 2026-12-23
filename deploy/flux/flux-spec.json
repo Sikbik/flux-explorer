@@ -13,8 +13,8 @@
       "environmentParameters": ["FLUXD_INDEX=on", "FLUXD_RPC=off"],
       "commands": [],
       "containerData": "/data",
-      "cpu": 1,
-      "ram": 3500,
+      "cpu": 1.5,
+      "ram": 2000,
       "hdd": 50,
       "repoauth": ""
     },

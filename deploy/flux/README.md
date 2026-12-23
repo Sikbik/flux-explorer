@@ -5,16 +5,16 @@ private network. Nothing else is needed but the price service, which the browser
 
 | Component | Image | What it does | CPUs | Memory | Disk |
 |---|---|---|---:|---:|---:|
-| `daemon` | `ghcr.io/sikbik/fluxd-rattle` | [fluxd-rattle](https://github.com/Sikbik/fluxd-rattle), which keeps the chain and the explorer's index | 1 | 3500 MB | 50 GB |
+| `daemon` | `ghcr.io/sikbik/fluxd-rattle` | [fluxd-rattle](https://github.com/Sikbik/fluxd-rattle), which keeps the chain and the explorer's index | 1.5 | 2000 MB | 50 GB |
 | `explorer` | `ghcr.io/sikbik/flux-explorer` | The website and its server, the only part with a published port | 0.2 | 100 MB | 1 GB |
 
-It asks for two instances and fits any node, Cumulus included. More processors make a new instance's
-first sync quicker and do little else.
+It asks for two instances and fits any node, Cumulus included.
 
 Flux rounds a price up to the next $0.49 or $0.99, so these figures take the whole step: two
 instances cost $2.49 a month with them (rates of December 2026). The chain and index take about
-29 GB today and grow by some 10 MB a day. The daemon itself uses about 600 MB of its memory; the rest is
-room for disk cache and for the chain to grow.
+29 GB today and grow by some 10 MB a day. The daemon needs about 500 MB of memory for its first sync and
+far less after it, so 2000 MB leaves plenty; what makes a first sync quicker is processors. With 1 of them
+and 1500 MB the app costs $1.99, and a new instance takes about half as long again to be ready.
 
 | Variable | Component | |
 |---|---|---|
@@ -69,7 +69,7 @@ up. `FLUX_SIM_DIRECT_IO=off` opens the volumes just as FluxOS does.
    `domains` and `EXPLORER_PUBLIC_URL`.
 3. Expect every new instance to sync the chain from genesis before it can show all of it. On two fast
    processors that takes about an hour ([measured](https://github.com/Sikbik/fluxd-rattle/blob/main/docs/BENCHMARKS.md#on-a-small-machine));
-   with the spec's one, four to five hours on an ordinary server. Until then the site says that it is
-   syncing.
+   with the spec's one and a half, expect about three hours on an ordinary server. Until then the site says
+   that it is syncing.
 4. The daemon needs a processor with AVX2, which the specification cannot require.
 5. The owner and the payment are set when it is registered.
