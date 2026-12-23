@@ -31,7 +31,11 @@ for part in "$rattle"/rattle/library/*/src/third_party/*/ "$rattle"/rattle/third
     cp "$licence" "$context/licenses/rattle/$(basename "$part")/"
   done
 done
-docker build -t "$tag" "$context"
+# The image says which version it was made from, also when that was not a committed one.
+revision=$(git -C "$root" describe --always --abbrev=40 --exclude '*' --dirty 2>/dev/null || echo unknown)
+# Without attestations it is one plain manifest, which every registry and host understands.
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -t "$tag" \
+  --label "org.opencontainers.image.revision=$revision" "$context"
 
 echo "Built $tag. Run it with:"
 echo "  docker run --ulimit nofile=8192:8192 -p 8080:8080 $tag --api HOST:8124"
