@@ -39,7 +39,7 @@ load balancer sends people to every instance whose port they can connect to, whe
 `EXPLORER_OPEN=ready` nobody can connect to an instance while its node has no complete chain and index. Everyone gets
 to the other one, and the new one joins once it is ready.
 
-The same goes for a node that is lost later on, or that restarts for an update. The port closes within three seconds,
+The same goes for a node that is lost later on, or that restarts for an update. The port closes a few seconds later,
 and until then a request that the node can't answer goes to the other instance as well.
 
 ### Your own domain
