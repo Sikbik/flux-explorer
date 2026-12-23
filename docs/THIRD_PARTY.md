@@ -1,7 +1,7 @@
 # Third-party work
 
-The build writes the licence of every bundled package to `licenses.txt` beside the site, and the footer
-links to it. Besides those packages:
+The build writes the explorer's MIT licence, then the licence of every bundled package, to `licenses.txt`
+beside the site, and the footer links to it. Besides those packages:
 
 - **Fonts**: Montserrat, Open Sans and IBM Plex Mono, under the SIL Open Font License 1.1, bundled through
   Fontsource.
