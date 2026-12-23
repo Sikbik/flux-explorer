@@ -14,8 +14,8 @@
       "commands": [],
       "containerData": "/data",
       "cpu": 1,
-      "ram": 1600,
-      "hdd": 40,
+      "ram": 2300,
+      "hdd": 35,
       "repoauth": ""
     },
     {
