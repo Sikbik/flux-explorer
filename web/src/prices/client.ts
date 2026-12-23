@@ -10,11 +10,30 @@ import {
   slotOf,
 } from "./format";
 
+/** The price service that the site is built with, which the server can replace by its own setting. */
+export const BUILT_IN_PRICES: string = import.meta.env.VITE_PRICES_URL ?? "https://fluxprice.example.org/v1";
+
+let named: Promise<string> | undefined;
+
 /**
- * Where the prices are read: the public price service, or another copy of it named when the site is built
- * (the server's `connect-src` must then allow it).
+ * Where the prices are read: the service that the server names in `/config.json` (`EXPLORER_PRICES`), which its
+ * security policy allows the browser to ask, or else the built-in one.
  */
-export const PRICES_URL: string = import.meta.env.VITE_PRICES_URL ?? "https://fluxprice.example.org/v1";
+export function pricesUrl(): Promise<string> {
+  named ??= fetch("/config.json")
+    .then(async (response) => {
+      // A server without the file answers with a page, or with an error.
+      if (!response.ok || !response.headers.get("content-type")?.includes("json")) return BUILT_IN_PRICES;
+      const { prices } = (await response.json()) as { prices?: unknown };
+      return typeof prices === "string" ? prices : BUILT_IN_PRICES;
+    })
+    .catch(() => {
+      // Ask again next time rather than settle for the built-in one after a passing failure.
+      named = undefined;
+      return BUILT_IN_PRICES;
+    });
+  return named;
+}
 
 /** How far back a price may be taken from where the history has a gap. */
 const REACH = 86_400;
@@ -42,7 +61,8 @@ export function priceAt(months: ReadonlyMap<string, Float32Array>, time: number)
  * read, so the service learns which months an export covers, and never the address.
  */
 export async function loadPrices(times: Iterable<number>, signal?: AbortSignal): Promise<Prices | null> {
-  const response = await fetch(`${PRICES_URL}/index.json`, { signal });
+  const service = await pricesUrl();
+  const response = await fetch(`${service}/index.json`, { signal });
   if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
   const index = (await response.json()) as PriceIndex;
   if (index.step !== PRICE_STEP) return null;
@@ -53,7 +73,7 @@ export async function loadPrices(times: Iterable<number>, signal?: AbortSignal):
   const months = new Map<string, Float32Array>();
   const read = async () => {
     for (let month = queue.pop(); month !== undefined; month = queue.pop()) {
-      const file = await fetch(`${PRICES_URL}/${monthFile(month)}`, { signal });
+      const file = await fetch(`${service}/${monthFile(month)}`, { signal });
       if (file.ok) months.set(month, decodeSlots(await file.arrayBuffer()));
     }
   };
@@ -63,7 +83,7 @@ export async function loadPrices(times: Iterable<number>, signal?: AbortSignal):
 
 /** The daily prices, or null if the service has none to give. */
 export async function loadDaily(signal?: AbortSignal): Promise<DailyPrices | null> {
-  const response = await fetch(`${PRICES_URL}/${DAILY_FILE}`, { signal });
+  const response = await fetch(`${await pricesUrl()}/${DAILY_FILE}`, { signal });
   if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
   const daily = (await response.json()) as DailyPrices;
   return Number.isInteger(daily.from) && Array.isArray(daily.close) ? daily : null;

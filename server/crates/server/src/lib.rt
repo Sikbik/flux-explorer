@@ -26,7 +26,7 @@ mod serve;
 
 pub use limits::Limits;
 
-use ascii::Word;
+use ascii::{Value, Word};
 use client::{Client, NEVER, State};
 use directory::Directory;
 use events::Hub;
@@ -64,6 +64,10 @@ pub struct Parts<'a> {
     pub directory: &'a Directory,
     /// What the API is called in requests.
     pub host: Word<'a>,
+    /// The origin of the price service, which the site's pages may ask.
+    pub prices: Value<'a>,
+    /// What `/config.json` says.
+    pub config: &'a [u8],
     pub listener: Listener,
     /// Where the log goes. Its owner keeps it open.
     pub output: i32,
@@ -77,6 +81,8 @@ pub struct Server<'a> {
     site: &'a Site,
     directory: &'a Directory,
     host: Word<'a>,
+    prices: Value<'a>,
+    config: &'a [u8],
     limits: Limits,
 
     poller: Poller,
@@ -118,7 +124,7 @@ pub struct Server<'a> {
 impl<'a> Server<'a> {
     #[unconfined]
     pub fn new(parts: Parts<'a>) -> io::Result<Server<'a>> {
-        let Parts { site, directory, host, listener, output, limits } = parts;
+        let Parts { site, directory, host, prices, config, listener, output, limits } = parts;
         let poller = Poller::new()?;
         poller.add_listener(&listener, DOOR)?;
         let press = Press::start()?;
@@ -127,7 +133,7 @@ impl<'a> Server<'a> {
         for _ in 0..limits.clients { clients.push(None); }
         for _ in 0..limits.calls { calls.push(None); }
         let mut server = Server {
-            site, directory, host, limits, poller, door: Some(listener), door_opens: None,
+            site, directory, host, prices, config, limits, poller, door: Some(listener), door_opens: None,
             names: Names::new(limits.clients, CLIENT), clients,
             call_names: Names::new(limits.calls, CALL), calls, has_queue: false, held: 0,
             press, jobs: Vec::new(), last_job: 0, shelf: Shelf::new(limits.shelf),

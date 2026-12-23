@@ -144,6 +144,7 @@ impl<'a> Server<'a> {
                 client.asked = None;
                 self.probe(client, manner)
             }
+            b"config.json" => self.config(manner),
             b"api/v1/events" => self.subscribe(manner),
             b"api" | [b'a', b'p', b'i', b'/', ..] => self.relay(client, request, manner),
             path => self.file(path, request, manner),
@@ -167,6 +168,8 @@ impl<'a> Server<'a> {
         };
         let (status, length) = if is_known { (304, Length::NoBody) } else { (200, Length::Exactly(form.bytes.len())) };
         let mut head = Head::new(status, length, cache, self.time);
+        // Also on a `304`, whose fields replace those of the copy that the browser kept.
+        head.connect = Some(self.prices);
         head.etag = Some(etag);
         if file.varies() { head.vary = Some(Value::fixed(b"Accept-Encoding")); }
         if is_known { return reply::send(&mut head, Payload::Nothing, manner); }
@@ -177,6 +180,14 @@ impl<'a> Server<'a> {
             Coding::Brotli => Some(Value::fixed(b"br")),
         };
         reply::send(&mut head, Payload::Kept(form.bytes.as_slice()), manner)
+    }
+
+    /// Tells the site where the price service is, which only the server's settings know.
+    fn config(&self, manner: Manner) -> State<'a> {
+        let body: &'a [u8] = self.config;
+        let mut head = Head::new(200, Length::Exactly(body.len()), Cache::Never, self.time);
+        head.kind = Some(Value::fixed(b"application/json"));
+        reply::send(&mut head, Payload::Kept(body), manner)
     }
 
     /// Starts the event stream for a client, if there is room for one more.

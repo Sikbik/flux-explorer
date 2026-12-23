@@ -10,12 +10,13 @@ use ascii::Value;
 /// What the browser may load for the site, and what the site may talk to.
 ///
 /// Its scripts, workers, fonts and data come from this server. Its live data also
-/// comes from the public Flux services, its prices from the FLUX price service, and
-/// parallel asset balances from public nodes of those chains, all listed in
-/// `connect-src`. A page may start
-/// a worker from a `blob:` that it made, run WebAssembly and set styles, but never
-/// run a script that is written into the page. No other site can show it in a frame.
-const CONTENT_SECURITY_POLICY: &[u8] = b"Content-Security-Policy: default-src 'self'; \
+/// comes from the public Flux services, and parallel asset balances from public nodes
+/// of those chains, all listed in `connect-src`. A head can add one place to that list,
+/// which is how a page may ask the price service that the server was told of. A page
+/// may start a worker from a `blob:` that it made, run WebAssembly and set styles, but
+/// never run a script that is written into the page. No other site can show it in a
+/// frame.
+const POLICY_START: &[u8] = b"Content-Security-Policy: default-src 'self'; \
     script-src 'self' 'wasm-unsafe-eval'; \
     worker-src 'self' blob:; \
     style-src 'self' 'unsafe-inline'; \
@@ -25,8 +26,10 @@ const CONTENT_SECURITY_POLICY: &[u8] = b"Content-Security-Policy: default-src 's
     wss://explorer.runonflux.io https://fusion.runonflux.io https://ethereum-rpc.publicnode.com \
     https://bsc-rpc.publicnode.com https://avalanche-c-chain-rpc.publicnode.com \
     https://polygon-bor-rpc.publicnode.com https://base-rpc.publicnode.com https://solana-rpc.publicnode.com \
-    https://api.trongrid.io https://mainnet-api.algonode.cloud https://api.chainweb-community.org \
-    https://fluxprice.example.org; \
+    https://api.trongrid.io https://mainnet-api.algonode.cloud https://api.chainweb-community.org";
+
+/// What follows the list of places.
+const POLICY_END: &[u8] = b"; \
     object-src 'none'; \
     base-uri 'none'; \
     form-action 'self'; \
@@ -79,6 +82,8 @@ pub struct Head<'a> {
     pub coding: Option<Value<'a>>,
     /// The request's fields that chose this body.
     pub vary: Option<Value<'a>>,
+    /// One more place that a page of the site may ask, such as the price service.
+    pub connect: Option<Value<'a>>,
     /// When a client that is told to wait may come back, in seconds or as a date.
     pub retry_after: Option<Value<'a>>,
     /// Whether the server closes the connection after this response.
@@ -93,7 +98,7 @@ impl<'a> Head<'a> {
     pub fn new(status: u16, length: Length, cache: Cache<'a>, now: u64) -> Head<'a> {
         Head {
             status, length, cache, now, kind: None, etag: None, coding: None, vary: None, retry_after: None,
-            closes: false,
+            connect: None, closes: false,
         }
     }
 }
@@ -166,7 +171,12 @@ pub fn push_head(out: &mut Vec<u8>, head: &Head<'_>) {
     if matches!(head.cache, Cache::Stream) { out.extend_from_slice(b"X-Accel-Buffering: no\r\n"); }
     if head.status == 405 { out.extend_from_slice(b"Allow: GET, HEAD\r\n"); }
     if head.closes { out.extend_from_slice(b"Connection: close\r\n"); }
-    out.extend_from_slice(CONTENT_SECURITY_POLICY);
+    out.extend_from_slice(POLICY_START);
+    if let Some(place) = head.connect {
+        out.push(b' ');
+        out.extend_from_slice(place.text());
+    }
+    out.extend_from_slice(POLICY_END);
     out.extend_from_slice(OTHER_SECURITY);
     out.extend_from_slice(PERMISSIONS_POLICY);
     out.extend_from_slice(b"\r\n");

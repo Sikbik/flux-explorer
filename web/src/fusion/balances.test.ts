@@ -88,7 +88,7 @@ describe("balances on other chains", () => {
 
   it("goes only where the server's policy lets the browser go", () => {
     const server = readFileSync(new URL("../../../server/crates/response/src/lib.rt", import.meta.url), "utf8");
-    const allowed = /connect-src ([^;]*);/.exec(server.replaceAll(/\\\n\s*/g, ""))?.[1]?.split(" ") ?? [];
+    const allowed = /connect-src ([^;"]*)[;"]/.exec(server.replaceAll(/\\\n\s*/g, ""))?.[1]?.split(" ") ?? [];
     for (const host of BALANCE_HOSTS) expect(allowed).toContain(host);
   });
 });

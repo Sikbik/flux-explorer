@@ -158,3 +158,31 @@ fn a_folder_that_is_not_there_is_an_error()
 {
     assert!(matches!(load(scratch("missing").as_path()), Err(LoadError::Io(name, _)) if name.is_empty()));
 }
+
+#[test]
+fn the_start_page_gets_the_sites_address()
+    panics_only_if { ⊤ }
+{
+    let mut entries = vec![
+        entry(b"index.html", b"<a=__SITE_URL__/og.jpg b=__SITE_URL__>"), entry(b"index.html.br", b"old"),
+        entry(b"index.html.gz", b"old"), entry(b"app.js", b"__SITE_URL__"), entry(b"app.js.gz", b"kept"),
+    ];
+    point_at(&mut entries, b"https://a.example");
+    let site = Site::new(entries).unwrap();
+    let page = site.index();
+    let (form, _) = page.form(&accepting(b"br, gzip"));
+    assert!(form.bytes == b"<a=https://a.example/og.jpg b=https://a.example>".to_vec());
+    assert!(!page.varies());
+    let script = site.find(b"app.js").unwrap();
+    assert!(script.varies() && script.form(&accepting(b"identity")).0.bytes == b"__SITE_URL__".to_vec());
+}
+
+#[test]
+fn a_page_without_a_place_for_it_keeps_its_forms()
+    panics_only_if { ⊤ }
+{
+    let mut entries = vec![entry(b"index.html", b"page"), entry(b"index.html.br", b"packed")];
+    point_at(&mut entries, b"https://a.example");
+    let site = Site::new(entries).unwrap();
+    assert!(site.index().varies());
+}

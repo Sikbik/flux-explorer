@@ -1,0 +1,48 @@
+{
+  "version": 8,
+  "name": "rattleexplorer",
+  "description": "A Flux explorer with its own node: fluxd-rattle keeps the index, the web server shows it.",
+  "compose": [
+    {
+      "name": "daemon",
+      "description": "fluxd-rattle with the explorer index. Every instance syncs the chain itself.",
+      "repotag": "ghcr.io/sikbik/fluxd-rattle:latest",
+      "ports": [],
+      "containerPorts": [],
+      "domains": [],
+      "environmentParameters": ["FLUXD_INDEX=on", "FLUXD_RPC=off"],
+      "commands": [],
+      "containerData": "/data",
+      "cpu": 1,
+      "ram": 1600,
+      "hdd": 40,
+      "repoauth": ""
+    },
+    {
+      "name": "explorer",
+      "description": "The website and its server, which asks the daemon beside it.",
+      "repotag": "ghcr.io/sikbik/flux-explorer:latest",
+      "ports": [31280],
+      "containerPorts": [8080],
+      "domains": ["explorer.stache.beer"],
+      "environmentParameters": [
+        "EXPLORER_API=fluxdaemon_rattleexplorer:8124",
+        "EXPLORER_PRICES=https://fluxprice.example.org/v1",
+        "EXPLORER_PUBLIC_URL=https://explorer.stache.beer"
+      ],
+      "commands": [],
+      "containerData": "/tmp",
+      "cpu": 0.2,
+      "ram": 100,
+      "hdd": 1,
+      "repoauth": ""
+    }
+  ],
+  "instances": 2,
+  "contacts": [],
+  "geolocation": [],
+  "nodes": [],
+  "expire": 88000,
+  "staticip": false,
+  "enterprise": ""
+}

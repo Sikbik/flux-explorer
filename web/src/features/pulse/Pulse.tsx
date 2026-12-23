@@ -68,7 +68,8 @@ function Hero() {
           <p className={s.lede}>
             Every 30 seconds one FluxNode produces a block and three more are paid, one from each tier.
           </p>
-          {time ? (
+          {/* A node still syncing has old blocks, and no next one to count down to. */}
+          {time && status.data?.synced !== false ? (
             <SlotRing lastBlockTime={time}>
               {producer && (
                 <p className={s.producer}>
@@ -88,7 +89,8 @@ function Hero() {
           <dl className={s.facts}>
             <div>
               <dt>FluxNodes</dt>
-              <dd>{total ? formatCount(total) : awaited(80)}</dd>
+              {/* None yet is a real answer, early in the chain that a syncing node is at. */}
+              <dd>{nodes ? formatCount(total) : awaited(80)}</dd>
               {nodes && (
                 <dd className={s.tierSplit}>
                   <SegmentBar
@@ -112,7 +114,7 @@ function Hero() {
             </div>
             <div>
               <dt>Block reward</dt>
-              <dd>{reward !== null ? formatFlux(reward) : failed ? "–" : "…"}</dd>
+              <dd>{reward !== null ? formatFlux(reward) : height || failed ? "–" : "…"}</dd>
               <dd className={s.factHint}>FLUX, split four ways</dd>
             </div>
             <div>

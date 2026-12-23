@@ -6,6 +6,7 @@ rattle_binary(
     visibility = ["//visibility:public"],
     whole_program = True,
     deps = [
+        "//crates/ascii",
         "//crates/directory",
         "//crates/server",
         "//crates/settings",

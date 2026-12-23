@@ -1,5 +1,6 @@
 /** Writes an address's history as a CSV file for tax software. It is all done in the browser. */
 import { useEffect, useRef, useState } from "react";
+import { usePriceHost } from "@/app/prices";
 import { useSource } from "@/app/source";
 import { formatCount, formatFlux } from "@/chain/units";
 import type { AddressSummary } from "@/data/contract";
@@ -72,6 +73,7 @@ export function ExportPanel({
   rewards: boolean;
 }) {
   const source = useSource();
+  const priceHost = usePriceHost();
   const [format, setFormat] = useState<FormatId>("koinly");
   /** 0 is every year */
   const [year, setYear] = useState(0);
@@ -190,8 +192,8 @@ export function ExportPanel({
       <p className={s.hint}>
         If you have more than one address, give each its own wallet in your tax tool, so that moves between them are not
         counted as sales. Times are UTC. Prices are in US dollars, worked out every five minutes from FLUX trades on
-        Gate and Base, from May 20, 2021 on. They come from fluxprice.example.org, which is asked only for the months an
-        export covers. Check the file against your own records; this is not tax advice.
+        Gate and Base, from May 20, 2021 on. They come from {priceHost ?? "a price service"}, which is asked only for
+        the months an export covers. Check the file against your own records; this is not tax advice.
       </p>
     </div>
   );

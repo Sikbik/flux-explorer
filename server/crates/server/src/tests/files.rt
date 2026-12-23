@@ -181,3 +181,21 @@ fn health_needs_no_api()
     let log = server.end();
     assert!(!log.contains("healthz") && !log.contains("readyz"));
 }
+
+#[test]
+#[unconfined]
+fn the_price_service_is_named_and_allowed()
+    panics_only_if { ⊤ }
+{
+    let server = start(vec![nowhere()], limits());
+    let config = server.get("/config.json", "");
+    assert!(config.status == 200 && config.text() == "{\"prices\":\"https://prices.example/v1\"}");
+    assert_eq!(config.field("Content-Type"), Some("application/json"));
+    assert_eq!(config.field("Cache-Control"), Some("no-store"));
+    let page = server.get("/", "");
+    let policy = page.field("Content-Security-Policy").unwrap();
+    assert!(policy.contains(" https://prices.example; object-src 'none'"));
+    let again = server.get("/", &format!("If-None-Match: {}\r\n", page.field("ETag").unwrap()));
+    assert!(again.status == 304 && again.field("Content-Security-Policy") == Some(policy));
+    server.end();
+}

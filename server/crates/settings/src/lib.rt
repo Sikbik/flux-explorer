@@ -12,19 +12,24 @@ use std::net::{IpAddr, SocketAddr};
 pub const USAGE: &str = "\
 Flux Explorer's web server.
 
-Usage: flux_explorer --root FOLDER [--listen IP:PORT] [--api HOST:PORT]
+Usage: flux_explorer --root FOLDER [--listen IP:PORT] [--api HOST:PORT] [--prices URL] [--public-url URL]
 
   --root FOLDER     The built website, which is read into memory once.
   --listen IP:PORT  Where to serve it. The default is 0.0.0.0:8080.
   --api HOST:PORT   The explorer API that /api is forwarded to. The default is 127.0.0.1:8124.
+  --prices URL      The price service that browsers ask. The default is https://fluxprice.example.org/v1.
+  --public-url URL  Where people reach the site, so that a shared link can show its picture.
   --help            Shows this text.
   --version         Shows the version.
 
-The variables EXPLORER_ROOT, EXPLORER_LISTEN and EXPLORER_API do the same. A flag wins over them.
+The variables EXPLORER_ROOT, EXPLORER_LISTEN, EXPLORER_API, EXPLORER_PRICES and
+EXPLORER_PUBLIC_URL do the same.
+A flag wins over them.
 ";
 
 const LISTEN: &[u8] = b"0.0.0.0:8080";
 const API: &[u8] = b"127.0.0.1:8124";
+const PRICES: &[u8] = b"https://fluxprice.example.org/v1";
 /// The most bytes in a host's name.
 const MAX_NAME: usize = 253;
 
@@ -34,6 +39,8 @@ pub struct Given<'a> {
     pub listen: Option<&'a [u8]>,
     pub root: Option<&'a [u8]>,
     pub api: Option<&'a [u8]>,
+    pub prices: Option<&'a [u8]>,
+    pub public_url: Option<&'a [u8]>,
 }
 
 /// What the program is asked to do.
@@ -50,6 +57,18 @@ pub struct Settings {
     /// The path of the folder that has the website.
     pub root: Vec<u8>,
     pub api: Api,
+    pub prices: Prices,
+    /// Where people reach the site, without a slash at its end, or nothing.
+    pub public_url: Vec<u8>,
+}
+
+/// The price service, which the browsers ask themselves.
+#[derive(Drop)]
+pub struct Prices {
+    /// The whole address, without a slash at its end.
+    pub url: Vec<u8>,
+    /// Its scheme, host and port, which is what a page has to be allowed to ask.
+    pub origin: Vec<u8>,
 }
 
 /// Where the explorer API is.
@@ -90,6 +109,8 @@ pub enum Mistake<'a> {
     Api(&'a [u8]),
     /// The API is asked for over TLS, which this server doesn't speak.
     Secure(&'a [u8]),
+    Prices(&'a [u8]),
+    PublicUrl(&'a [u8]),
 }
 
 impl Display for Mistake<'_> {
@@ -108,6 +129,12 @@ impl Display for Mistake<'_> {
             Mistake::Secure(text) => {
                 write!(f, "{} asks for TLS. The API is reached by plain HTTP, over a private network.", shown(text))
             }
+            Mistake::Prices(text) => {
+                write!(f, "{} isn't the address of a price service, such as https://fluxprice.example.org/v1.", shown(text))
+            }
+            Mistake::PublicUrl(text) => {
+                write!(f, "{} isn't an address of the site, such as https://explorer.example.org.", shown(text))
+            }
         }
     }
 }
@@ -123,7 +150,7 @@ fn shown(text: &[u8]) -> String {
 
 /// Reads the arguments that follow the program's name.
 pub fn read<'a>(arguments: &[&'a [u8]], variables: Given<'a>) -> Result<Command, Mistake<'a>> {
-    let mut flags = Given { listen: None, root: None, api: None };
+    let mut flags = Given { listen: None, root: None, api: None, prices: None, public_url: None };
     let mut next = 0;
     while next < arguments.len() {
         let argument = arguments[next];
@@ -144,6 +171,8 @@ pub fn read<'a>(arguments: &[&'a [u8]], variables: Given<'a>) -> Result<Command,
             b"--listen" => flags.listen.replace(value).is_some(),
             b"--root" => flags.root.replace(value).is_some(),
             b"--api" => flags.api.replace(value).is_some(),
+            b"--prices" => flags.prices.replace(value).is_some(),
+            b"--public-url" => flags.public_url.replace(value).is_some(),
             _ => return Err(Mistake::Unknown(argument)),
         };
         if was_given { return Err(Mistake::Twice(flag)); }
@@ -152,15 +181,24 @@ pub fn read<'a>(arguments: &[&'a [u8]], variables: Given<'a>) -> Result<Command,
     if root.is_empty() { return Err(Mistake::NoRoot); }
     let listen = pick(flags.listen, variables.listen).unwrap_or(LISTEN);
     let api = pick(flags.api, variables.api).unwrap_or(API);
+    let prices = pick(flags.prices, variables.prices).unwrap_or(PRICES);
+    let public_url = match pick(flags.public_url, variables.public_url) {
+        Some(given) if !given.is_empty() => web_address(given).ok_or(Mistake::PublicUrl(given))?.0,
+        _ => Vec::new(),
+    };
     Ok(Command::Serve(Settings {
         listen: socket(listen).ok_or(Mistake::Listen(listen))?,
         root: root.to_vec(),
         api: read_api(api)?,
+        prices: read_prices(prices)?,
+        public_url,
     }))
 }
 
 #[total]
-fn is_flag(text: &[u8]) -> bool { text == b"--listen" || text == b"--root" || text == b"--api" }
+fn is_flag(text: &[u8]) -> bool {
+    matches!(text, b"--listen" | b"--root" | b"--api" | b"--prices" | b"--public-url")
+}
 
 /// The flag's value, or else the variable's unless that is empty.
 #[total]
@@ -196,6 +234,49 @@ fn read_api(given: &[u8]) -> Result<Api, Mistake<'_>> {
         }
         _ => Err(wrong),
     }
+}
+
+fn read_prices(given: &[u8]) -> Result<Prices, Mistake<'_>> {
+    let (url, origin) = web_address(given).ok_or(Mistake::Prices(given))?;
+    Ok(Prices { url, origin })
+}
+
+/// Reads `https://HOST[:PORT][/PATH]`, or the same with `http://`, with or without a slash at the
+/// end. It gives the address without that slash, and its scheme, host and port.
+fn web_address(given: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let text = given.strip_suffix(b"/").unwrap_or(given);
+    let (scheme, rest): (&[u8], &[u8]) = if let Some(rest) = text.strip_prefix(b"https://") {
+        (b"https://", rest)
+    } else if let Some(rest) = text.strip_prefix(b"http://") {
+        (b"http://", rest)
+    } else {
+        return None;
+    };
+    let (place, path) = ascii::split_once(rest, b'/');
+    let (name, port) = ascii::split_once(place, b':');
+    if !is_name(name) { return None; }
+    if let Some(port) = port {
+        match ascii::number(port, 65_535) {
+            Some(port) if port > 0 => {}
+            _ => return None,
+        }
+    }
+    if let Some(path) = path {
+        if !is_path(path) { return None; }
+    }
+    let mut origin = scheme.to_vec();
+    origin.extend_from_slice(place);
+    Some((text.to_vec(), origin))
+}
+
+/// Whether the text has only what a path needs, none of which means anything in JSON.
+#[total]
+fn is_path(text: &[u8]) -> bool {
+    for &byte in text {
+        let is_plain = ascii::is_letter(byte) || ascii::is_digit(byte);
+        if !is_plain && !matches!(byte, b'.' | b'-' | b'_' | b'~' | b'/' | b'%') { return false; }
+    }
+    true
 }
 
 /// Whether the text can be a host's name.

@@ -3,7 +3,7 @@
  * made-up network, whose amounts are not FLUX.
  */
 import { useQuery } from "@tanstack/react-query";
-import { loadDaily, loadPrices } from "@/prices/client";
+import { loadDaily, loadPrices, pricesUrl } from "@/prices/client";
 import { latestPrice } from "@/prices/daily";
 import { PRICE_STEP } from "@/prices/format";
 import { useSource } from "./source";
@@ -19,6 +19,16 @@ export function useDailyPrices() {
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
   });
+}
+
+/** The host of the price service in use, to name it where its prices are explained. */
+export function usePriceHost(): string | null {
+  const query = useQuery({
+    queryKey: ["prices", "service"],
+    queryFn: async () => new URL(await pricesUrl()).host,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  return query.data ?? null;
 }
 
 export function usePriceNow(): number | null {

@@ -76,6 +76,48 @@ impl File {
     }
 }
 
+/// What the start page has where the site's own address goes.
+const SITE_URL: &[u8] = b"__SITE_URL__";
+
+/// Puts the site's address into the start page wherever the build left a place for it. A
+/// preview card needs the whole address of its picture, which only the one who runs the
+/// server knows. The page's compressed forms would still have the old text, so they go.
+pub fn point_at(entries: &mut Vec<(Vec<u8>, Vec<u8>)>, address: &[u8]) {
+    let mut changed = false;
+    for (name, bytes) in entries.iter_mut() {
+        if name.as_slice() == b"index.html" {
+            if let Some(page) = filled(bytes.as_slice(), SITE_URL, address) {
+                *bytes = page;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        entries.retain(|(name, _)| name.as_slice() != b"index.html.br" && name.as_slice() != b"index.html.gz");
+    }
+}
+
+/// The text with `with` wherever `mark` stood, or nothing if it stood nowhere.
+fn filled(text: &[u8], mark: &[u8], with: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    let mut found = false;
+    while let Some((&first, tail)) = rest.split_first() {
+        match rest.strip_prefix(mark) {
+            Some(after) => {
+                out.extend_from_slice(with);
+                rest = after;
+                found = true;
+            }
+            None => {
+                out.push(first);
+                rest = tail;
+            }
+        }
+    }
+    if found { Some(out) } else { None }
+}
+
 /// What a path leads to.
 #[derive(Clone, Copy)]
 pub enum Found<'a> {

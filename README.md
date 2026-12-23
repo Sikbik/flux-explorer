@@ -54,8 +54,8 @@ Dollar figures and the price on each row of a tax export come from a small servi
 trades on Gate and Base, back to May 2021. The CSV is made in your browser, which fetches only the
 months it needs, so the price service learns which months an export covers but never the address. If the
 service gives nothing, the dollar figures are left out and exports leave the price columns empty. To read
-another copy of it, build the site with `VITE_PRICES_URL` set and allow it in the server's
-`connect-src`.
+another copy of it, name it to the server in `EXPLORER_PRICES`, which tells the site and allows it (a site
+served by anything else takes `VITE_PRICES_URL` when it is built).
 
 What each source's terms allow is in [third-party notices](docs/THIRD_PARTY.md).
 
@@ -81,13 +81,17 @@ deploy/build.sh
 docker run --ulimit nofile=8192:8192 -p 8080:8080 flux-explorer --api <fluxd-rattle host>:8124
 ```
 
-TLS belongs to whatever stands in front of it.
+TLS belongs to whatever stands in front of it. Every flag has a variable too (`EXPLORER_API`,
+`EXPLORER_PRICES`, `EXPLORER_PUBLIC_URL`), which is how a Flux app sets them.
+
+[deploy/flux](deploy/flux/README.md) has the app specification that runs the explorer on Flux beside its own
+fluxd-rattle, and a script that rehearses it on any Docker server.
 
 ## Layout
 
 - `web/`: the web app (React, TypeScript, Vite; a three.js WebGPU globe)
 - `server/`: the web server, in Rattle
-- `deploy/`: the container build
+- `deploy/`: the container build and the Flux app specification
 - `docs/`: the API, server notes and third-party notices
 
 ## License

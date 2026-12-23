@@ -42,9 +42,20 @@ flux_explorer --root web/dist
 | `--root FOLDER` | `EXPLORER_ROOT` | none, required | The built website |
 | `--listen IP:PORT` | `EXPLORER_LISTEN` | `0.0.0.0:8080` | Where to serve it |
 | `--api HOST:PORT` | `EXPLORER_API` | `127.0.0.1:8124` | The explorer API |
+| `--prices URL` | `EXPLORER_PRICES` | `https://fluxprice.example.org/v1` | The price service that browsers ask |
+| `--public-url URL` | `EXPLORER_PUBLIC_URL` | none | Where people reach the site, for the picture of a shared link |
 
 A flag wins over its variable, and an empty variable counts as none. The API may have a name, which is
 looked up again every 30 seconds. `http://` before the API and a slash after it are allowed.
+
+The browsers ask the price service themselves, so its address is one that they can reach, with `https://`
+or `http://`. The server only tells them where it is, in `/config.json`, and allows it in the site's
+`Content-Security-Policy`. A page served over HTTPS can't ask a plain `http://` service.
+
+A shared link shows `og/card.jpg`, and apps such as Discord need its whole address. The server puts the
+public address wherever the start page has `__SITE_URL__`, and then sends that page uncompressed (it is
+small). Without one the picture's address stays relative, which most apps ignore. `web/scripts/build-card.mjs`
+makes the picture.
 
 To serve as many clients as it can, the process has to be allowed at least 2,144 open files (`ulimit -n`).
 With fewer it takes fewer clients, and says so when it starts. It uses about 7 MB of memory and the size of
@@ -66,6 +77,7 @@ Only `GET` and `HEAD`. Every response has a `Content-Security-Policy`, `X-Conten
 | `/readyz` | `200` if the API answers `/api/v1/status`, else `503` |
 | `/api/v1/events` | The event stream, see below |
 | `/api/*` | What the API answers |
+| `/config.json` | `{"prices":"..."}`, the price service that the site asks |
 | `/assets/*` | A file, `Cache-Control: public, max-age=31536000, immutable` |
 | any other file | The file, to be kept for an hour |
 | anything else | `index.html` with `Cache-Control: no-cache`, unless the path ends like a file's name (`404`) |

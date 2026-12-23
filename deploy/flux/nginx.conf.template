@@ -1,0 +1,45 @@
+# Stands in for Flux's load balancer in front of one instance of a simulated app (deploy/flux/simulate.sh):
+# TLS and a rate limit, in front of the port that the app publishes on 127.0.0.1:__PORT__.
+limit_req_zone $binary_remote_addr zone=__ZONE__:10m rate=20r/s;
+
+server {
+  listen 80;
+  listen [::]:80;
+  server_name __DOMAIN__;
+
+  location ^~ /.well-known/acme-challenge/ {
+    root /var/www/letsencrypt;
+  }
+
+  location / {
+    return 301 https://$host$request_uri;
+  }
+}
+
+server {
+  listen 443 ssl;
+  listen [::]:443 ssl;
+  http2 on;
+  server_name __DOMAIN__;
+
+  ssl_certificate /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+  include snippets/tls.conf;
+
+  client_max_body_size 1k;
+  # A test server, kept out of search results.
+  add_header X-Robots-Tag "noindex" always;
+
+  location / {
+    # A page is a few dozen requests at once, and the map can ask for many more as it walks.
+    limit_req zone=__ZONE__ burst=200 nodelay;
+    limit_req_status 429;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_connect_timeout 3s;
+    # The event stream stays open; the server sends a line every 15 seconds, and asks nginx not to buffer it.
+    proxy_read_timeout 90s;
+    proxy_pass http://127.0.0.1:__PORT__;
+  }
+}

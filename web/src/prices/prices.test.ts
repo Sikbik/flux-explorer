@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadDaily, loadPrices, PRICES_URL, priceAt } from "./client";
+import { BUILT_IN_PRICES, loadDaily, loadPrices, priceAt } from "./client";
 import { changeSince, formatPrice, formatUsd, highestPrice, latestPrice, worth } from "./daily";
 import { decodeSlots, monthOf, monthStart, slotOf } from "./format";
 
@@ -70,7 +70,7 @@ describe("pricing", () => {
     const asked: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       asked.push(url);
-      if (url === `${PRICES_URL}/index.json`) {
+      if (url === `${BUILT_IN_PRICES}/index.json`) {
         const months = { "2026-11": {}, "2026-10": {}, "2020-01": {} };
         return Response.json({ step: 300, source: "Test", license: "none", months });
       }
@@ -78,8 +78,8 @@ describe("pricing", () => {
     });
     const prices = await loadPrices([monthStart("2026-11") + 100]);
     expect(prices!.at(monthStart("2026-11") + 100)).toBe(0.5);
-    const wanted = ["2026-10.bin", "2026-11.bin", "index.json"].map((name) => `${PRICES_URL}/${name}`);
-    expect(asked.sort()).toEqual(wanted);
+    const wanted = ["2026-10.bin", "2026-11.bin", "index.json"].map((name) => `${BUILT_IN_PRICES}/${name}`);
+    expect(asked.filter((url) => url !== "/config.json").sort()).toEqual(wanted);
   });
 
   it("is null where the service gives none", async () => {
@@ -88,9 +88,21 @@ describe("pricing", () => {
     expect(await loadDaily()).toBe(null);
   });
 
-  it("asks only a service the server's policy lets the browser reach", () => {
-    const server = readFileSync(new URL("../../../server/crates/response/src/lib.rt", import.meta.url), "utf8");
-    const allowed = /connect-src ([^;]*);/.exec(server.replaceAll(/\\\n\s*/g, ""))?.[1]?.split(" ") ?? [];
-    expect(allowed).toContain(new URL(PRICES_URL).origin);
+  it("asks the price service the server names", async () => {
+    vi.resetModules();
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      if (url === "/config.json") return Response.json({ prices: "https://prices.example/v1" });
+      return new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
+    });
+    const client = await import("./client");
+    expect(await client.loadDaily()).toBe(null);
+    expect(asked).toEqual(["/config.json", "https://prices.example/v1/daily.json"]);
+  });
+
+  it("is built with the price service the server allows unless told otherwise", () => {
+    const settings = readFileSync(new URL("../../../server/crates/settings/src/lib.rt", import.meta.url), "utf8");
+    expect(/const PRICES: &\[u8\] = b"([^"]*)";/.exec(settings)?.[1]).toBe(BUILT_IN_PRICES);
   });
 });

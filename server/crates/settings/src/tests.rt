@@ -2,7 +2,7 @@
 
 use super::*;
 
-const NOTHING: Given<'static> = Given { listen: None, root: None, api: None };
+const NOTHING: Given<'static> = Given { listen: None, root: None, api: None, prices: None, public_url: None };
 
 fn settings(arguments: &[&'static [u8]], variables: Given<'static>) -> Settings
     panics_only_if { ⊤ }
@@ -39,7 +39,7 @@ fn only_the_folder_has_no_default()
 fn a_flag_wins_over_a_variable()
     panics_only_if { ⊤ }
 {
-    let variables = Given { listen: Some(b"127.0.0.1:1"), root: Some(b"/a"), api: Some(b"10.0.0.2:5") };
+    let variables = Given { listen: Some(b"127.0.0.1:1"), root: Some(b"/a"), api: Some(b"10.0.0.2:5"), prices: None, public_url: None };
     let it = settings(&[], variables);
     assert!(it.root == b"/a".to_vec() && it.listen.port() == 1 && it.api.port == 5);
     let it = settings(&[b"--listen=[::1]:2", b"--root", b"/b"], variables);
@@ -51,9 +51,29 @@ fn a_flag_wins_over_a_variable()
 fn an_empty_variable_is_none()
     panics_only_if { ⊤ }
 {
-    let it = settings(&[], Given { listen: Some(b""), root: Some(b"/a"), api: Some(b"") });
+    let it = settings(&[], Given { listen: Some(b""), root: Some(b"/a"), api: Some(b""), prices: Some(b""), public_url: None });
     assert!(it.listen.port() == 8080 && it.api.port == 8124);
-    assert_eq!(mistake(&[], Given { listen: None, root: Some(b""), api: None }), Mistake::NoRoot);
+    assert_eq!(mistake(&[], Given { listen: None, root: Some(b""), api: None, prices: None, public_url: None }), Mistake::NoRoot);
+}
+
+#[test]
+fn the_price_service_can_be_named()
+    panics_only_if { ⊤ }
+{
+    let it = settings(&[b"--root=/s"], NOTHING);
+    assert!(it.prices.url == b"https://fluxprice.example.org/v1".to_vec());
+    assert!(it.prices.origin == b"https://fluxprice.example.org".to_vec());
+    let variables = Given { listen: None, root: Some(b"/s"), api: None, prices: Some(b"http://prices:3220/v1/"), public_url: None };
+    let it = settings(&[], variables);
+    assert!(it.prices.url == b"http://prices:3220/v1".to_vec() && it.prices.origin == b"http://prices:3220".to_vec());
+    let it = settings(&[b"--prices", b"https://example.org"], variables);
+    assert!(it.prices.url == b"https://example.org".to_vec() && it.prices.origin == it.prices.url);
+    for wrong in [
+        b"example.org".as_slice(), b"ftp://example.org", b"https://", b"https://exa mple.org", b"https://a;b",
+        b"https://a:0", b"https://a:x", b"https://a/v 1", b"https://a/\"", b"https://a/v1?x=1",
+    ] {
+        assert_eq!(mistake(&[b"--root=/s", b"--prices", wrong], NOTHING), Mistake::Prices(wrong));
+    }
 }
 
 #[test]
@@ -113,4 +133,18 @@ fn mistakes_are_shown_without_strange_bytes()
 {
     assert_eq!(Mistake::Unknown(b"a b\n\x1b").to_string().as_str(), "\"a b??\" isn't an option.");
     assert_eq!(Mistake::Listen(b"").to_string().as_str(), "An empty text isn't an address to listen on, such as 0.0.0.0:8080.");
+}
+
+#[test]
+fn the_sites_own_address_can_be_given()
+    panics_only_if { ⊤ }
+{
+    assert!(settings(&[b"--root=/s"], NOTHING).public_url.is_empty());
+    let variables = Given { root: Some(b"/s"), public_url: Some(b"https://explorer.example.org/"), ..NOTHING };
+    assert!(settings(&[], variables).public_url == b"https://explorer.example.org".to_vec());
+    let it = settings(&[b"--public-url", b"http://localhost:8080"], variables);
+    assert!(it.public_url == b"http://localhost:8080".to_vec());
+    for wrong in [b"explorer.example.org".as_slice(), b"https://", b"https://a\"b", b"javascript:alert(1)"] {
+        assert_eq!(mistake(&[b"--root=/s", b"--public-url", wrong], NOTHING), Mistake::PublicUrl(wrong));
+    }
 }

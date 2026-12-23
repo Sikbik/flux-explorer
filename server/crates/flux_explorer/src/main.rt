@@ -6,6 +6,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+use ascii::Value;
 use directory::Directory;
 use server::{Limits, Parts, Server};
 use settings::{Command, Given, Host, Settings};
@@ -39,7 +40,8 @@ fn main() -> u8 {
     while let Some(argument) = rest.next_bytes() { arguments.push(argument); }
     let variables = Given {
         listen: env::var_bytes(b"EXPLORER_LISTEN"), root: env::var_bytes(b"EXPLORER_ROOT"),
-        api: env::var_bytes(b"EXPLORER_API"),
+        api: env::var_bytes(b"EXPLORER_API"), prices: env::var_bytes(b"EXPLORER_PRICES"),
+        public_url: env::var_bytes(b"EXPLORER_PUBLIC_URL"),
     };
     let settings = match settings::read(arguments.as_slice(), variables) {
         Ok(Command::Serve(settings)) => settings,
@@ -81,8 +83,14 @@ fn serve(settings: Settings) -> Result<(), String> {
         .map_err(|error| format!("Signals cannot be received: {error}"))?;
     let root = RefPath::from(RefOsStr::from_bytes(settings.root.as_slice()));
     let shown_root = String::from_utf8_lossy(settings.root.as_slice()).into_owned();
-    let entries = site::load(root).map_err(|error| format!("The website in {shown_root} cannot be read: {error}"))?;
+    let mut entries = site::load(root).map_err(|error| format!("The website in {shown_root} cannot be read: {error}"))?;
+    site::point_at(&mut entries, settings.public_url.as_slice());
     let site = Site::new(entries).map_err(|_| format!("There is no index.html in {shown_root}."))?;
+    let prices = Value::new(settings.prices.origin.as_slice())
+        .ok_or_else(|| String::from("The address of the price service cannot be quoted."))?;
+    let mut config = b"{\"prices\":\"".to_vec();
+    config.extend_from_slice(settings.prices.url.as_slice());
+    config.extend_from_slice(b"\"}");
     let listener = Listener::bind(settings.listen)
         .map_err(|error| format!("The server cannot listen on {}: {error}", settings.listen))?;
 
@@ -105,8 +113,15 @@ fn serve(settings: Settings) -> Result<(), String> {
     let address = listener.address().map_err(|error| format!("The port is unknown: {error}"))?;
     let host = settings.api.text();
     let shown_host = String::from_utf8_lossy(host.text()).into_owned();
+    let shown_prices = String::from_utf8_lossy(settings.prices.url.as_slice()).into_owned();
+    let known_as = if settings.public_url.is_empty() {
+        String::new()
+    } else {
+        format!(" as {}", String::from_utf8_lossy(settings.public_url.as_slice()).into_owned())
+    };
     say(&format!(
-        "Serving {} files from {shown_root} on http://{address}, with the API at {shown_host}.\n", site.len(),
+        "Serving {} files from {shown_root} on http://{address}{known_as}, with the API at {shown_host} and \
+         prices from {shown_prices}.\n", site.len(),
     ));
     if limits.clients < usual.clients {
         say(&format!(
@@ -114,8 +129,10 @@ fn serve(settings: Settings) -> Result<(), String> {
             usual.clients,
         ));
     }
-    let mut server = Server::new(Parts { site: &site, directory: &directory, host, listener, output: OUTPUT, limits })
-        .map_err(|error| format!("The server cannot start: {error}"))?;
+    let parts = Parts {
+        site: &site, directory: &directory, host, prices, config: config.as_slice(), listener, output: OUTPUT, limits,
+    };
+    let mut server = Server::new(parts).map_err(|error| format!("The server cannot start: {error}"))?;
     server.run(signals.as_raw_fd()).map_err(|error| format!("The server failed: {error}"))
 }
 
