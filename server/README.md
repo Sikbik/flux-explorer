@@ -26,10 +26,10 @@ bazel test //...                  # all tests
 ```
 
 With a toolchain in another place, add `--override_module=rattle=/path/to/rattle/rattle`. The first build
-checks the standard library once, which takes a few minutes and several gigabytes of memory. The program is
-then at `bazel-bin/crates/flux_explorer/flux_explorer`. It is statically linked and needs no other file, so
-it runs in an empty container. The notes about AVX-512 that the build prints are about parts of the compressor
-that the server doesn't use.
+checks the standard library once. On four processors that takes about eight minutes, up to 10 GB of memory and
+13 GB of disk. The program is then at `bazel-bin/crates/flux_explorer/flux_explorer`. It is statically linked
+and needs no other file, so it runs in an empty container. The notes about AVX-512 that the build prints are
+about parts of the compressor that the server doesn't use.
 
 `deploy/build.sh` builds the site and the server, and packs both into an image with nothing else in it but their
 licenses.
