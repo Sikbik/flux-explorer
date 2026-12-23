@@ -83,6 +83,31 @@ async function comeBack() {
   await tab.close();
 }
 
+/**
+ * Updates the site under an open tab, which takes away the scripts or the stylesheets of the version it has. The next
+ * page then has to come in the new version, by itself.
+ */
+async function outliveUpdate(missing) {
+  path = `/ after an update without the old ${missing} files`;
+  const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await tab.goto(`${site}/?source=demo`);
+  await tab.locator('main a[href^="/block/"]').first().waitFor({ timeout: 20_000 });
+  let updated = false;
+  tab.on("request", (request) => {
+    if (request.isNavigationRequest()) updated = true;
+  });
+  await tab.route(`**/assets/*.${missing}`, (route) => (updated ? route.continue() : route.fulfill({ status: 404 })));
+  try {
+    await tab.locator('nav a[href^="/supply"]').first().click({ timeout: 20_000 });
+    await tab.getByRole("heading", { level: 1, name: "Supply" }).waitFor({ timeout: 20_000 });
+    if (!updated) wrong.push(`${path}: the next page came without them`);
+  } catch {
+    wrong.push(`${path}: the next page did not come, but "${await tab.locator("main h1").first().innerText()}"`);
+  }
+  console.log(`${path}  ${await tab.title()}`);
+  await tab.close();
+}
+
 const block = await open("/", "/block/");
 await open(await open(block, "/tx/"));
 const node = await open("/nodes", "/node/");
@@ -92,6 +117,8 @@ await open(address);
 await open(address.replace("/address/", "/constellation/"));
 for (const at of ["/blocks", "/constellation", "/observatory", "/supply", "/cloud", "/apps"]) await open(at);
 await comeBack();
+await outliveUpdate("js");
+await outliveUpdate("css");
 await browser.close();
 
 if (wrong.length > 0) {

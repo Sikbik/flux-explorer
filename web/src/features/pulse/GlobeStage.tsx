@@ -12,7 +12,8 @@ import { useSettings } from "@/lib/settings";
 import { HexMark, shorten, tierColor } from "@/ui/primitives";
 import s from "./pulse.module.css";
 
-const GlobePicture = lazy(() => import("./GlobePicture"));
+/** Without its file, which an update of the site may have taken away, there is no picture. The page can do without. */
+const GlobePicture = lazy(() => import("./GlobePicture").catch(() => ({ default: () => <></> })));
 
 const TIER_ROLES = new Set(["cumulus", "nimbus", "stratus"]);
 
