@@ -1,4 +1,4 @@
-The Flux symbol files in this folder come from the Flux media kit. Flux, the Flux logo and the Flux
-symbol are trademarks of their owners. This project draws the symbol only to stand for the Flux
+The Flux symbol files in this folder come from the Flux media kit. The Flux name, logo and symbol
+belong to their owners. This project draws the symbol only to stand for the Flux
 network, in the colours the Flux Brand Book allows. The symbol files are not covered by the MIT
 license of this repository.

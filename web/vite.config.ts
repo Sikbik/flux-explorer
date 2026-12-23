@@ -26,7 +26,7 @@ function ownLicenceFirst(): Plugin {
 
 ${own}
 
-The Flux name and logo are trademarks of their owners and are not covered by this licence.
+This licence does not cover the Flux name or logo, which belong to their owners.
 
 --------------------------------------------------------------------------------
 
