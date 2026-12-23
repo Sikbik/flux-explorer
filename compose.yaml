@@ -1,0 +1,31 @@
+# The explorer with a fluxd-rattle node of its own, at http://localhost:8080
+#
+#   docker compose up -d              start both; the node syncs the chain first
+#   docker compose logs -f daemon     how far it is
+#   docker compose down               stop both and keep the chain
+#
+# The node needs x86-64 Linux with AVX2, 1 GB of memory and 35 GB of disk.
+services:
+  explorer:
+    image: ghcr.io/sikbik/flux-explorer:latest
+    ports:
+      - "8080:8080"
+    environment:
+      EXPLORER_API: daemon:8124
+      # Where people reach the site, so that a shared link shows its picture:
+      # EXPLORER_PUBLIC_URL: https://explorer.example.org
+    ulimits:
+      nofile: 8192
+    restart: unless-stopped
+
+  daemon:
+    image: ghcr.io/sikbik/fluxd-rattle:latest
+    environment:
+      FLUXD_INDEX: "on"
+      FLUXD_RPC: "off"
+    volumes:
+      - chain:/data
+    restart: unless-stopped
+
+volumes:
+  chain:
