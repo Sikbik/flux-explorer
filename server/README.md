@@ -21,9 +21,8 @@ The Rattle toolchain is not part of this repository. The build takes it from a c
 some hours once. Then, from `server/`:
 
 ```sh
-bazel=../../fluxd-rattle/.toolchain/bin/bazel
-$bazel build //:flux_explorer      # checks every proof, then builds the program
-$bazel test //...                  # all tests
+bazel build //:flux_explorer      # checks every proof, then builds the program
+bazel test //...                  # all tests
 ```
 
 With a toolchain in another place, add `--override_module=rattle=/path/to/rattle/rattle`. The first build
@@ -35,7 +34,7 @@ that the server doesn't use.
 `deploy/build.sh` builds the site and the server, and packs both into an image with nothing else in it but their
 licenses.
 
-While working on a crate, `$bazel run //crates/NAME:NAME.dev` checks its proofs in seconds and lists the
+While working on a crate, `bazel run //crates/NAME:NAME.dev` checks its proofs in seconds and lists the
 open goals. Only a build or a test gives a verdict.
 
 ## Run
@@ -188,7 +187,7 @@ The compressor itself (DEFLATE) is a crate of the Rattle toolchain, from `exampl
 smaller than what zlib makes of it at its usual level. To see for yourself:
 
 ```sh
-$bazel build //crates/gzip_trial
+bazel build //crates/gzip_trial
 trial=bazel-bin/crates/gzip_trial/gzip_trial
 $trial < nodes.json | gzip -dc | cmp - nodes.json    # says nothing if they are the same
 $trial 20 < nodes.json                               # the sizes and the time

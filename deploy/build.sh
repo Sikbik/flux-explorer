@@ -1,12 +1,12 @@
 #!/bin/sh
 # Builds the site and the web server, then a container image holding only those two.
 # Usage: deploy/build.sh [image-tag]
-# BAZEL names the bazel of the Rattle toolchain and RATTLE its source tree; by default those of fluxd-rattle
-# beside this repository.
+# RATTLE names the source tree of the Rattle toolchain, by default that of fluxd-rattle beside this repository.
+# BAZEL names another bazel than the one in PATH.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-bazel=${BAZEL:-"$root/../fluxd-rattle/.toolchain/bin/bazel"}
+bazel=${BAZEL:-bazel}
 rattle=${RATTLE:-"$root/../fluxd-rattle/.toolchain/rattle"}
 tag=${1:-flux-explorer}
 
