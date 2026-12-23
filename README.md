@@ -27,7 +27,7 @@ one on, or from Flux's public APIs when it has no node of its own.
   paid for it.
 - **Addresses.** The balance over time, everyone an address dealt with, and the FLUX it claimed or can still
   claim on other chains. A history exports as a CSV for tax software (Koinly, CoinTracker, CoinLedger, Summ) or
-  a spreadsheet, with the price of FLUX at the time of each row.
+  a spreadsheet.
 - **Constellation.** FLUX moving between addresses, drawn as stars and followed up to four hops, back to where
   it came from or on to where it went. The whole history can be replayed.
 - **Rich list, Observatory, Supply.** Who holds FLUX, how the chain behaves over time, whether the block lottery
@@ -61,7 +61,7 @@ The node first checks the whole chain. That takes
 computer. The site is up right away and says how far the node has come.
 
 Both also run as an app on Flux itself: [deploy/flux](deploy/flux/README.md) has the specification and what it
-costs.
+costs. For dollar figures, give the site a [price service](docs/DATA.md#prices).
 
 ## Where the data comes from
 

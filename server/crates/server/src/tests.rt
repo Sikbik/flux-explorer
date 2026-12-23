@@ -72,7 +72,7 @@ fn start(api: Vec<SocketAddr>, limits: Limits) -> Running
         let (site, directory) = (site(), Directory::new(api));
         let parts = Parts {
             site: &site, directory: &directory, host: Word::new(b"api:1").unwrap(), listener,
-            prices: Value::new(b"https://prices.example").unwrap(), config: b"{\"prices\":\"https://prices.example/v1\"}",
+            prices: Value::new(b"https://prices.example"), config: b"{\"prices\":\"https://prices.example/v1\"}",
             output: output.as_raw_fd(), limits,
         };
         let mut server = Server::new(parts).unwrap();

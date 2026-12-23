@@ -1,7 +1,7 @@
-/** The price of FLUX over time, as the price service works it out from trades. */
+/** The price of FLUX over time, from the price service. */
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { useDailyPrices } from "@/app/prices";
+import { useDailyPrices, usePriceSite } from "@/app/prices";
 import { formatDate } from "@/lib/time";
 import { changeSince, dailyPoints, formatPrice, highestPrice, latestPrice } from "@/prices/daily";
 import { Change, Panel, Segmented } from "@/ui/primitives";
@@ -22,6 +22,7 @@ const SINCE = [
 
 export function PricePanel() {
   const daily = useDailyPrices().data;
+  const site = usePriceSite();
   const [range, setRange] = useState<number>(365);
   const price = daily ? latestPrice(daily) : null;
   // A link to the price shows it once the chart is there, which may be after the page is.
@@ -39,7 +40,19 @@ export function PricePanel() {
     <div id="price" ref={anchor} className={s.anchor}>
       <Panel
         title="Price"
-        subtitle="One FLUX in US dollars at the end of each day (UTC), from trades on Gate and Base"
+        subtitle={
+          <>
+            One FLUX in US dollars at the end of each day (UTC)
+            {site && (
+              <>
+                , from{" "}
+                <a href={site.origin} rel="noreferrer" target="_blank">
+                  {site.host}
+                </a>
+              </>
+            )}
+          </>
+        }
         actions={<Segmented<number> label="Range" value={range} onChange={setRange} options={RANGES} />}
       >
         <dl className={s.figures}>

@@ -28,7 +28,7 @@ names. Whether that node was due, and whether each transaction is valid, only a 
 | Apps on Flux | `api.runonflux.io` | Which app you open, and which payment for an app |
 | FLUX claimed on other chains | Flux Fusion, at `fusion.runonflux.io` | The Flux address that you look at |
 | What a claim's destination holds today | A public node of that chain: PublicNode, TronGrid, AlgoNode, or Kadena's community node | The address on that chain. Fold the section away and they are not asked |
-| Prices | The price service at [fluxprice.example.org](https://fluxprice.example.org) | Which months you need prices for, never an address |
+| [Prices](#prices) | The site's price service, if it has one | Which months you need prices for, never an address |
 
 **App specifications** carry environment variables, commands and registry logins next to what an explorer should
 show. The site reads only names, descriptions, owners, images, resources, ports, domains and placement rules. It
@@ -36,7 +36,16 @@ never shows or keeps the rest.
 
 **A tax export** is made in your browser. Nobody else sees the file.
 
-**Prices** are worked out every five minutes from public trades on Gate and Base, back to May 2021. If the service
-is away, dollar figures are left out and exports leave their price columns empty. To read them from somewhere
-else, set [`EXPLORER_PRICES`](../server/README.md#run) on the server, or `VITE_PRICES_URL` when you build the site for
-another web server.
+## Prices
+
+The explorer comes without prices. Give it a price service in [`EXPLORER_PRICES`](../server/README.md#run), or in
+`VITE_PRICES_URL` when you build the site for another web server. Then the site shows what FLUX amounts are worth,
+and a tax export has the price at the time of each row.
+
+Such a service is a folder of files that other sites may read (`Access-Control-Allow-Origin: *`):
+
+| File | What is in it |
+|---|---|
+| `index.json` | `{"step": 300, "source": "...", "license": "...", "months": {"2026-12": {}}}`: the seconds that a price is for, where the prices come from, and the months there are |
+| `2026-12.bin` | The US dollars for one FLUX in each five minutes of the month (UTC), as 32 bit floats, little endian. NaN where there is no price |
+| `daily.json` | `{"from": 18767, "close": [0.21, null]}`: the last price of each day, from a day counted from January 1, 1970 on |

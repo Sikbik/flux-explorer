@@ -60,14 +60,14 @@ fn an_empty_variable_is_none()
 fn the_price_service_can_be_named()
     panics_only_if { ⊤ }
 {
-    let it = settings(&[b"--root=/s"], NOTHING);
-    assert!(it.prices.url == b"https://fluxprice.example.org/v1".to_vec());
-    assert!(it.prices.origin == b"https://fluxprice.example.org".to_vec());
+    assert!(settings(&[b"--root=/s"], NOTHING).prices.is_none());
     let variables = Given { listen: None, root: Some(b"/s"), api: None, prices: Some(b"http://prices:3220/v1/"), public_url: None };
-    let it = settings(&[], variables);
-    assert!(it.prices.url == b"http://prices:3220/v1".to_vec() && it.prices.origin == b"http://prices:3220".to_vec());
-    let it = settings(&[b"--prices", b"https://example.org"], variables);
-    assert!(it.prices.url == b"https://example.org".to_vec() && it.prices.origin == it.prices.url);
+    let it = settings(&[], variables).prices.unwrap();
+    assert!(it.url == b"http://prices:3220/v1".to_vec() && it.origin == b"http://prices:3220".to_vec());
+    let it = settings(&[b"--prices", b"https://example.org"], variables).prices.unwrap();
+    assert!(it.url == b"https://example.org".to_vec() && it.origin == it.url);
+    // An empty flag takes back what the variable says.
+    assert!(settings(&[b"--prices="], variables).prices.is_none());
     for wrong in [
         b"example.org".as_slice(), b"ftp://example.org", b"https://", b"https://exa mple.org", b"https://a;b",
         b"https://a:0", b"https://a:x", b"https://a/v 1", b"https://a/\"", b"https://a/v1?x=1",

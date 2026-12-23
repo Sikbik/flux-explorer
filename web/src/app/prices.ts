@@ -1,6 +1,6 @@
 /**
- * FLUX's price, for showing what amounts are worth. Null where the price service gives none, and with the
- * made-up network, whose amounts are not FLUX.
+ * FLUX's price, for showing what amounts are worth. Null where there is no price service or it gives none, and with
+ * the made-up network, whose amounts are not FLUX.
  */
 import { useQuery } from "@tanstack/react-query";
 import { loadDaily, loadPrices, pricesUrl } from "@/prices/client";
@@ -21,11 +21,16 @@ export function useDailyPrices() {
   });
 }
 
-/** The host of the price service in use, to name it where its prices are explained. */
-export function usePriceHost(): string | null {
+/** The site of the price service in use, to name it where its prices are shown, or null if there is none. */
+export function usePriceSite(): { host: string; origin: string } | null {
+  const real = useSource().id !== "demo";
   const query = useQuery({
-    queryKey: ["prices", "service"],
-    queryFn: async () => new URL(await pricesUrl()).host,
+    queryKey: ["prices", "site", real],
+    enabled: real,
+    queryFn: async () => {
+      const url = await pricesUrl();
+      return url === null ? null : new URL(url);
+    },
     staleTime: Number.POSITIVE_INFINITY,
   });
   return query.data ?? null;

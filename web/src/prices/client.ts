@@ -1,4 +1,4 @@
-/** The price history of the price service, to price transactions at their time. */
+/** Reads the price history of a price service, to price transactions at their time. */
 import {
   DAILY_FILE,
   type DailyPrices,
@@ -10,27 +10,27 @@ import {
   slotOf,
 } from "./format";
 
-/** The price service that the site is built with, which the server can replace by its own setting. */
-export const BUILT_IN_PRICES: string = import.meta.env.VITE_PRICES_URL ?? "https://fluxprice.example.org/v1";
+/** The price service of a site that another web server serves, if it was built with one. */
+const BUILT_IN: string | null = import.meta.env.VITE_PRICES_URL ?? null;
 
-let named: Promise<string> | undefined;
+let named: Promise<string | null> | undefined;
 
 /**
- * Where the prices are read: the service that the server names in `/config.json` (`EXPLORER_PRICES`), which its
- * security policy allows the browser to ask, or else the built-in one.
+ * Where the prices are read, or null if there is no price service. The explorer's server names one in `/config.json`
+ * (`EXPLORER_PRICES`), and its security policy then allows the browser to ask it.
  */
-export function pricesUrl(): Promise<string> {
+export function pricesUrl(): Promise<string | null> {
   named ??= fetch("/config.json")
     .then(async (response) => {
       // A server without the file answers with a page, or with an error.
-      if (!response.ok || !response.headers.get("content-type")?.includes("json")) return BUILT_IN_PRICES;
+      if (!response.ok || !response.headers.get("content-type")?.includes("json")) return BUILT_IN;
       const { prices } = (await response.json()) as { prices?: unknown };
-      return typeof prices === "string" ? prices : BUILT_IN_PRICES;
+      return typeof prices === "string" ? prices : null;
     })
     .catch(() => {
-      // Ask again next time rather than settle for the built-in one after a passing failure.
+      // Ask again next time rather than settle for this after a passing failure.
       named = undefined;
-      return BUILT_IN_PRICES;
+      return BUILT_IN;
     });
   return named;
 }
@@ -57,11 +57,12 @@ export function priceAt(months: ReadonlyMap<string, Float32Array>, time: number)
 }
 
 /**
- * The prices around the given times, or null if the service has none to give. Only the months asked about are
+ * The prices around the given times, or null if there is no service or it has none to give. Only the months asked about are
  * read, so the service learns which months an export covers, and never the address.
  */
 export async function loadPrices(times: Iterable<number>, signal?: AbortSignal): Promise<Prices | null> {
   const service = await pricesUrl();
+  if (service === null) return null;
   const response = await fetch(`${service}/index.json`, { signal });
   if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
   const index = (await response.json()) as PriceIndex;
@@ -81,9 +82,11 @@ export async function loadPrices(times: Iterable<number>, signal?: AbortSignal):
   return { source: index.source, license: index.license, at: (time) => priceAt(months, time) };
 }
 
-/** The daily prices, or null if the service has none to give. */
+/** The daily prices, or null if there is no service or it has none to give. */
 export async function loadDaily(signal?: AbortSignal): Promise<DailyPrices | null> {
-  const response = await fetch(`${await pricesUrl()}/${DAILY_FILE}`, { signal });
+  const service = await pricesUrl();
+  if (service === null) return null;
+  const response = await fetch(`${service}/${DAILY_FILE}`, { signal });
   if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
   const daily = (await response.json()) as DailyPrices;
   return Number.isInteger(daily.from) && Array.isArray(daily.close) ? daily : null;

@@ -17,7 +17,7 @@ Usage: flux_explorer --root FOLDER [--listen IP:PORT] [--api HOST:PORT] [--price
   --root FOLDER     The built website, which is read into memory once.
   --listen IP:PORT  Where to serve it. The default is 0.0.0.0:8080.
   --api HOST:PORT   The explorer API that /api is forwarded to. The default is 127.0.0.1:8124.
-  --prices URL      The price service that browsers ask. The default is https://fluxprice.example.org/v1.
+  --prices URL      The price service that browsers ask. Without one the site shows no dollars.
   --public-url URL  Where people reach the site, so that a shared link can show its picture.
   --help            Shows this text.
   --version         Shows the version.
@@ -29,7 +29,6 @@ A flag wins over them.
 
 const LISTEN: &[u8] = b"0.0.0.0:8080";
 const API: &[u8] = b"127.0.0.1:8124";
-const PRICES: &[u8] = b"https://fluxprice.example.org/v1";
 /// The most bytes in a host's name.
 const MAX_NAME: usize = 253;
 
@@ -57,7 +56,8 @@ pub struct Settings {
     /// The path of the folder that has the website.
     pub root: Vec<u8>,
     pub api: Api,
-    pub prices: Prices,
+    /// The price service, if the site has one.
+    pub prices: Option<Prices>,
     /// Where people reach the site, without a slash at its end, or nothing.
     pub public_url: Vec<u8>,
 }
@@ -130,7 +130,7 @@ impl Display for Mistake<'_> {
                 write!(f, "{} asks for TLS. The API is reached by plain HTTP, over a private network.", shown(text))
             }
             Mistake::Prices(text) => {
-                write!(f, "{} isn't the address of a price service, such as https://fluxprice.example.org/v1.", shown(text))
+                write!(f, "{} isn't the address of a price service, such as https://prices.example.org/v1.", shown(text))
             }
             Mistake::PublicUrl(text) => {
                 write!(f, "{} isn't an address of the site, such as https://explorer.example.org.", shown(text))
@@ -181,7 +181,10 @@ pub fn read<'a>(arguments: &[&'a [u8]], variables: Given<'a>) -> Result<Command,
     if root.is_empty() { return Err(Mistake::NoRoot); }
     let listen = pick(flags.listen, variables.listen).unwrap_or(LISTEN);
     let api = pick(flags.api, variables.api).unwrap_or(API);
-    let prices = pick(flags.prices, variables.prices).unwrap_or(PRICES);
+    let prices = match pick(flags.prices, variables.prices) {
+        Some(given) if !given.is_empty() => Some(read_prices(given)?),
+        _ => None,
+    };
     let public_url = match pick(flags.public_url, variables.public_url) {
         Some(given) if !given.is_empty() => web_address(given).ok_or(Mistake::PublicUrl(given))?.0,
         _ => Vec::new(),
@@ -190,7 +193,7 @@ pub fn read<'a>(arguments: &[&'a [u8]], variables: Given<'a>) -> Result<Command,
         listen: socket(listen).ok_or(Mistake::Listen(listen))?,
         root: root.to_vec(),
         api: read_api(api)?,
-        prices: read_prices(prices)?,
+        prices,
         public_url,
     }))
 }

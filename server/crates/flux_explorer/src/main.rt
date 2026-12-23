@@ -86,11 +86,23 @@ fn serve(settings: Settings) -> Result<(), String> {
     let mut entries = site::load(root).map_err(|error| format!("The website in {shown_root} cannot be read: {error}"))?;
     site::point_at(&mut entries, settings.public_url.as_slice());
     let site = Site::new(entries).map_err(|_| format!("There is no index.html in {shown_root}."))?;
-    let prices = Value::new(settings.prices.origin.as_slice())
-        .ok_or_else(|| String::from("The address of the price service cannot be quoted."))?;
-    let mut config = b"{\"prices\":\"".to_vec();
-    config.extend_from_slice(settings.prices.url.as_slice());
-    config.extend_from_slice(b"\"}");
+    let mut config = b"{\"prices\":".to_vec();
+    let (prices, shown_prices) = match &settings.prices {
+        Some(service) => {
+            config.push(b'"');
+            config.extend_from_slice(service.url.as_slice());
+            config.push(b'"');
+            let origin = Value::new(service.origin.as_slice())
+                .ok_or_else(|| String::from("The address of the price service cannot be quoted."))?;
+            let shown = String::from_utf8_lossy(service.url.as_slice()).into_owned();
+            (Some(origin), format!(" and prices from {shown}"))
+        }
+        None => {
+            config.extend_from_slice(b"null");
+            (None, String::new())
+        }
+    };
+    config.push(b'}');
     let listener = Listener::bind(settings.listen)
         .map_err(|error| format!("The server cannot listen on {}: {error}", settings.listen))?;
 
@@ -113,15 +125,14 @@ fn serve(settings: Settings) -> Result<(), String> {
     let address = listener.address().map_err(|error| format!("The port is unknown: {error}"))?;
     let host = settings.api.text();
     let shown_host = String::from_utf8_lossy(host.text()).into_owned();
-    let shown_prices = String::from_utf8_lossy(settings.prices.url.as_slice()).into_owned();
     let known_as = if settings.public_url.is_empty() {
         String::new()
     } else {
         format!(" as {}", String::from_utf8_lossy(settings.public_url.as_slice()).into_owned())
     };
     say(&format!(
-        "Serving {} files from {shown_root} on http://{address}{known_as}, with the API at {shown_host} and \
-         prices from {shown_prices}.\n", site.len(),
+        "Serving {} files from {shown_root} on http://{address}{known_as}, with the API at \
+         {shown_host}{shown_prices}.\n", site.len(),
     ));
     if limits.clients < usual.clients {
         say(&format!(

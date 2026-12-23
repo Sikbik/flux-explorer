@@ -14,6 +14,8 @@ services:
       EXPLORER_API: daemon:8124
       # Where people reach the site, so that a shared link shows its picture:
       # EXPLORER_PUBLIC_URL: https://explorer.example.org
+      # A price service, for dollar figures (docs/DATA.md says what it serves):
+      # EXPLORER_PRICES: https://prices.example.org/v1
     ulimits:
       nofile: 8192
     restart: unless-stopped

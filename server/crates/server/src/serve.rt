@@ -169,7 +169,7 @@ impl<'a> Server<'a> {
         let (status, length) = if is_known { (304, Length::NoBody) } else { (200, Length::Exactly(form.bytes.len())) };
         let mut head = Head::new(status, length, cache, self.time);
         // Also on a `304`, whose fields replace those of the copy that the browser kept.
-        head.connect = Some(self.prices);
+        head.connect = self.prices;
         head.etag = Some(etag);
         if file.varies() { head.vary = Some(Value::fixed(b"Accept-Encoding")); }
         if is_known { return reply::send(&mut head, Payload::Nothing, manner); }

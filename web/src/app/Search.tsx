@@ -24,6 +24,7 @@ import { classify, type Query } from "@/lib/search";
 import { KNOWN, PAGES, type Page, type Suggestion, suggest } from "@/lib/suggest";
 import { HexMark, isUnsupported, Kbd, shorten, tierColor } from "@/ui/primitives";
 import { hostOf, useLocations } from "./locations";
+import { usePriceSite } from "./prices";
 import { useRegistry, useStatus } from "./queries";
 import s from "./search.module.css";
 import { useSource } from "./source";
@@ -111,6 +112,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   const real = useSource().id !== "demo";
   const apps = useApps(word && real);
   const locations = useLocations(word);
+  const priceSite = usePriceSite();
 
   const finish = (value: string, go: () => void) => () => {
     remember(value);
@@ -306,7 +308,10 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       case "text": {
         const needle = query.text.toLowerCase();
         const nodes = registry.data?.nodes ?? [];
-        const found = suggest(query.text, nodes, (n) => locations.data?.get(hostOf(n.ip))).map(suggested);
+        const found = suggest(query.text, nodes, (n) => locations.data?.get(hostOf(n.ip)))
+          // Without a price service there is no price to go to.
+          .filter((s) => priceSite !== null || s.type !== "page" || !("hash" in s.page))
+          .map(suggested);
         const matches = (needle.length >= 6 ? nodes.filter((n) => n.collateral.startsWith(needle)) : [])
           .slice(0, 4)
           .map((n) =>

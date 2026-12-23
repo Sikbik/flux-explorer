@@ -64,8 +64,8 @@ pub struct Parts<'a> {
     pub directory: &'a Directory,
     /// What the API is called in requests.
     pub host: Word<'a>,
-    /// The origin of the price service, which the site's pages may ask.
-    pub prices: Value<'a>,
+    /// The origin of the price service, if there is one, which the site's pages may ask.
+    pub prices: Option<Value<'a>>,
     /// What `/config.json` says.
     pub config: &'a [u8],
     pub listener: Listener,
@@ -81,7 +81,7 @@ pub struct Server<'a> {
     site: &'a Site,
     directory: &'a Directory,
     host: Word<'a>,
-    prices: Value<'a>,
+    prices: Option<Value<'a>>,
     config: &'a [u8],
     limits: Limits,
 
