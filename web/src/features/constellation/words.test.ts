@@ -6,7 +6,9 @@ import {
   busyLine,
   circleLine,
   coverageLine,
+  dateOf,
   describeStar,
+  formatRange,
   newsLine,
   starOf,
   trailLine,
@@ -30,6 +32,20 @@ const mapOf = async (payments: Payment[], options: Partial<SessionOptions> = {},
   await session.arrived;
   return session.getSnapshot();
 };
+
+describe("a date on the map", () => {
+  const at = (iso: string) => Date.parse(iso) / 1000;
+
+  it("is the visitor's", () => {
+    expect(dateOf(at("2026-11-12T03:00:00Z"))).toBe("11 Nov 2026");
+    expect(formatRange(at("2026-11-12T03:00:00Z"), at("2026-11-12T15:00:00Z"))).toBe("11 Nov 2026 to 12 Nov 2026");
+    expect(formatRange(at("2026-11-12T15:00:00Z"), at("2026-11-12T16:00:00Z"))).toBe("12 Nov 2026");
+  });
+
+  it("stays in its month where only the month is known", () => {
+    expect(formatRange(at("2026-11-01T00:00:00Z"), at("2026-11-30T23:59:59Z"))).toBe("1 Nov 2026 to 30 Nov 2026");
+  });
+});
 
 describe("the words of the map", () => {
   it("tell a trail in the direction the money took, with its narrowest step", async () => {
@@ -112,7 +128,7 @@ describe("the words of the map", () => {
     expect(describeStar(snapshot, B)).toEqual([
       "Received 30 FLUX",
       "Sent 50 FLUX",
-      "2 transfers, last on 3 Jan 1970",
+      "2 transfers, last on 2 Jan 1970",
       "Holds nothing now",
       "Double click to expand",
     ]);

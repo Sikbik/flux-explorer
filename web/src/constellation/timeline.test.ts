@@ -132,12 +132,13 @@ describe("piecesOf", () => {
 });
 
 describe("timeMarks", () => {
+  /** Without a zone these are times where the visitor is. */
   const at = (iso: string) => Date.parse(iso) / 1000;
   const labels = (from: string, to: string, width = 900) =>
     timeMarks({ from: at(from), to: at(to) }, width).flatMap((mark) => mark.label ?? []);
 
   it("names the day once and then only the hours", () => {
-    expect(labels("2026-12-21T01:40:00Z", "2026-12-21T14:20:00Z")).toEqual([
+    expect(labels("2026-12-21T01:40:00", "2026-12-21T14:20:00")).toEqual([
       "21 Dec 2026, 02:00",
       "04:00",
       "05:00",
@@ -151,16 +152,23 @@ describe("timeMarks", () => {
       "13:00",
       "14:00",
     ]);
-    expect(labels("2026-12-21T09:00:00Z", "2026-12-22T09:00:00Z", 700)).toContain("22 Dec, 00:00");
+    expect(labels("2026-12-21T09:00:00", "2026-12-22T09:00:00", 700)).toContain("22 Dec, 00:00");
   });
 
   it("names the year once, and again when it changes", () => {
-    const days = labels("2026-12-10T00:00:00Z", "2027-01-20T00:00:00Z", 800);
+    const days = labels("2026-12-10T00:00:00", "2027-01-20T00:00:00", 800);
     expect(days[0]).toMatch(/^\d+ Dec 2026$/);
     expect(days.filter((label) => label.includes("2027"))).toHaveLength(1);
-    const months = labels("2025-10-20T00:00:00Z", "2026-07-02T00:00:00Z", 800);
+    const months = labels("2025-10-20T00:00:00", "2026-07-02T00:00:00", 800);
     expect(months.slice(0, 4)).toEqual(["Nov 2025", "Dec", "Jan 2026", "Feb"]);
-    expect(labels("2018-02-01T00:00:00Z", "2026-12-01T00:00:00Z", 800)).toContain("2024");
+    expect(labels("2018-02-01T00:00:00", "2026-12-01T00:00:00", 800)).toContain("2024");
+  });
+
+  it("keeps to midnight where the visitor is, also when summer time begins and ends", () => {
+    const days = ["8 Mar 2026", "9 Mar", "10 Mar", "11 Mar", "12 Mar"];
+    expect(labels("2026-03-07T12:00:00", "2026-03-12T12:00:00", 500)).toEqual(days);
+    const later = ["1 Nov 2026", "2 Nov", "3 Nov", "4 Nov", "5 Nov"];
+    expect(labels("2026-10-31T12:00:00", "2026-11-05T12:00:00", 500)).toEqual(later);
   });
 
   it("never lets labels touch or leave the axis, at any length and width", () => {

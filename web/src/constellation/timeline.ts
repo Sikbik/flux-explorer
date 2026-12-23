@@ -1,5 +1,5 @@
 /** Activity over time: the histogram under the map, its dates, and the pacing of the replay. */
-import { scaleUtc } from "d3-scale";
+import { scaleTime } from "d3-scale";
 import { fluxNumber } from "@/chain/units";
 import { formatClock, formatDate, formatShortDate } from "@/lib/time";
 import { LUMP, type Structure, type Weights } from "./structure";
@@ -67,7 +67,10 @@ export interface Slices {
   months: boolean;
 }
 
-/** Cuts an axis this wide into bars: one a month, or for less than a few years equal ones. */
+/**
+ * Cuts an axis this wide into bars: one a month, or for less than a few years equal ones. The sums that come by month
+ * are for months in UTC, so these are as well.
+ */
 export function slicesOf(span: Span, width: number): Slices {
   const start = new Date(span.from * 1000);
   const monthAt = (i: number) => Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i) / 1000;
@@ -133,9 +136,9 @@ export interface Mark {
 const CHARACTER = 6;
 const APART = 12;
 
-/** Round moments along a stretch of time. The first label is complete, the others only say what changed. */
+/** Round moments along a stretch of time, for the visitor. The first label is complete, the others say what changed. */
 export function timeMarks(span: Span, width: number): Mark[] {
-  const scale = scaleUtc([span.from * 1000, span.to * 1000], [0, width]);
+  const scale = scaleTime([span.from * 1000, span.to * 1000], [0, width]);
   const ticks = scale.ticks(Math.max(2, Math.floor(width / 88)));
   const step = ticks.length > 1 ? (Number(ticks[1]) - Number(ticks[0])) / 1000 : 0;
   let before: number | null = null;
@@ -154,17 +157,18 @@ export function timeMarks(span: Span, width: number): Mark[] {
 }
 
 function markLabel(time: number, step: number, before: number | null): string {
-  const year = new Date(time * 1000).getUTCFullYear();
-  const sameYear = before !== null && new Date(before * 1000).getUTCFullYear() === year;
+  const year = new Date(time * 1000).getFullYear();
+  const sameYear = before !== null && new Date(before * 1000).getFullYear() === year;
   if (step > DAY * 360) return String(year);
   if (step > DAY * 27) {
     const month = formatShortDate(time).replace(/^\d+ /, "");
     return sameYear ? month : `${month} ${year}`;
   }
-  if (step >= DAY) return sameYear ? formatShortDate(time) : formatDate(time);
+  // The day on which summer time begins is an hour short.
+  if (step > DAY * 0.9) return sameYear ? formatShortDate(time) : formatDate(time);
   const clock = formatClock(time).slice(0, step < 60 ? 8 : 5);
   if (before === null) return `${formatDate(time)}, ${clock}`;
-  return Math.floor(before / DAY) === Math.floor(time / DAY) ? clock : `${formatShortDate(time)}, ${clock}`;
+  return formatDate(before) === formatDate(time) ? clock : `${formatShortDate(time)}, ${clock}`;
 }
 
 /** How much of the replay's pace follows the clock; the rest gives every transaction its moment. */

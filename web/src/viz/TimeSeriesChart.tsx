@@ -1,10 +1,10 @@
 import { bisector, extent, max } from "d3-array";
-import { scaleLinear, scaleUtc } from "d3-scale";
+import { scaleLinear, scaleTime, scaleUtc } from "d3-scale";
 import { area, curveMonotoneX, curveStepAfter, line } from "d3-shape";
 import { type PointerEvent, useId, useRef, useState } from "react";
 import { formatCompact } from "@/chain/units";
 import { useElementSize } from "@/lib/hooks";
-import { formatClock, formatDate } from "@/lib/time";
+import { formatClock, formatDate, formatDay } from "@/lib/time";
 import { ChartFrame, Tooltip } from "./ChartFrame";
 import type { Series } from "./ColumnsChart";
 import s from "./charts.module.css";
@@ -21,7 +21,8 @@ export function TimeSeriesChart({
   series,
   height = 220,
   format = formatCompact,
-  formatX = formatDate,
+  daily = false,
+  formatX = daily ? formatDay : formatDate,
   stacked = false,
   fill = false,
   step = false,
@@ -33,6 +34,8 @@ export function TimeSeriesChart({
   series: Series[];
   height?: number;
   format?: (value: number) => string;
+  /** the points are days of the statistics, which begin at midnight UTC, and not moments in the visitor's time */
+  daily?: boolean;
   formatX?: (unix: number) => string;
   /** stack series as areas */
   stacked?: boolean;
@@ -72,9 +75,7 @@ export function TimeSeriesChart({
     .nice(4)
     .range([innerHeight, 0]);
   const [t0 = 0, t1 = 1] = extent(data, (d) => d.t);
-  const x = scaleUtc()
-    .domain([t0 * 1000, t1 * 1000])
-    .range([0, innerWidth]);
+  const x = (daily ? scaleUtc() : scaleTime()).domain([t0 * 1000, t1 * 1000]).range([0, innerWidth]);
   const px = (t: number) => x(t * 1000);
   const curve = step ? curveStepAfter : curveMonotoneX;
 
@@ -87,8 +88,9 @@ export function TimeSeriesChart({
 
   const hovered = hover !== null ? data[hover] : undefined;
   const xTicks = x.ticks(Math.max(3, Math.floor(innerWidth / 110)));
-  // Short spans are labelled by clock time; longer ones by the calendar.
-  const tickFormat = t1 - t0 < 3 * 86_400 ? (d: Date) => formatClock(d.getTime() / 1000).slice(0, 5) : x.tickFormat();
+  // Short spans are labelled by clock time; days and longer spans by the calendar.
+  const short = !daily && t1 - t0 < 3 * 86_400;
+  const tickFormat = short ? (d: Date) => formatClock(d.getTime() / 1000).slice(0, 5) : x.tickFormat();
 
   return (
     <ChartFrame

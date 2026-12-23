@@ -19,7 +19,7 @@ import { TIER_INFO, tiersPaid } from "@/chain/protocol";
 import { formatCount, formatFlux, zat } from "@/chain/units";
 import { type AddressSummary, type AddressTx, SourceError } from "@/data/contract";
 import { addressLabel } from "@/lib/labels";
-import { formatDateTime } from "@/lib/time";
+import { describeTime, formatDateTime } from "@/lib/time";
 import { formatPrice, worth } from "@/prices/daily";
 import { Fold } from "@/ui/Fold";
 import { NeedsIndex } from "@/ui/NeedsIndex";
@@ -159,7 +159,7 @@ function TransactionsTable({ txs, after }: { txs: AddressTx[]; after: Map<string
           {txs.map((tx) => (
             <tr key={tx.txid}>
               <td>
-                <span title={formatDateTime(tx.time)}>
+                <span title={describeTime(tx.time)}>
                   {tx.height === null ? (
                     <span className={s.pending}>Pending</span>
                   ) : (
@@ -481,7 +481,7 @@ function Address({ address }: { address: string }) {
                 zero={false}
                 height={190}
                 format={(v) => formatFlux(String(Math.round(v * 1e8)), { compact: true, decimals: 2 })}
-                formatX={(t) => formatDateTime(t)}
+                formatX={formatDateTime}
               />
             ) : !data || balance.reading ? (
               <Skeleton height={190} />

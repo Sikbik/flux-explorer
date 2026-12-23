@@ -2,7 +2,7 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useDailyPrices, usePriceSite } from "@/app/prices";
-import { formatDate } from "@/lib/time";
+import { formatDay } from "@/lib/time";
 import { changeSince, dailyPoints, formatPrice, highestPrice, latestPrice } from "@/prices/daily";
 import { Change, Panel, Segmented } from "@/ui/primitives";
 import { TimeSeriesChart } from "@/viz/TimeSeriesChart";
@@ -72,18 +72,18 @@ export function PricePanel() {
             );
           })}
           <div>
-            <dt>Highest since {formatDate(daily.from * 86_400).replace(/^\d+ /, "")}</dt>
-            <dd title={formatDate(high.time)}>{formatPrice(high.price)}</dd>
+            <dt>Highest since {formatDay(daily.from * 86_400).replace(/^\d+ /, "")}</dt>
+            <dd title={formatDay(high.time)}>{formatPrice(high.price)}</dd>
           </div>
         </dl>
         <TimeSeriesChart
+          daily
           label="Price of one FLUX in US dollars"
           data={range ? points.slice(-range) : points}
           series={[{ name: "A FLUX", color: "var(--viz-1)" }]}
           zero={false}
           height={240}
           format={formatPrice}
-          formatX={formatDate}
         />
       </Panel>
     </div>

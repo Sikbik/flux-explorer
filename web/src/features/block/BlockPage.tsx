@@ -8,7 +8,7 @@ import { useSource } from "@/app/source";
 import { BLOCK_SECONDS, NODE_PAYMENTS_HEIGHT, PON_HEIGHT, TIER_INFO } from "@/chain/protocol";
 import { formatBytes, formatCount, formatFlux } from "@/chain/units";
 import { type Block, type BlockTx, SourceError, TX_KINDS, type TxKind } from "@/data/contract";
-import { formatDateTime, formatDuration } from "@/lib/time";
+import { formatDuration } from "@/lib/time";
 import { PageHeader } from "@/ui/PageHeader";
 import {
   Amount,
@@ -24,6 +24,7 @@ import {
   KIND_COLOR,
   KIND_LABEL,
   KindChip,
+  Moment,
   Panel,
   Segmented,
   Skeleton,
@@ -336,8 +337,8 @@ export function BlockPage() {
             <span>
               {formatCount(confirmations)} {confirmations === 1 ? "confirmation" : "confirmations"}
             </span>
-            <span title={formatDateTime(b.time)}>
-              <TimeAgo time={b.time} /> · {formatDateTime(b.time)}
+            <span>
+              <TimeAgo time={b.time} /> · <Moment time={b.time} />
             </span>
           </>
         }

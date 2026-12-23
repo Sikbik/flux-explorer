@@ -116,7 +116,6 @@ export function SupplyPage() {
             fill
             zero
             format={(v) => formatFlux(String(Math.round(v * 1e8)), { decimals: 2 })}
-            formatX={formatDate}
             markers={[{ t: time, label: "Now" }]}
           />
         </Panel>
@@ -133,7 +132,6 @@ export function SupplyPage() {
               fill
               zero={false}
               format={(v) => formatFlux(String(Math.round(v * 1e8)), { compact: true, decimals: 0 })}
-              formatX={formatDate}
               markers={[{ t: time, label: "Now" }]}
             />
           </Panel>

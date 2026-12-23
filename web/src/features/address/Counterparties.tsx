@@ -7,9 +7,8 @@ import { useSource } from "@/app/source";
 import { formatCount, zat } from "@/chain/units";
 import { useMediaQuery } from "@/lib/hooks";
 import { addressLabel } from "@/lib/labels";
-import { formatDateTime } from "@/lib/time";
 import { FleetMarks, useFleetTallies } from "@/ui/FleetMarks";
-import { Amount, Button, cx, EmptyState, ErrorState, Skeleton, shorten, TimeAgo } from "@/ui/primitives";
+import { Amount, Button, cx, EmptyState, ErrorState, Moment, Skeleton, shorten, TimeAgo } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import block from "../block/block.module.css";
 import { usePairHistory } from "../constellation/usePairHistory";
@@ -46,7 +45,7 @@ function PairPayments({ address, other }: { address: string; other: string }) {
         {items.map((tx) => (
           <li key={tx.txid}>
             <Link to="/tx/$txid" params={{ txid: tx.txid }}>
-              {formatDateTime(tx.time)}
+              <Moment time={tx.time} />
             </Link>
             {tx.sent !== "0" ? (
               <Amount exact value={`-${tx.sent}`} sign tone unit={false} />

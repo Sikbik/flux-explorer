@@ -4,7 +4,7 @@ import { fleetSize, starName } from "@/constellation/look";
 import type { Snapshot } from "@/constellation/session";
 import { isInOrder, kindOf, type Leg, legsOf, type Star } from "@/constellation/structure";
 import { isBusy } from "@/constellation/walk";
-import { formatDate } from "@/lib/time";
+import { formatDate, formatDay } from "@/lib/time";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
@@ -21,8 +21,17 @@ export function nameOf(snapshot: Snapshot, id: string): string {
   return snapshot.names.get(id) ?? starName(id);
 }
 
+/** Whether a month begins at this second, in UTC. */
+const beginsMonth = (unix: number) => /-01T00:00:00/.test(new Date(unix * 1000).toISOString());
+
+/**
+ * The date of a moment for the visitor. Where only the sum of a month is known it is the month's first or last second,
+ * and since those months are in UTC, so is the date. Otherwise November would begin in October for half the world.
+ */
+export const dateOf = (unix: number) => (beginsMonth(unix) || beginsMonth(unix + 1) ? formatDay : formatDate)(unix);
+
 export const formatRange = (from: number, to: number) =>
-  formatDate(from) === formatDate(to) ? formatDate(from) : `${formatDate(from)} to ${formatDate(to)}`;
+  dateOf(from) === dateOf(to) ? dateOf(from) : `${dateOf(from)} to ${dateOf(to)}`;
 
 const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 export const formatMonth = (unix: number) => month.format(unix * 1000);
@@ -66,7 +75,7 @@ export function describeStar(snapshot: Snapshot, id: string): string[] {
   } else {
     if (weight.received > 0n) lines.push(`Received ${mark(weight)}${amount(weight.received)}`);
     if (weight.sent > 0n) lines.push(`Sent ${mark(weight)}${amount(weight.sent)}`);
-    lines.push(`${plural(weight.count, "transfer")}, last on ${formatDate(weight.last)}`);
+    lines.push(`${plural(weight.count, "transfer")}, last on ${dateOf(weight.last)}`);
   }
   if (star.balance !== null) lines.push(star.balance > 0n ? `Holds ${amount(star.balance)} now` : "Holds nothing now");
   const nodes = fleetSize(fleets.get(id));

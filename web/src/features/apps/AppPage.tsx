@@ -26,6 +26,7 @@ import {
   ErrorState,
   Hash,
   HexMark,
+  Moment,
   Panel,
   Skeleton,
   shorten,
@@ -319,7 +320,9 @@ function History({ messages }: { messages: AppMessage[] }) {
           <tbody>
             {shown.map((m) => (
               <tr key={m.txid}>
-                <td>{formatDate(m.time)}</td>
+                <td>
+                  <Moment date time={m.time} />
+                </td>
                 <td>
                   <Link to="/tx/$txid" params={{ txid: m.txid }}>
                     {m.update ? "Updated" : "Registered"}

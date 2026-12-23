@@ -6,7 +6,7 @@ import shell from "@/app/shell.module.css";
 import { BLOCK_SECONDS, TIER_INFO } from "@/chain/protocol";
 import { addZat, fluxNumber, formatCompact, formatCount, formatPercent } from "@/chain/units";
 import { type DayStats, type ProducerStat, TIERS, type TxKind } from "@/data/contract";
-import { dayToUnix, unixToDay, useNow } from "@/lib/time";
+import { dayToUnix, formatClock, unixToDay, useNow } from "@/lib/time";
 import { NeedsIndex } from "@/ui/NeedsIndex";
 import { PageHeader } from "@/ui/PageHeader";
 import {
@@ -82,6 +82,7 @@ function Trend({
     <Panel title={title} subtitle={subtitle} className={wide ? s.wide : undefined}>
       {data.length > 1 ? (
         <TimeSeriesChart
+          daily
           label={title}
           data={stacked ? data.map((p) => ({ t: p.t, v: p.v.map((v) => v ?? 0) })) : data}
           series={names.map((name, i) => ({ name, color: colors[i]! }))}
@@ -100,6 +101,7 @@ function Trend({
 
 function Daily({ range }: { range: number }) {
   const today = unixToDay(useNow());
+  const midnight = formatClock(dayToUnix(today)).slice(0, 5);
   const from = range === 0 ? "2018-01-01" : unixToDay(dayToUnix(today) - range * 86_400);
   const daily = useDailyStats(from, today);
 
@@ -247,11 +249,11 @@ function Daily({ range }: { range: number }) {
           zero={false}
         />
       </div>
-      {missing.length > 0 && (
-        <p className={block.fineprint}>
-          This data source does not report {missing.join(", ")}; a fluxd-rattle node with its explorer index does.
-        </p>
-      )}
+      <p className={block.fineprint}>
+        Days are counted in UTC{midnight !== "00:00" && `, so each one begins at ${midnight} your time`}.
+        {missing.length > 0 &&
+          ` This data source does not report ${missing.join(", ")}; a fluxd-rattle node with its explorer index does.`}
+      </p>
     </>
   );
 }

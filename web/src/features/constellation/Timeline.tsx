@@ -30,10 +30,9 @@ import {
   timeMarks,
 } from "@/constellation/timeline";
 import { useElementSize } from "@/lib/hooks";
-import { formatDate } from "@/lib/time";
 import { Button, cx, Segmented } from "@/ui/primitives";
 import s from "./map.module.css";
-import { amount, formatMonth, formatRange, nameOf, plural } from "./words";
+import { amount, dateOf, formatMonth, formatRange, nameOf, plural } from "./words";
 
 export type Playing = "off" | "playing" | "paused" | "ended";
 
@@ -407,7 +406,7 @@ function Brush({
             aria-valuemin={span.from}
             aria-valuemax={span.to}
             aria-valuenow={Math.round((window ?? span)[end])}
-            aria-valuetext={formatDate((window ?? span)[end])}
+            aria-valuetext={dateOf((window ?? span)[end])}
             onKeyDown={nudge(end)}
           />
         ))}

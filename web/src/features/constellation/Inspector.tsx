@@ -11,7 +11,18 @@ import { type Session, type Snapshot, UNFOLD_STEP } from "@/constellation/sessio
 import { dealingsOf, dealingWith, type Leg, legsOf, payments, type Star, transfersOf } from "@/constellation/structure";
 import { addressLabel } from "@/lib/labels";
 import { formatDate } from "@/lib/time";
-import { Amount, Button, buttonClass, CopyButton, cx, HexMark, Skeleton, TimeAgo, tierColor } from "@/ui/primitives";
+import {
+  Amount,
+  Button,
+  buttonClass,
+  CopyButton,
+  cx,
+  HexMark,
+  Moment,
+  Skeleton,
+  TimeAgo,
+  tierColor,
+} from "@/ui/primitives";
 import { reasonOf } from "./Messages";
 import s from "./map.module.css";
 import { usePairHistory } from "./usePairHistory";
@@ -589,7 +600,7 @@ function PairTransfers({ snapshot, a, b }: { snapshot: Snapshot; a: string; b: s
           const value = zat(out ? sent : received);
           return (
             <TransferRow key={txid} {...{ txid, time, value, out, what }} estimated={false}>
-              <span className={s.faint}>{formatDate(time)}</span>
+              <Moment date time={time} className={s.faint} />
             </TransferRow>
           );
         })}

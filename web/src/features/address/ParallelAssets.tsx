@@ -10,10 +10,9 @@ import { READERS } from "@/fusion/balances";
 import { chainOf } from "@/fusion/chains";
 import { type ChainClaims, type Claims, claimsByChain } from "@/fusion/claims";
 import { useActiveChains, useBalances, useFusion } from "@/fusion/queries";
-import { formatDate } from "@/lib/time";
 import { useExpand } from "@/ui/Expand";
 import { Fold } from "@/ui/Fold";
-import { Amount, cx, ErrorState, Meter, Panel, Skeleton, shorten } from "@/ui/primitives";
+import { Amount, cx, ErrorState, Meter, Moment, Panel, Skeleton, shorten } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import s from "./address.module.css";
 
@@ -172,11 +171,11 @@ function History({ claims, own }: { claims: Paid[]; own: string }) {
               return (
                 <tr key={c.key}>
                   <td className={table.hideSm}>
-                    {c.time ? formatDate(c.time) : <span className="muted">Undated</span>}
+                    {c.time ? <Moment date time={c.time} /> : <span className="muted">Undated</span>}
                   </td>
                   <td>
                     {chain.name}
-                    <span className={s.underChain}>{c.time ? formatDate(c.time) : "Undated"}</span>
+                    <span className={s.underChain}>{c.time ? <Moment date time={c.time} /> : "Undated"}</span>
                   </td>
                   <td className={table.hideSm}>{c.kind}</td>
                   <td className={table.right}>

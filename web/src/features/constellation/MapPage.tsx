@@ -13,7 +13,7 @@ import { Signal } from "@/constellation/signal";
 import type { Stage } from "@/constellation/stage";
 import { useDocumentVisible, useElementSize, useMediaQuery } from "@/lib/hooks";
 import { addressLabel } from "@/lib/labels";
-import { formatDate, unixToDay } from "@/lib/time";
+import { formatDate, localDay } from "@/lib/time";
 import { Button, CopyButton, cx, isUnsupported } from "@/ui/primitives";
 import { Filters, Finder, Key, Provenance, ZoomScale } from "./Controls";
 import { Inspector } from "./Inspector";
@@ -152,7 +152,7 @@ function OpenMap({ session }: { session: Session }) {
   };
   const save = (stage: Stage) => {
     const name = nameOf(snapshot, Scene.reference(snapshot));
-    const file = `constellation-${shortAddress(focus).replace("…", "-")}-${unixToDay(Date.now() / 1000)}.png`;
+    const file = `constellation-${shortAddress(focus).replace("…", "-")}-${localDay(Date.now() / 1000)}.png`;
     setSaving("busy");
     mapImage(stage, {
       title: label ?? focus,

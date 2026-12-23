@@ -5,10 +5,21 @@ import { useTip, useTx } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { formatBytes, formatCount, zat } from "@/chain/units";
 import { SourceError, type Transaction, type TxOutput } from "@/data/contract";
-import { formatDateTime } from "@/lib/time";
 import { worth } from "@/prices/daily";
 import { PageHeader } from "@/ui/PageHeader";
-import { Amount, Badge, cx, EmptyState, ErrorState, Hash, KindChip, Panel, Skeleton, TimeAgo } from "@/ui/primitives";
+import {
+  Amount,
+  Badge,
+  cx,
+  EmptyState,
+  ErrorState,
+  Hash,
+  KindChip,
+  Moment,
+  Panel,
+  Skeleton,
+  TimeAgo,
+} from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import block from "../block/block.module.css";
 import { AppMessage, opReturnText } from "./AppMessage";
@@ -192,9 +203,12 @@ export function TxPage() {
         </div>
         <div>
           <dt>Time</dt>
-          <dd title={tx.block ? formatDateTime(tx.block.time) : undefined}>
-            {tx.block ? <TimeAgo time={tx.block.time} /> : "Now"}
-          </dd>
+          <dd>{tx.block ? <TimeAgo time={tx.block.time} /> : "Now"}</dd>
+          {tx.block && (
+            <dd className={block.note}>
+              <Moment time={tx.block.time} />
+            </dd>
+          )}
         </div>
         <div>
           <dt>{nodeOp ? "FLUX moved" : "Output total"}</dt>

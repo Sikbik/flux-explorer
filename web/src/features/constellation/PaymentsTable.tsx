@@ -3,12 +3,11 @@ import { useState } from "react";
 import { formatCount, formatFlux } from "@/chain/units";
 import type { Session, Snapshot } from "@/constellation/session";
 import { type Payment, payments } from "@/constellation/structure";
-import { formatDate } from "@/lib/time";
 import { cx, EmptyState } from "@/ui/primitives";
 import table from "@/ui/table.module.css";
 import { Mark, StarName } from "./Inspector";
 import s from "./map.module.css";
-import { plural } from "./words";
+import { dateOf, plural } from "./words";
 
 type Column = "hop" | "value" | "count" | "first" | "last";
 
@@ -97,8 +96,8 @@ export function PaymentsTable({
                   {formatFlux(p.value)}
                 </td>
                 <td className={cx(table.right, s.roomForMost)}>{formatCount(p.count)}</td>
-                <td className={cx(table.right, s.roomForAll)}>{p.count > 0 && formatDate(p.first)}</td>
-                <td className={cx(table.right, s.roomForMore)}>{p.count > 0 && formatDate(p.last)}</td>
+                <td className={cx(table.right, s.roomForAll)}>{p.count > 0 && dateOf(p.first)}</td>
+                <td className={cx(table.right, s.roomForMore)}>{p.count > 0 && dateOf(p.last)}</td>
               </tr>
             ))}
           </tbody>

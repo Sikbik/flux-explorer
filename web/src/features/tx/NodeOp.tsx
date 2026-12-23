@@ -5,8 +5,7 @@ import { useRegistry } from "@/app/queries";
 import { CONFIRM_EXPIRY_BLOCKS, PON_HEIGHT, START_EXPIRY_BLOCKS, TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import type { FluxNodeOp } from "@/data/contract";
-import { formatDateTime } from "@/lib/time";
-import { Hash, HexMark, Panel, tierColor } from "@/ui/primitives";
+import { Hash, HexMark, Moment, Panel, tierColor } from "@/ui/primitives";
 import s from "./tx.module.css";
 
 export function NodeOp({ op, height }: { op: FluxNodeOp; height?: number }) {
@@ -64,13 +63,17 @@ export function NodeOp({ op, height }: { op: FluxNodeOp; height?: number }) {
           {op.signTime && (
             <>
               <dt>Signed</dt>
-              <dd>{formatDateTime(op.signTime)}</dd>
+              <dd>
+                <Moment time={op.signTime} />
+              </dd>
             </>
           )}
           {op.benchmarkTime && (
             <>
               <dt>Benchmarked</dt>
-              <dd>{formatDateTime(op.benchmarkTime)}</dd>
+              <dd>
+                <Moment time={op.benchmarkTime} />
+              </dd>
             </>
           )}
         </dl>

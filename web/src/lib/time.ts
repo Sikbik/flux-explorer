@@ -55,30 +55,53 @@ export function formatDuration(seconds: number): string {
   return h ? `${d} d ${h} h` : `${d} d`;
 }
 
-const dateTime = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
-const date = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
-const shortDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
-const clock = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
+const DAY = { day: "numeric", month: "short" } as const;
+const CLOCK = { hour: "2-digit", minute: "2-digit", second: "2-digit" } as const;
 
-export const formatDateTime = (unix: number) => `${dateTime.format(unix * 1000)} UTC`;
-export const formatDate = (unix: number) => date.format(unix * 1000);
-export const formatShortDate = (unix: number) => shortDate.format(unix * 1000);
-export const formatClock = (unix: number) => clock.format(unix * 1000);
+/** How moments are written in a time zone, which is the visitor's own unless another one is named. */
+export function timesIn(timeZone?: string) {
+  const writer = (options: Intl.DateTimeFormatOptions) => {
+    const format = new Intl.DateTimeFormat("en-GB", { timeZone, ...options });
+    return (unix: number) => format.format(unix * 1000);
+  };
+  const full = writer({ ...DAY, year: "numeric", ...CLOCK });
+  const zone = new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "shortOffset" });
+  /** "UTC", "UTC−4" or "UTC+5:30", from "GMT" or "GMT+0", "GMT-4" and "GMT+5:30". Summer time moves it. */
+  const offset = (unix: number) => {
+    const part = zone.formatToParts(unix * 1000).find(({ type }) => type === "timeZoneName");
+    return (part?.value ?? "").replace("GMT", "UTC").replace("+0", "").replace("-", "−");
+  };
+  return {
+    /** "4 Mar 2026, 05:06:07 UTC−4" */
+    formatDateTime: (unix: number) => `${full(unix)} ${offset(unix)}`,
+    formatDate: writer({ ...DAY, year: "numeric" }),
+    formatShortDate: writer(DAY),
+    formatClock: writer(CLOCK),
+  };
+}
+
+/** Moments, as the visitor's own calendar and clock have them. */
+export const { formatDateTime, formatDate, formatShortDate, formatClock } = timesIn();
+
+const utc = timesIn("UTC");
+
+/** A day of the statistics. Those begin at midnight UTC, wherever the visitor is. */
+export const formatDay = utc.formatDate;
+
+/** A moment in full: in the visitor's time, and in the UTC that everybody shares. */
+export function describeTime(unix: number): string {
+  const [here, shared] = [formatDateTime(unix), utc.formatDateTime(unix)];
+  return here === shared ? shared : `${here}\n${shared}`;
+}
+
+/** The visitor's day, such as "2026-03-04". */
+export function localDay(unix: number): string {
+  const at = new Date(unix * 1000);
+  return [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+}
 
 /** Unix seconds at 00:00 UTC of a "YYYY-MM-DD" day. */
 export const dayToUnix = (day: string) => Date.parse(`${day}T00:00:00Z`) / 1000;
 
+/** The day of the statistics that a moment belongs to. */
 export const unixToDay = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 10);

@@ -3,7 +3,7 @@ import { type CSSProperties, createContext, type ReactNode, useContext, useEffec
 import { TIER_INFO } from "@/chain/protocol";
 import { formatCount, formatFlux, formatPercent, zat } from "@/chain/units";
 import { SourceError, type Tier, type TxKind } from "@/data/contract";
-import { formatAge, formatDateTime, useNow } from "@/lib/time";
+import { describeTime, formatAge, formatDate, formatDateTime, useNow } from "@/lib/time";
 import s from "./ui.module.css";
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
@@ -328,8 +328,17 @@ export function Change({ by }: { by: number }) {
 export function TimeAgo({ time, className }: { time: number; className?: string }) {
   const now = useNow();
   return (
-    <time className={className} dateTime={new Date(time * 1000).toISOString()} title={formatDateTime(time)}>
+    <time className={className} dateTime={new Date(time * 1000).toISOString()} title={describeTime(time)}>
       {formatAge(now - time)}
+    </time>
+  );
+}
+
+/** A moment in the visitor's time, to the second or only as a `date`. UTC shows on hover. */
+export function Moment({ time, date, className }: { time: number; date?: boolean; className?: string }) {
+  return (
+    <time className={className} dateTime={new Date(time * 1000).toISOString()} title={describeTime(time)}>
+      {date ? formatDate(time) : formatDateTime(time)}
     </time>
   );
 }
