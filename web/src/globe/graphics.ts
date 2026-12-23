@@ -20,6 +20,8 @@ import { createFrame, type Frame } from "./shading";
 export interface GraphicsOptions {
   canvas: HTMLCanvasElement;
   forceWebGL: boolean;
+  /** fail where the processor would have to do the drawing, for want of a graphics card */
+  needsCard: boolean;
   palette: Palette;
   /** A promise is waited for while the device starts. It must not reject. */
   land: Land | null | Promise<Land | null>;
@@ -49,14 +51,17 @@ export class Graphics {
   private gone = false;
 
   static async create(options: GraphicsOptions): Promise<Graphics> {
-    const renderer = createRenderer(options.canvas, options.forceWebGL);
+    const { renderer, onProcessor } = createRenderer(options.canvas, options.forceWebGL);
     renderer.onDeviceLost = (info) => options.onLost(info.message);
     try {
       const start = renderer.init().catch((cause) => {
         throw new Error("The globe needs WebGPU or WebGL 2, and this browser could start neither.", { cause });
       });
-      const [land] = await Promise.all([options.land, start]);
-      const graphics = new Graphics(renderer, options, land);
+      await start;
+      if (options.needsCard && onProcessor()) {
+        throw new Error("The globe needs a graphics card. Without one every frame would hold up the page.");
+      }
+      const graphics = new Graphics(renderer, options, await options.land);
       await graphics.warmUp();
       return graphics;
     } catch (error) {

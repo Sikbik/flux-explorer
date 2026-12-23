@@ -1,7 +1,8 @@
 import { PerspectiveCamera, Vector3 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { CameraRig, MAX_ZOOM, REST_LAT, turn } from "./camera";
+import { CameraRig, MAX_ZOOM, turn } from "./camera";
 import { toVector } from "./lattice";
+import { REST_LAT } from "./view";
 
 const rig = (width = 1600, height = 900) => {
   const r = new CameraRig();

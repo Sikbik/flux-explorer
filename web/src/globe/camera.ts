@@ -6,19 +6,12 @@
  * centre stand up instead of being seen from straight above.
  */
 import { Matrix4, type PerspectiveCamera, Vector3 } from "three/webgpu";
+import { AXIS_TILT, FILL, FOV, MOST_INSET, REST_LAT, REST_LON } from "./view";
 
 const RAD = Math.PI / 180;
 
-export const FOV = 27;
 export const MIN_ZOOM = 0.8;
 export const MAX_ZOOM = 16;
-/** The largest part of a side that insets may take together; beyond it they shrink. */
-const MOST_INSET = 0.55;
-/** Share of the canvas (its shorter side) the planet's disc fills at zoom 1. */
-const FILL = 0.745;
-/** Resting latitude, and the tilt of the planet's axis on screen. */
-export const REST_LAT = 26;
-const AXIS_TILT = 9 * RAD;
 
 /** Degrees per second of the idle rotation, over busy and over empty hemispheres. */
 const DRIFT_SLOW = 1.15;
@@ -62,7 +55,7 @@ export const turn = (from: number, to: number) => ((((to - from + 180) % 360) + 
 
 export class CameraRig {
   lat = REST_LAT;
-  lon = 14;
+  lon = REST_LON;
   zoom = 1;
   /** height above the ground of the point the camera looks at */
   lift = 0;

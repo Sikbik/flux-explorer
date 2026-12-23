@@ -26,7 +26,7 @@ web/src/
   chain/           Flux's rules, and the checks that a block page runs
   fluxos/ fusion/  apps on Flux, and claims on other chains
   prices/          reads a price service, if the site has one
-  globe/           the globe, on WebGPU or WebGL 2
+  globe/           the globe, on WebGPU or WebGL 2, and a still picture where there is no graphics card
   constellation/   the map: walking, layout, drawing, replay
   features/        one folder for each page
   ui/ viz/ design/ parts, charts, and the design tokens

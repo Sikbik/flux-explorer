@@ -1,25 +1,13 @@
 /** The globe engine's front door. The app loads this module on demand and uses only the contract. */
 import { Engine } from "./engine";
 import { reviveContext } from "./graphics";
-import { type Land, loadLand } from "./land";
+import { sharedLand } from "./land";
 import type { CreateGlobe, GlobeHandle } from "./types";
 
 export type * from "./types";
 
 /** One engine per canvas: the last one asked for, or its failure. */
 const owners = new WeakMap<HTMLCanvasElement, Promise<Engine | null>>();
-
-let landFile: Promise<Land | null> | null = null;
-
-/** The land file, loaded once per page. Without it the globe still works, as an ocean world. */
-function sharedLand(): Promise<Land | null> {
-  landFile ??= loadLand(`${import.meta.env.BASE_URL}data/land.bin`).catch((error) => {
-    console.warn("globe: no land data", error);
-    landFile = null;
-    return null;
-  });
-  return landFile;
-}
 
 /**
  * Builds a globe on a canvas and resolves once it can draw its first frame.

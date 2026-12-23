@@ -16,6 +16,18 @@ export interface Land {
   shore: { data: Uint8Array<ArrayBuffer>; width: number; height: number; range: number };
 }
 
+let landFile: Promise<Land | null> | null = null;
+
+/** The land file, loaded once per page. Without it the globe still works, as an ocean world. */
+export function sharedLand(): Promise<Land | null> {
+  landFile ??= loadLand(`${import.meta.env.BASE_URL}data/land.bin`).catch((error) => {
+    console.warn("globe: no land data", error);
+    landFile = null;
+    return null;
+  });
+  return landFile;
+}
+
 export async function loadLand(url: string, signal?: AbortSignal): Promise<Land> {
   const response = await fetch(url, { signal: signal ?? null });
   if (!response.ok || !response.body) throw new Error(`Land data: HTTP ${response.status}`);

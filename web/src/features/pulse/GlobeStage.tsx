@@ -1,16 +1,18 @@
 /** Hosts the lazy-loaded globe engine and feeds it the network and each new block. */
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type BlockEvent, useBlockEvents, useLive } from "@/app/live";
 import { hostOf, placeName, useLocations } from "@/app/locations";
 import { useRegistry } from "@/app/queries";
 import { TIER_INFO } from "@/chain/protocol";
 import type { Tier } from "@/data/contract";
-import type { GlobeBlockEvent, GlobeHandle, GlobeNode } from "@/globe/types";
+import type { GlobeBlockEvent, GlobeHandle, GlobeNode, GlobeQuality } from "@/globe/types";
 import { useDocumentVisible, useMediaQuery, useOnScreen, useReducedMotion } from "@/lib/hooks";
 import { useSettings } from "@/lib/settings";
 import { HexMark, shorten, tierColor } from "@/ui/primitives";
 import s from "./pulse.module.css";
+
+const GlobePicture = lazy(() => import("./GlobePicture"));
 
 const TIER_ROLES = new Set(["cumulus", "nimbus", "stratus"]);
 
@@ -29,7 +31,8 @@ function toGlobeEvent(event: BlockEvent): GlobeBlockEvent {
 export function GlobeStage() {
   const host = useRef<HTMLDivElement>(null);
   const [globe, setGlobe] = useState<GlobeHandle | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** the quality at which 3D didn't work here; another one gets a try of its own */
+  const [failedAt, setFailedAt] = useState<GlobeQuality | null>(null);
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
   const registry = useRegistry();
   const locations = useLocations();
@@ -41,11 +44,14 @@ export function GlobeStage() {
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const initial = useRef({ quality, reducedMotion });
+  const wanted = useRef({ quality, reducedMotion });
+  wanted.current = { quality, reducedMotion };
+  const failed = failedAt === quality;
 
   useEffect(() => {
     const container = host.current;
-    if (!container) return;
+    if (!container || failed) return;
+    const fail = () => !cancelled && setFailedAt(wanted.current.quality);
     let cancelled = false;
     let handle: GlobeHandle | null = null;
     // A fresh canvas for every engine: a canvas cannot change graphics context once it has one.
@@ -62,9 +68,8 @@ export function GlobeStage() {
     import("@/globe")
       .then(({ createGlobe }) =>
         createGlobe(canvas, {
-          quality: initial.current.quality,
-          reducedMotion: initial.current.reducedMotion,
-          onFail: () => !cancelled && setFailed(true),
+          ...wanted.current,
+          onFail: fail,
           interactive: true,
           onHover: (id, x, y) => setHover(id ? { id, x, y } : null),
           onSelect: (id) => {
@@ -80,17 +85,18 @@ export function GlobeStage() {
         }
       })
       .catch((error) => {
-        console.warn("globe unavailable", error);
-        if (!cancelled) setFailed(true);
+        console.warn("no 3D globe here, so a picture of it:", error);
+        fail();
       });
 
     return () => {
       cancelled = true;
       handle?.dispose();
       setGlobe(null);
+      setHover(null);
       canvas.remove();
     };
-  }, []);
+  }, [failed]);
 
   const nodes: GlobeNode[] = useMemo(() => {
     const map = locations.data;
@@ -137,7 +143,11 @@ export function GlobeStage() {
     <div className={s.globeLayer}>
       <div ref={host} className={s.globeHost} />
       {!globe && !failed && <div className={s.globeLoading} aria-hidden="true" />}
-      {failed && <p className={s.globeFailed}>This browser cannot draw the 3D globe.</p>}
+      {failed && (
+        <Suspense>
+          <GlobePicture nodes={nodes} left={left} />
+        </Suspense>
+      )}
       {hover && hovered && (
         <div className={s.globeTip} style={{ left: hover.x, top: hover.y }}>
           <span className={s.tipHead}>

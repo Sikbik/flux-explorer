@@ -35,31 +35,50 @@ export function pixelRatio(tier: Tier, width: number, height: number, scale: num
   return Math.max(0.5, Math.min(wanted, most));
 }
 
+/** Milliseconds per frame that small savings can't make up for. */
+export const CRAWL = 90;
+/** A longer wait between frames, once or twice, is the page doing something else, or a tab coming back. */
+export const GAP = 250;
+/** Several in a row, for this long together, are a computer that draws without a graphics card. */
+const STUCK = 2500;
+
 /**
- * Watches how long frames take while the globe is moving. When the display cannot keep up it lowers
+ * Watches how long frames take while the globe is moving. When the display cannot keep up, the engine lowers
  * the resolution in two steps, then the tier. It never climbs back, so quality does not flicker.
  */
 export class Governor {
   private slow = 0;
   private watched = 0;
   private average = 0;
+  private gaps = 0;
+  private waited = 0;
 
-  /** Returns true when it is time to step down. `interval` is the time between frames, milliseconds. */
-  frame(interval: number): boolean {
-    // Gaps are the page doing something else, or a tab coming back.
-    if (interval > 250) return false;
+  /**
+   * Takes the time between two frames, in milliseconds. When it is time to spend less, it returns how long a
+   * frame has been taking, and otherwise 0.
+   */
+  frame(interval: number): number {
+    if (interval > GAP) {
+      this.waited += interval;
+      return ++this.gaps > 2 && this.waited > STUCK ? interval : 0;
+    }
+    this.gaps = 0;
+    this.waited = 0;
     this.average += (interval - this.average) * 0.08;
     this.watched += interval;
-    if (this.watched < 1500) return false;
+    if (this.watched < 1500) return 0;
     this.slow = this.average > 22 ? this.slow + interval : Math.max(0, this.slow - interval * 2);
-    if (this.slow < 1200) return false;
+    if (this.slow < 1200) return 0;
+    const pace = this.average;
     this.reset();
-    return true;
+    return pace;
   }
 
   reset(): void {
     this.slow = 0;
     this.watched = 0;
     this.average = 0;
+    this.gaps = 0;
+    this.waited = 0;
   }
 }

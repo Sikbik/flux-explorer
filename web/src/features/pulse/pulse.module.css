@@ -51,14 +51,6 @@
   }
 }
 
-.globeFailed {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  translate: -50% -50%;
-  color: var(--text-3);
-}
-
 .globeTip {
   position: absolute;
   z-index: 3;

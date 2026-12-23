@@ -9,7 +9,7 @@ import { Graphics } from "./graphics";
 import { type InputTarget, listen } from "./input";
 import type { Land } from "./land";
 import { type Palette, readPalette } from "./palette";
-import { Governor, initialTier, pixelRatio, TIERS } from "./quality";
+import { CRAWL, GAP, Governor, initialTier, pixelRatio, TIERS } from "./quality";
 import { GHOST, MAX_WAVES } from "./shading";
 import { COLUMN_PITCH, type Layout, layoutNodes } from "./sites";
 import type { GlobeBlockEvent, GlobeHandle, GlobeNode, GlobeOptions, GlobeStats, GlobeView } from "./types";
@@ -102,6 +102,8 @@ export class Engine implements GlobeHandle, InputTarget {
     const graphics = await Graphics.create({
       canvas,
       forceWebGL: options.backend === "webgl2",
+      // Whoever picks a quality by hand gets the globe all the same.
+      needsCard: (options.quality ?? "auto") === "auto",
       palette,
       land,
       tier: TIERS[quality],
@@ -431,7 +433,7 @@ export class Engine implements GlobeHandle, InputTarget {
       return;
     }
     this.draw(dt);
-    if (!first && this.auto && this.governor.frame(interval)) this.stepDown();
+    if (!first && this.auto) this.spendLess(this.governor.frame(interval));
     this.frames++;
     if (now - this.counted >= 1000) {
       this.fps = Math.round((this.frames * 1000) / (now - this.counted));
@@ -716,9 +718,20 @@ export class Engine implements GlobeHandle, InputTarget {
     this.stale = true;
   }
 
-  private stepDown(): void {
-    if (this.resolution > 0.7) this.resolution -= 0.16;
-    else if (this.quality !== "low") {
+  /** One step down for frames that take `pace` milliseconds each, a large one when they crawl. 0: all is well. */
+  private spendLess(pace: number): void {
+    if (pace === 0) return;
+    const crawls = pace > CRAWL;
+    const low = this.quality === "low";
+    if (pace > GAP || (crawls && low && this.resolution <= 0.7)) {
+      // Nothing is left to save, and the page can hardly do anything else.
+      this.dispose();
+      this.options.onFail?.();
+      return;
+    }
+    if (this.resolution > 0.7 && (low || !crawls)) {
+      this.resolution = crawls ? 0.68 : this.resolution - 0.16;
+    } else if (!low) {
       this.quality = this.quality === "high" ? "medium" : "low";
       this.resolution = 1;
       this.graphics.setTier(TIERS[this.quality]);
@@ -777,6 +790,7 @@ export class Engine implements GlobeHandle, InputTarget {
         const graphics = await Graphics.create({
           canvas: this.canvas,
           forceWebGL: backend === "webgl2",
+          needsCard: false,
           palette: this.palette,
           land: this.land,
           tier: TIERS[this.quality],
