@@ -1,8 +1,9 @@
 name: web
 
+# The image workflow does the same for main, before it publishes.
 on:
   push:
-    branches: [main, development]
+    branches: [development]
   pull_request:
 
 permissions:

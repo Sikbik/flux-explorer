@@ -26,6 +26,9 @@ $1.99, still pays for 1.3 CPUs, 1000 MB and 45 GB.
 3. **Open** `https://<name>.app.runonflux.io` a few minutes later. Until the first sync is done, the site says how
    far its node is.
 
+Updates come by themselves. Every six hours a Flux node looks whether the images of its apps have changed, and then
+replaces their containers. The chain that the node has synced stays.
+
 For a domain of your own, point a CNAME record to `<name>.app.runonflux.io`, and put the domain in `domains` and in
 `EXPLORER_PUBLIC_URL`.
 

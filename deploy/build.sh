@@ -11,7 +11,7 @@ rattle=${RATTLE:-"$root/../fluxd-rattle/.toolchain/rattle"}
 tag=${1:-flux-explorer}
 
 (cd "$root/web" && npm ci && npm run build)
-(cd "$root/server" && "$bazel" build //:flux_explorer)
+(cd "$root/server" && "$bazel" build --override_module=rattle="$rattle/rattle" //:flux_explorer)
 
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT

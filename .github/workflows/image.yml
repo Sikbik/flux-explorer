@@ -1,0 +1,93 @@
+name: image
+
+# Whatever moves to main becomes ghcr.io/sikbik/flux-explorer, once every check has passed. Flux nodes look for a
+# newer image every six hours, so a site that runs there follows by itself.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One at a time, so that `latest` always ends up as the newest.
+concurrency:
+  group: image
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/sikbik/flux-explorer
+  # The Rattle toolchain: the revision that fluxd-rattle names in TOOLCHAIN, and the compiler that its bootstrap makes
+  # of it. That takes hours, so the file comes from a package, and the checksum says whether it is the right one.
+  RATTLE_REVISION: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  RATTLE_SHA256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+
+jobs:
+  image:
+    if: github.repository == 'Sikbik/flux-explorer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Check the site
+        working-directory: web
+        run: npm ci && npm run lint && npm run typecheck && npm test
+
+      - name: Fetch the Rattle toolchain
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          RATTLE=$RUNNER_TEMP/rattle
+          echo "RATTLE=$RATTLE" >> "$GITHUB_ENV"
+          git init -q "$RATTLE"
+          git -C "$RATTLE" fetch -q --depth=1 https://github.com/anthropics/rattle.git "$RATTLE_REVISION"
+          git -C "$RATTLE" checkout -q FETCH_HEAD
+          mkdir -p "$RATTLE/rattle/build"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          container=$(docker create "ghcr.io/sikbik/rattle-compiler:$RATTLE_REVISION" none)
+          docker logout ghcr.io
+          docker cp "$container:/rattle" "$RATTLE/rattle/build/rattle"
+          docker rm "$container"
+          echo "$RATTLE_SHA256  $RATTLE/rattle/build/rattle" | sha256sum --check
+
+      # Above all the proofs of Rattle's standard library, which only change with the toolchain.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-${{ env.RATTLE_REVISION }}
+      - name: Set Bazel up
+        run: |
+          echo "startup --host_jvm_args=-Xmx2g" >> ~/.bazelrc
+          echo "build --disk_cache=$HOME/.cache/bazel-disk" >> ~/.bazelrc
+
+      - name: Check the server's proofs and run its tests
+        working-directory: server
+        run: bazel test --override_module=rattle="$RATTLE/rattle" //...
+
+      - name: Build the image
+        run: deploy/build.sh "$IMAGE"
+
+      - name: Look at every page in a browser
+        run: |
+          docker run --detach --name explorer --publish 8080:8080 "$IMAGE"
+          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 http://localhost:8080/healthz
+          CHROME=$(command -v google-chrome) node web/scripts/smoke.mjs http://localhost:8080
+          docker logs explorer | head -1
+
+      - name: Publish it
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker tag "$IMAGE" "$IMAGE:${GITHUB_SHA::7}"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker push --quiet "$IMAGE:${GITHUB_SHA::7}"
+          docker push --quiet "$IMAGE:latest"
+          docker logout ghcr.io
