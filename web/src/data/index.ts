@@ -74,6 +74,9 @@ export function createSource(id: SourceId): ChainSource {
 /** Whether fluxd-rattle has its explorer index, as far as `askNode` found out. */
 let indexed = false;
 
+/** With its index and no more than an hour of blocks to go, such as after a restart, a node is as good as synced. */
+const NEARLY = 120;
+
 /** Asks the node next to the site for its status. Null without one: such a site may answer with a page. */
 export async function askNode(): Promise<NodeProgress | null> {
   try {
@@ -86,9 +89,10 @@ export async function askNode(): Promise<NodeProgress | null> {
     indexed = status?.index?.ready === true;
     if (typeof status?.height !== "number" || typeof status.hash !== "string") return null;
     const synced = status.synced !== false;
+    const headers = status.headers ?? status.height;
     // Without a word about an index the node doesn't make one, and is as ready as it will be.
-    const ready = synced && status.index?.ready !== false;
-    return { ready, synced, height: status.height, headers: status.headers ?? status.height };
+    const ready = status.index ? indexed && (synced || headers - status.height <= NEARLY) : synced;
+    return { ready, synced, height: status.height, headers };
   } catch {
     return null;
   }

@@ -54,6 +54,12 @@ describe("resolveSourceId", () => {
     daemon({ synced: true, index: { height: 9, ready: true } });
     expect(await resolveSourceId()).toBe("rattle");
     expect(nodeBehind()).toBe(null);
+    // One with its index was synced before. It may lack a few blocks after a restart, but not many.
+    daemon({ synced: false, index: { height: 5, ready: true } });
+    expect(await resolveSourceId()).toBe("rattle");
+    daemon({ synced: false, headers: 500, index: { height: 5, ready: true } });
+    expect(await resolveSourceId()).toBe("public");
+    expect(nodeBehind()).toMatchObject({ ready: false, synced: false });
     // A daemon that makes no index has nothing left to wait for.
     daemon({ synced: true });
     expect(await resolveSourceId()).toBe("rattle");

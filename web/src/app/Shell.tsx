@@ -327,7 +327,8 @@ function SyncNotice() {
   const source = useSource();
   const status = useStatus().data;
   if (source.id === "public" && nodeBehind()) return <NodeNotice />;
-  if (!status || status.synced) return null;
+  // Right after a restart a node doesn't know yet whether there are more blocks than it has.
+  if (!status || status.synced || status.headers <= status.height) return null;
   return (
     <p className={s.syncing} role="status">
       <span className={s.syncMark} aria-hidden="true" />
