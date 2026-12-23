@@ -4,16 +4,16 @@
  * the queue visibly advances.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useBlockEvents } from "@/app/live";
-import { CONFIRM_EXPIRY_BLOCKS, TIER_INFO } from "@/chain/protocol";
+import { useBlockEvents, useLive } from "@/app/live";
+import { LATE_BLOCKS, useUpkeep } from "@/app/upkeep";
+import { TIER_INFO } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
-import { type NodeEntry, type Registry, TIERS, type Tier } from "@/data/contract";
+import { type BlockSummary, type NodeEntry, type Registry, TIERS, type Tier } from "@/data/contract";
 import { useElementSize, useOnScreen, useReducedMotion } from "@/lib/hooks";
 import { cx, HexMark, shorten, tierColor } from "@/ui/primitives";
 import s from "./heartbeat.module.css";
 
 const SQRT3 = Math.sqrt(3);
-const AT_RISK_AFTER = CONFIRM_EXPIRY_BLOCKS - 80;
 /** Space around the field for the ring on the next node of each queue. */
 const PAD = 3;
 const EMISSIVE: Record<Tier, string> = { cumulus: "#36d3ff", nimbus: "#c77dff", stratus: "#ffc857" };
@@ -103,6 +103,18 @@ function sprite(color: string, r: number, dpr: number): HTMLCanvasElement {
   return canvas;
 }
 
+type Queues = Record<Tier, string[]>;
+
+/** Sends the nodes a block paid to the back of their queues, and says which they are. */
+function pay(queues: Queues, { payouts }: BlockSummary): string[] {
+  return payouts.flatMap(({ role, node }) => {
+    if (!node || (role !== "cumulus" && role !== "nimbus" && role !== "stratus")) return [];
+    const at = queues[role].indexOf(node.collateral);
+    if (at >= 0) queues[role].push(...queues[role].splice(at, 1));
+    return node.collateral;
+  });
+}
+
 interface Pulse {
   kind: "confirm" | "paid";
   start: number;
@@ -117,12 +129,10 @@ interface Hover {
 
 export function Heartbeat({
   registry,
-  tip,
   height = 230,
   onSelect,
 }: {
   registry: Registry;
-  tip: number;
   height?: number;
   onSelect: (collateral: string) => void;
 }) {
@@ -139,9 +149,11 @@ export function Heartbeat({
     for (const n of registry.nodes) c[n.tier]++;
     return c;
   }, [registry]);
+  const upkeep = useUpkeep(registry);
+  const late = useMemo(() => new Set(registry.nodes.filter(upkeep.late).map((n) => n.collateral)), [registry, upkeep]);
 
   // The queues, advanced block by block until the next registry snapshot replaces them.
-  const queues = useRef<Record<Tier, string[]>>({ cumulus: [], nimbus: [], stratus: [] });
+  const queues = useRef<Queues>({ cumulus: [], nimbus: [], stratus: [] });
   const previous = useRef<Map<string, number>>(new Map());
   const pulses = useRef<Map<string, Pulse>>(new Map());
   const shiftStart = useRef(0);
@@ -153,6 +165,10 @@ export function Heartbeat({
         .filter((n) => n.tier === tier)
         .sort((a, b) => a.rank - b.rank)
         .map((n) => n.collateral);
+    }
+    // Blocks that came while the list was on its way have paid theirs already.
+    for (const { block } of useLive.getState().recent.toReversed()) {
+      if (block.height > registry.height) pay(queues.current, block);
     }
     previous.current = new Map();
     redraw.current();
@@ -166,17 +182,9 @@ export function Heartbeat({
         before.set(id, i);
       });
     }
-    for (const payout of event.block.payouts) {
-      const id = payout.node?.collateral;
-      if (!id || (payout.role !== "cumulus" && payout.role !== "nimbus" && payout.role !== "stratus")) continue;
-      const queue = queues.current[payout.role];
-      const at = queue.indexOf(id);
-      if (at >= 0) {
-        queue.splice(at, 1);
-        queue.push(id);
-      }
-      pulses.current.set(id, { kind: "paid", start: now });
-    }
+    // Only the newest block lights up, also when several come at once after an interruption.
+    pulses.current.clear();
+    for (const id of pay(queues.current, event.block)) pulses.current.set(id, { kind: "paid", start: now });
     for (const node of event.confirms) pulses.current.set(node.collateral, { kind: "confirm", start: now });
     previous.current = before;
     shiftStart.current = now;
@@ -229,9 +237,7 @@ export function Heartbeat({
             x = fx + (x - fx) * ease;
             y = fy + (y - fy) * ease;
           }
-          const node = nodes.get(id);
-          const atRisk = node ? tip - node.lastConfirmed >= AT_RISK_AFTER : false;
-          blit(atRisk ? risk : base[group.tier], x, y);
+          blit(late.has(id) ? risk : base[group.tier], x, y);
           const pulse = pulses.current.get(id);
           if (pulse) {
             const age = (time - pulse.start) / (pulse.kind === "paid" ? 6000 : 3500);
@@ -280,7 +286,7 @@ export function Heartbeat({
       cancelAnimationFrame(frame);
       redraw.current = () => {};
     };
-  }, [layout, width, visible, reduced, nodes, tip]);
+  }, [layout, width, visible, reduced, late]);
 
   const nodeAt = (x: number, y: number): Hover | null => {
     if (!layout) return null;
@@ -329,7 +335,7 @@ export function Heartbeat({
           className={cx(s.canvas, hover && s.pointer)}
           style={{ width, height: layout?.height ?? height }}
           role="img"
-          aria-label={`Payment queues of ${formatCount(registry.nodes.length)} FluxNodes`}
+          aria-label={`Payment queues of ${formatCount(registry.nodes.length)} FluxNodes. Of these, ${formatCount(late.size)} must confirm within ${LATE_BLOCKS} blocks.`}
           onPointerMove={(event) => {
             const box = event.currentTarget.getBoundingClientRect();
             setHover(nodeAt(event.clientX - box.left, event.clientY - box.top));
@@ -353,9 +359,7 @@ export function Heartbeat({
             <span className="muted">
               {hover.rank === 0 ? "Paid in the next block" : `${formatCount(hover.rank + 1)} in the queue`}
             </span>
-            {tip - hover.node.lastConfirmed >= AT_RISK_AFTER && (
-              <span className={s.tipRisk}>Due to confirm soon or expire</span>
-            )}
+            {late.has(hover.node.collateral) && <span className={s.tipRisk}>Due to confirm soon or expire</span>}
           </div>
         )}
       </div>
@@ -367,7 +371,7 @@ export function Heartbeat({
           <span className={s.keyPulse} /> Confirmed or paid in the latest block
         </li>
         <li>
-          <span className={s.keyRisk} /> Must confirm within 80 blocks
+          <span className={s.keyRisk} /> Must confirm within {LATE_BLOCKS} blocks
         </li>
       </ul>
     </div>

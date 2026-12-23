@@ -1,7 +1,8 @@
 /** Every FluxNode, virtualized so thousands of rows scroll smoothly. */
 import { Link } from "@tanstack/react-router";
 import { hostOf, type NodeLocation, placeName } from "@/app/locations";
-import { BLOCK_SECONDS, CONFIRM_EXPIRY_BLOCKS } from "@/chain/protocol";
+import type { Upkeep } from "@/app/upkeep";
+import { BLOCK_SECONDS } from "@/chain/protocol";
 import { formatCount } from "@/chain/units";
 import type { NodeEntry } from "@/data/contract";
 import { formatDuration } from "@/lib/time";
@@ -14,18 +15,17 @@ const ROW = 44;
 
 export function RegistryTable({
   rows,
-  tip,
+  upkeep,
   locations,
 }: {
   rows: NodeEntry[];
-  tip: number;
+  upkeep: Upkeep;
   locations: Map<string, NodeLocation> | undefined;
 }) {
   // The virtualizer keeps mutable state that memoization would freeze.
   "use no memo";
   const { box, items, before, after } = useListRows({ count: rows.length, size: ROW, overscan: 16 });
-  const ago = (height: number) =>
-    height > 0 ? `${formatDuration(Math.max(0, tip - height) * BLOCK_SECONDS)} ago` : "never";
+  const ago = (blocks: number) => `${formatDuration(blocks * BLOCK_SECONDS)} ago`;
 
   return (
     <div ref={box} className={s.registryScroll}>
@@ -58,7 +58,7 @@ export function RegistryTable({
           {items.map((v) => {
             const n = rows[v.index]!;
             const location = locations?.get(hostOf(n.ip));
-            const stale = tip - n.lastConfirmed >= CONFIRM_EXPIRY_BLOCKS - 80;
+            const paid = n.lastPaid > 0 ? ago(Math.max(0, upkeep.height - n.lastPaid)) : null;
             return (
               <tr key={n.collateral} className={s.row} aria-rowindex={v.index + 2}>
                 <td className="num">{n.rank === 0 ? <strong>Next</strong> : formatCount(n.rank + 1)}</td>
@@ -69,7 +69,7 @@ export function RegistryTable({
                   <Link to="/node/$collateral" params={{ collateral: n.collateral }} className="mono">
                     {n.ip || shorten(n.collateral)}
                   </Link>
-                  <span className={table.tucked560}>{n.lastPaid > 0 ? `paid ${ago(n.lastPaid)}` : "never paid"}</span>
+                  <span className={table.tucked560}>{paid ? `paid ${paid}` : "never paid"}</span>
                 </td>
                 <td className={table.hideSm} title={location?.org ?? undefined}>
                   <span className={s.place}>{placeName(location) ?? <span className="muted">Unknown</span>}</span>
@@ -83,10 +83,10 @@ export function RegistryTable({
                     <span className="muted">No address</span>
                   )}
                 </td>
-                <td className={cx(table.right, table.hideSm, table.hideUnder900, stale && s.stale)}>
-                  {ago(n.lastConfirmed)}
+                <td className={cx(table.right, table.hideSm, table.hideUnder900, upkeep.late(n) && s.stale)}>
+                  {ago(upkeep.since(n))}
                 </td>
-                <td className={cx(table.right, table.hideUnder560)}>{ago(n.lastPaid)}</td>
+                <td className={cx(table.right, table.hideUnder560)}>{paid ?? "never"}</td>
               </tr>
             );
           })}

@@ -1,22 +1,15 @@
 import "@/design/fonts";
 import "@/design/base.css";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { SourceError } from "@/data/contract";
+import { createClient } from "./client";
 import { LiveBridge } from "./live";
 import { router } from "./router";
 import { SourceProvider } from "./source";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: (failures, error) => !(error instanceof SourceError && error.kind !== "unavailable") && failures < 2,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
+const queryClient = createClient();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

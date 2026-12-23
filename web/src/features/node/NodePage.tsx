@@ -7,6 +7,7 @@ import { usePriceNow } from "@/app/prices";
 import { useNodeHistory, useRegistry, useStatus, useTipBlock } from "@/app/queries";
 import shell from "@/app/shell.module.css";
 import { useSource } from "@/app/source";
+import { LATE_BLOCKS, useUpkeep } from "@/app/upkeep";
 import {
   BLOCK_SECONDS,
   CONFIRM_EXPIRY_BLOCKS,
@@ -44,8 +45,6 @@ import s from "./node.module.css";
 
 /** How many of the blocks a node produced are listed. */
 const LISTED = 40;
-/** Blocks left before expiry at which a node counts as running late. */
-const AT_RISK_LEFT = 80;
 
 function NextPayment({
   node,
@@ -81,10 +80,10 @@ function NextPayment({
   );
 }
 
-function Confirmation({ node, tip }: { node: NodeEntry; tip: number }) {
-  const since = Math.max(0, tip - node.lastConfirmed);
+/** `since` counts the blocks since the node last confirmed. */
+function Confirmation({ since }: { since: number }) {
   const left = Math.max(0, CONFIRM_EXPIRY_BLOCKS - since);
-  const late = left <= AT_RISK_LEFT;
+  const late = left <= LATE_BLOCKS;
   return (
     <Panel
       title="Keeping up"
@@ -267,6 +266,7 @@ export function NodePage() {
   const { collateral } = useParams({ from: "/node/$collateral" });
   const source = useSource();
   const registry = useRegistry();
+  const upkeep = useUpkeep(registry.data);
   const status = useStatus();
   const locations = useLocations();
   const price = usePriceNow();
@@ -357,7 +357,7 @@ export function NodePage() {
               tipTime={tipBlock?.time}
               blocksSince={tip - (registry.data?.height ?? tip)}
             />
-            <Confirmation node={node} tip={tip} />
+            <Confirmation since={upkeep.since(node)} />
           </div>
 
           <dl className={block.summary}>

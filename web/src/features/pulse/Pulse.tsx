@@ -244,7 +244,6 @@ export function Pulse() {
             {registry.data ? (
               <Heartbeat
                 registry={registry.data}
-                tip={height}
                 onSelect={(collateral) => void navigate({ to: "/node/$collateral", params: { collateral } })}
               />
             ) : registry.isError ? (

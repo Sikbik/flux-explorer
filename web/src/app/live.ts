@@ -5,7 +5,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent } from "react";
 import { create } from "zustand";
-import type { BlockSummary, LiveEvent, NodeRef, Page } from "@/data/contract";
+import type { BlockSummary, LiveEvent, NodeRef, Page, Registry } from "@/data/contract";
 import { useSource } from "./source";
 
 export type Connection = "connecting" | "live" | "polling" | "offline";
@@ -65,10 +65,12 @@ export function LiveBridge() {
       }
       if (event.type === "reorg") {
         lastHeight = 0;
+        useLive.setState((state) => ({ recent: state.recent.filter(({ block }) => block.height <= event.to) }));
         queryClient.invalidateQueries({ queryKey: [source.id] });
         return;
       }
       if (event.block.height <= lastHeight) return;
+      const before = lastHeight;
       lastHeight = event.block.height;
 
       const entry: BlockEvent = {
@@ -78,9 +80,11 @@ export function LiveBridge() {
         receivedAt: Date.now(),
       };
       useLive.setState((state) => ({ latest: entry, recent: [entry, ...state.recent].slice(0, 20) }));
-      const key = [source.id, "recent-blocks"];
-      const top = queryClient.getQueryData<Page<BlockSummary>>(key)?.items[0]?.height;
-      queryClient.setQueryData<Page<BlockSummary>>(key, (page) =>
+      const blocks = [source.id, "recent-blocks"];
+      const nodes = [source.id, "nodes"];
+      const top = queryClient.getQueryData<Page<BlockSummary>>(blocks)?.items[0]?.height;
+      const listed = queryClient.getQueryData<Registry>(nodes)?.height;
+      queryClient.setQueryData<Page<BlockSummary>>(blocks, (page) =>
         page
           ? {
               ...page,
@@ -88,8 +92,13 @@ export function LiveBridge() {
             }
           : page,
       );
-      // A jump means blocks went by unheard (a sleeping tab, a slow first load): read the list again.
-      if (top !== undefined && event.block.height > top + 1) void queryClient.invalidateQueries({ queryKey: key });
+      // A jump means blocks went by unheard (a sleeping tab, a slow first load): read what they changed again.
+      const missed = (known: number | undefined) => known !== undefined && event.block.height > known + 1;
+      if (missed(top)) void queryClient.invalidateQueries({ queryKey: blocks });
+      // The blocks heard since the node list was read carry it forward.
+      if (missed(listed && Math.max(listed, before))) {
+        void queryClient.invalidateQueries({ queryKey: nodes }, { cancelRefetch: false });
+      }
       queryClient.invalidateQueries({ queryKey: [source.id, "status"] });
       for (const listener of listeners) listener(entry);
     });

@@ -4,6 +4,7 @@ import { useDeferredValue, useEffect, useRef } from "react";
 import { hostOf, useLocations } from "@/app/locations";
 import { useRegistry, useStatus } from "@/app/queries";
 import shell from "@/app/shell.module.css";
+import { useUpkeep } from "@/app/upkeep";
 import { TIER_INFO } from "@/chain/protocol";
 import { addZat, fluxNumber, formatCount, formatFlux, formatPercent } from "@/chain/units";
 import { type NodeEntry, TIERS, type Tier } from "@/data/contract";
@@ -35,6 +36,7 @@ function Coefficient({ value, label, detail }: { value: number; label: string; d
 
 export function NodesPage() {
   const registry = useRegistry();
+  const upkeep = useUpkeep(registry.data);
   const status = useStatus();
   const locations = useLocations();
   const navigate = useNavigate();
@@ -79,7 +81,6 @@ export function NodesPage() {
   }
 
   const nodes = registry.data?.nodes ?? [];
-  const tip = Math.max(status.data?.height ?? 0, registry.data?.height ?? 0);
   const byTier = (t: Tier) => nodes.filter((n) => n.tier === t).length;
   const locked = collateralOf(nodes);
   const supply = status.data?.supply;
@@ -104,7 +105,7 @@ export function NodesPage() {
       return texts.some((text) => text?.toLowerCase().includes(needle));
     })
     .sort((a, b) => {
-      if (sort === "stale") return a.lastConfirmed - b.lastConfirmed;
+      if (sort === "stale") return upkeep.since(b) - upkeep.since(a);
       if (sort === "new") return b.added - a.added;
       return a.rank - b.rank || TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier);
     });
@@ -143,7 +144,6 @@ export function NodesPage() {
         {registry.data ? (
           <Heartbeat
             registry={registry.data}
-            tip={tip}
             height={300}
             onSelect={(collateral) => void navigate({ to: "/node/$collateral", params: { collateral } })}
           />
@@ -292,7 +292,7 @@ export function NodesPage() {
           }
         >
           {registry.data ? (
-            <RegistryTable rows={rows} tip={tip} locations={locations.data} />
+            <RegistryTable rows={rows} upkeep={upkeep} locations={locations.data} />
           ) : (
             <Skeleton height={420} />
           )}
