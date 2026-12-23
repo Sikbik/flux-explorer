@@ -131,8 +131,10 @@
     margin: 0;
   }
 
+  /* A heading of two lines shares its words between them, rather than leave one alone on the second. */
   .panelTitle {
     white-space: normal;
+    text-wrap: balance;
   }
 
   .panelHead .panelSub {

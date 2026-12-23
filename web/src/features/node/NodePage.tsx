@@ -42,6 +42,8 @@ import { Hardware } from "./Hardware";
 import { NodeApps } from "./NodeApps";
 import s from "./node.module.css";
 
+/** How many of the blocks a node produced are listed. */
+const LISTED = 40;
 /** Blocks left before expiry at which a node counts as running late. */
 const AT_RISK_LEFT = 80;
 
@@ -133,10 +135,15 @@ function History({ history }: { history: NodeHistory }) {
         )}
       </Panel>
       {couldProduce && (
-        <Panel title="Blocks produced" subtitle={`${formatCount(produced.length)} blocks signed by this node`}>
+        <Panel
+          title="Blocks produced"
+          subtitle={`${formatCount(produced.length)} blocks signed by this node${
+            produced.length > LISTED ? `, the latest ${LISTED} listed` : ""
+          }`}
+        >
           {produced.length > 0 ? (
             <ul className={s.blocks}>
-              {produced.slice(0, 40).map((h) => (
+              {produced.slice(0, LISTED).map((h) => (
                 <li key={h}>
                   <Link to="/block/$id" params={{ id: String(h) }} className="mono">
                     {formatCount(h)}
