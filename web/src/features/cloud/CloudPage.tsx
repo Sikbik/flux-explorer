@@ -20,7 +20,7 @@ import { HexGauge } from "./HexGauge";
 
 function Capacity() {
   const capacity = useCapacity();
-  if (capacity.isError) return <ErrorState error={capacity.error} retry={() => capacity.refetch()} />;
+  if (capacity.isLoadingError) return <ErrorState error={capacity.error} retry={() => capacity.refetch()} />;
   const nodes = capacity.data;
   if (!nodes) return <Skeleton height={420} />;
 
@@ -147,7 +147,7 @@ function Capacity() {
 
 function Apps() {
   const apps = useApps();
-  if (apps.isError) return <ErrorState error={apps.error} retry={() => apps.refetch()} />;
+  if (apps.isLoadingError) return <ErrorState error={apps.error} retry={() => apps.refetch()} />;
   const list = apps.data;
   if (!list) return <Skeleton height={360} />;
 

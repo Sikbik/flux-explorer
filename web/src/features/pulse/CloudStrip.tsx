@@ -44,7 +44,7 @@ export function CloudStrip() {
         subtitle="What FluxNodes offer to apps, from FluxOS"
         actions={<Link to="/cloud">Explore Flux Cloud</Link>}
       >
-        {capacity.isError ? (
+        {capacity.isLoadingError ? (
           <p className="muted">FluxOS figures are unavailable right now.</p>
         ) : facts ? (
           <dl className={s.cloud}>

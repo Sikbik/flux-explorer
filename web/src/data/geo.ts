@@ -3,10 +3,9 @@
  * (city level, so many nodes share a position). A source with nodes of its own, the simulator, brings its
  * own places by implementing `locations`.
  */
-import { type ChainSource, SourceError } from "@/data/contract";
-import { HttpClient, parseJson } from "./net/http";
+import type { ChainSource } from "@/data/contract";
 import { Memo } from "./net/memo";
-import { pause } from "./net/time";
+import { fetchNodeInfo } from "./stats";
 
 export interface NodeLocation {
   lat: number;
@@ -31,8 +30,6 @@ export interface LocatedSource extends ChainSource {
   locations(signal?: AbortSignal): Promise<Locations>;
 }
 
-const SERVICE = "https://stats.runonflux.io";
-const PATH = "/fluxinfo?projection=ip,geolocation";
 const TTL = 10 * 60_000;
 
 interface StatsRow {
@@ -59,7 +56,8 @@ let latest: Locations | null = null;
 export async function loadLocations(source: ChainSource, signal?: AbortSignal): Promise<Locations> {
   if (isLocated(source)) return source.locations(signal);
   try {
-    latest = await cache.get("locations", TTL, (s) => fetchLocations(s), signal);
+    const load = async (s: AbortSignal) => mapLocations(await fetchNodeInfo(["ip", "geolocation"], s));
+    latest = await cache.get("locations", TTL, load, signal);
   } catch {
     signal?.throwIfAborted();
   }
@@ -70,19 +68,7 @@ function isLocated(source: ChainSource): source is LocatedSource {
   return typeof (source as Partial<LocatedSource>).locations === "function";
 }
 
-export async function fetchLocations(signal?: AbortSignal, fetchFn?: typeof fetch): Promise<Locations> {
-  const client = new HttpClient({ bases: [SERVICE], timeout: 20_000, fetch: fetchFn });
-  for (let attempt = 0; ; attempt++) {
-    const { status, body } = await client.get(PATH, { signal });
-    if (status === 200) return mapLocations(parseJson(body, client.name));
-    if (attempt > 0) throw new SourceError("unavailable", `${client.name} answered with an error (HTTP ${status}).`);
-    await pause(1_500, signal);
-  }
-}
-
-export function mapLocations(answer: unknown): Locations {
-  const rows = Array.isArray(answer) ? answer : (answer as { data?: unknown } | null)?.data;
-  if (!Array.isArray(rows)) throw new SourceError("invalid", "Unexpected node locations: there is no list.");
+export function mapLocations(rows: unknown[]): Locations {
   const places: Locations = new Map();
   for (const { ip, geolocation: g } of rows as StatsRow[]) {
     const host = ip?.split(":")[0];

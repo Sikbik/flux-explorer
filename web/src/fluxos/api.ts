@@ -6,8 +6,8 @@
  * fields mapped here ever leave this module.
  */
 import type { Tier } from "@/data/contract";
+import { fetchNodeInfo } from "@/data/stats";
 
-const STATS = "https://stats.runonflux.io";
 const API = "https://api.runonflux.io";
 
 const CAPACITY_FIELDS = [
@@ -220,7 +220,7 @@ async function fetchList(url: string, signal?: AbortSignal): Promise<unknown[]> 
 }
 
 export const fetchCapacity = async (signal?: AbortSignal): Promise<NodeCapacity[]> =>
-  parseCapacity(await fetchList(`${STATS}/fluxinfo?projection=${CAPACITY_FIELDS.join(",")}`, signal));
+  parseCapacity(await fetchNodeInfo(CAPACITY_FIELDS, signal));
 
 export const fetchApps = async (signal?: AbortSignal): Promise<AppInfo[]> =>
   parseApps(await fetchList(`${API}/apps/globalappsspecifications`, signal));

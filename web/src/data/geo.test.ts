@@ -53,7 +53,7 @@ afterEach(() => {
 describe("mapLocations", () => {
   it("keeps one place per host and leaves out hosts without one", async () => {
     const { mapLocations } = await freshModule();
-    const places = mapLocations({ status: "success", data: rows });
+    const places = mapLocations(rows);
     expect([...places.keys()]).toEqual(["192.0.2.1", "192.0.2.2", "192.0.2.6"]);
     expect(places.get("192.0.2.1")).toEqual({
       lat: 50.1109,
@@ -72,7 +72,6 @@ describe("mapLocations", () => {
       hosting: null,
     });
     expect(places.get("192.0.2.6")).toMatchObject({ country: "Unknown", countryCode: "", region: null, org: null });
-    expect(() => mapLocations({ status: "error" })).toThrow(expect.objectContaining({ kind: "invalid" }));
   });
 });
 
@@ -80,7 +79,7 @@ describe("loadLocations", () => {
   const good = () => Response.json({ data: rows });
 
   async function finish(request: Promise<Locations>): Promise<Locations> {
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     return request;
   }
 

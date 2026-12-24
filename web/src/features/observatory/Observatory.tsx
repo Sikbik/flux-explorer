@@ -105,7 +105,7 @@ function Daily({ range }: { range: number }) {
   const from = range === 0 ? "2018-01-01" : unixToDay(dayToUnix(today) - range * 86_400);
   const daily = useDailyStats(from, today);
 
-  if (daily.isError) return <ErrorState error={daily.error} retry={() => daily.refetch()} />;
+  if (daily.isLoadingError) return <ErrorState error={daily.error} retry={() => daily.refetch()} />;
   if (!daily.data) return <Skeleton height={620} />;
   // Today is still filling up, so it would draw as a false drop.
   const days = daily.data.filter((d) => d.date < today);
@@ -319,7 +319,7 @@ function Lottery() {
         </div>
         <Segmented<number> label="Window" value={window} onChange={setWindow} options={WINDOWS} />
       </div>
-      {producers.isError ? (
+      {producers.isLoadingError ? (
         <ErrorState error={producers.error} retry={() => producers.refetch()} />
       ) : (
         <div className={block.grid2}>

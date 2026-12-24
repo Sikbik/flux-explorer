@@ -75,7 +75,8 @@ function Holders({ data, held }: { data: Distribution; held: number }) {
 function Concentration() {
   const distribution = useDistribution();
   const data = distribution.data;
-  if (distribution.isError) return <ErrorState error={distribution.error} retry={() => distribution.refetch()} />;
+  if (distribution.isLoadingError)
+    return <ErrorState error={distribution.error} retry={() => distribution.refetch()} />;
   if (!data) return <Skeleton height={420} />;
 
   const held = data.buckets.reduce((a, b) => a + fluxNumber(b.total), 0);
@@ -152,7 +153,7 @@ function Table() {
   const largest = items[0] ? fluxNumber(items[0].balance) : 1;
   const counted = items.some((e) => e.txCount !== null);
 
-  if (list.isError) return <ErrorState error={list.error} retry={() => list.refetch()} />;
+  if (list.isLoadingError) return <ErrorState error={list.error} retry={() => list.refetch()} />;
   if (!list.data) return <Skeleton height={520} />;
 
   return (
@@ -221,7 +222,8 @@ function Table() {
           </tbody>
         </table>
       </div>
-      {list.hasNextPage && (
+      {list.isFetchNextPageError && <ErrorState error={list.error} retry={() => list.fetchNextPage()} />}
+      {list.hasNextPage && !list.isFetchNextPageError && (
         <div className={table.more}>
           <Button onClick={() => list.fetchNextPage()} disabled={list.isFetchingNextPage}>
             {list.isFetchingNextPage ? "Loading…" : "Load more"}

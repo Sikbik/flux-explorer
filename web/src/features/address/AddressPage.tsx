@@ -209,7 +209,7 @@ function Utxos({ address }: { address: string }) {
   const utxos = useUtxos(address, true);
   const items = utxos.data?.pages.flatMap((p) => p.items) ?? [];
   if (utxos.isPending) return <Skeleton height={160} />;
-  if (utxos.isError) {
+  if (utxos.isLoadingError) {
     return utxos.error instanceof SourceError && utxos.error.kind === "unsupported" ? (
       <EmptyState title="Unspent outputs are not available from this data source" />
     ) : (
@@ -258,7 +258,8 @@ function Utxos({ address }: { address: string }) {
           </tbody>
         </table>
       </div>
-      {utxos.hasNextPage && (
+      {utxos.isFetchNextPageError && <ErrorState error={utxos.error} retry={() => utxos.fetchNextPage()} />}
+      {utxos.hasNextPage && !utxos.isFetchNextPageError && (
         <div className={table.more}>
           <Button onClick={() => utxos.fetchNextPage()} disabled={utxos.isFetchingNextPage}>
             Load more

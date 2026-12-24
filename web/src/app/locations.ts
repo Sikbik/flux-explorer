@@ -6,15 +6,17 @@ export type { NodeLocation };
 
 export const hostOf = (ip: string | null | undefined): string => (ip ? (ip.split(":")[0] ?? "") : "");
 
-/** Where FluxNodes are, keyed by host IP. Fails soft: an empty map just means no places. */
+const TEN_MINUTES = 10 * 60_000;
+
+/** Where FluxNodes are, keyed by host IP. Fails soft: an empty map just means no places, and is asked for again soon. */
 export function useLocations(enabled = true) {
   const source = useSource();
   return useQuery({
     enabled,
     queryKey: [source.id, "locations"],
     queryFn: ({ signal }) => loadLocations(source, signal),
-    staleTime: 10 * 60_000,
-    refetchInterval: 10 * 60_000,
+    staleTime: TEN_MINUTES,
+    refetchInterval: ({ state }) => (state.data?.size === 0 ? 60_000 : TEN_MINUTES),
     refetchOnMount: false,
   });
 }

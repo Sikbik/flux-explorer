@@ -138,13 +138,15 @@ export function TxPage() {
     );
   }
 
-  if (query.isError) {
+  // What is here stays when it cannot be read again just now. A transaction that waits may be dropped, though.
+  const missing = query.error instanceof SourceError && query.error.kind === "notFound";
+  if (query.isLoadingError || missing) {
     return (
       <div className={shell.page}>
         <PageHeader title="Transaction">
           <Hash value={txid} keep={12} />
         </PageHeader>
-        {query.error instanceof SourceError && query.error.kind === "notFound" ? (
+        {missing ? (
           <EmptyState title="No such transaction" icon={<CircleDashed size={44} strokeWidth={1.25} />}>
             No block holds a transaction with this ID, and none is waiting that this source knows of.
           </EmptyState>

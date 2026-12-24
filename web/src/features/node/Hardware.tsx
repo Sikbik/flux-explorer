@@ -12,6 +12,8 @@ export function Hardware({ ip }: { ip: string }) {
     <Panel title="Hardware" subtitle={node?.fluxos ? `FluxOS ${node.fluxos}, from its own benchmark` : "From FluxOS"}>
       {capacity.isPending ? (
         <Skeleton height={180} />
+      ) : capacity.isLoadingError ? (
+        <EmptyState title="FluxOS figures are unavailable right now" />
       ) : !node ? (
         <EmptyState title="FluxOS has no benchmark for this node" />
       ) : (

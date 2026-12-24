@@ -9,7 +9,9 @@ export const useCapacity = (enabled = true) =>
     queryKey: ["fluxos", "capacity"],
     queryFn: ({ signal }) => fetchCapacity(signal),
     staleTime: TEN_MINUTES,
-    retry: 1,
+    // It has asked three times by then, and does so again a minute later.
+    retry: false,
+    refetchInterval: ({ state }) => (state.status === "error" ? 60_000 : false),
     enabled,
   });
 

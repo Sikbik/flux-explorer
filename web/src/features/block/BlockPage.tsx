@@ -299,8 +299,9 @@ export function BlockPage() {
     );
   }
 
-  if (block.isError) {
-    const missing = block.error instanceof SourceError && block.error.kind === "notFound";
+  // A block that is here stays when it cannot be read again just now. A reorganisation may take it away, though.
+  const missing = block.error instanceof SourceError && block.error.kind === "notFound";
+  if (block.isLoadingError || missing) {
     const future = typeof key === "number" && status.data && key > status.data.height;
     return (
       <div className={shell.page}>
